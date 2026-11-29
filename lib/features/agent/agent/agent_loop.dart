@@ -96,7 +96,8 @@ class AgentLoop {
           }
           final unsupportedClaim =
               _completionClaim.hasMatch(text) &&
-              (await _chat.actionsForTurn(user.id)).isEmpty;
+              (await _chat.actionsForTurn(user.id))
+                  .every((action) => action.kind == 'answer');
           if (unsupportedClaim && !checkedCompletion && round < 5) {
             checkedCompletion = true;
             messages.add(AssistantMessage(text, const []));
@@ -203,7 +204,19 @@ class AgentLoop {
         'Send arguments as a JSON object.',
       );
     }
-    if (tool.kind == ToolKind.read) return tool.run!(call.arguments);
+    if (tool.kind == ToolKind.read) {
+      final result = await tool.run!(call.arguments);
+      if (tool.name == 'get_affordability' && result is ToolOk) {
+        await _chat.addAction(
+          turnId: user.id,
+          kind: 'answer',
+          status: 'shown',
+          toolName: tool.name,
+          resultJson: jsonEncode(result.toJson()),
+        );
+      }
+      return result;
+    }
 
     final args = {...call.arguments};
     if (_newEntryTools.contains(tool.name)) {
@@ -217,14 +230,28 @@ class AgentLoop {
       final previous = await _findDuplicate(user.id, tool.name, preview);
       if (previous != null) return previous;
 
+      final threshold = await _settings.readLargeAmountThreshold();
       final decision = _policy.decide(
         toolName: tool.name,
         kind: tool.kind,
         preview: preview,
-        threshold: await _settings.readLargeAmountThreshold(),
+        threshold: threshold,
       );
       if (decision == Decision.propose) {
-        await _propose(user.id, tool.name, preview);
+        final assumed = preview['assumed'];
+        final overLimit = switch (preview['policy_amount']) {
+          {'minor': final int minor, 'currency': final String currency} =>
+            currency == threshold.currency && minor >= threshold.minor,
+          _ => false,
+        };
+        await _propose(user.id, tool.name, {
+          ...preview,
+          if (overLimit &&
+              assumed is List &&
+              assumed.isEmpty &&
+              (tool.name == 'add_expense' || tool.name == 'add_income'))
+            'over_limit': true,
+        });
         return _pendingResult(preview);
       }
 
@@ -293,7 +320,23 @@ class AgentLoop {
     await _recordError(turnId, 'tool_failed');
   });
 
-  Future<void> confirm(int actionId) => _whileIdle(() async {
+  Future<void> confirm(int actionId) => _whileIdle(() => _confirm(actionId));
+
+  Future<void> confirmAll(int turnId) => _whileIdle(() async {
+    final actions = await _chat.actionsForTurn(turnId);
+    for (final action in actions.where(isPendingEntryProposal)) {
+      try {
+        await _confirm(action.id);
+      } catch (_) {
+        await _failConfirmation(
+          action.id,
+          const ToolError('tool_failed', 'The action could not be completed.'),
+        );
+      }
+    }
+  });
+
+  Future<void> _confirm(int actionId) async {
     await _chat.transaction(() async {
       final action = await _chat.action(actionId);
       if (action == null || action.status != 'pending') return;
@@ -342,7 +385,7 @@ class AgentLoop {
         await _failConfirmation(actionId, fresh as ToolError);
       }
     });
-  });
+  }
 
   Future<void> _failConfirmation(int actionId, ToolError error) =>
       _chat.setActionStatus(

@@ -15,7 +15,8 @@ bool previewChanged(Map oldPreview, Map newPreview) {
     final fields = Map.of(preview)
       ..remove('arguments')
       ..remove('previewed_at')
-      ..remove('policy_amount');
+      ..remove('policy_amount')
+      ..remove('over_limit');
     // Only entries show a date. Other actions record when they were previewed.
     if (!fields.containsKey('kind') || !fields.containsKey('account_id')) {
       fields.remove('at');

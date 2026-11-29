@@ -18,6 +18,16 @@ class ChatTurn {
   final List<ChatMessage> replies;
 }
 
+bool isPendingEntryProposal(ChatAction action) =>
+    action.kind == 'proposed' &&
+    action.status == 'pending' &&
+    const {
+      'add_expense',
+      'add_income',
+      'add_transfer',
+      'edit_entry',
+    }.contains(action.toolName);
+
 class ChatRepository {
   ChatRepository(this._db, {DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;

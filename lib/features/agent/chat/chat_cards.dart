@@ -91,10 +91,17 @@ class ChatActionCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    if (action.kind == 'error') return _error(context, ref, colors);
+    if (action.kind == 'answer') return _answer(colors);
+    if (action.kind == 'error') {
+      return _ChatErrorCard(
+        action: action,
+        userText: userText,
+        newest: newest,
+        busy: busy,
+      );
+    }
 
     final preview = _decode(action.argumentsJson);
-    final summary = preview['summary'] as String? ?? 'Entry';
     final completed = action.status == 'saved' || action.status == 'confirmed';
     final entryTool =
         _addTools.contains(action.toolName) || action.toolName == 'edit_entry';
@@ -108,146 +115,187 @@ class ChatActionCard extends ConsumerWidget {
         ? ref.watch(_receiptProvider(id)).value
         : null;
     final deleted = live != null && live.receipt == null;
-    final dimmed =
-        deleted ||
-        action.status == 'undone' ||
-        action.status == 'cancelled' ||
-        action.status == 'failed';
-    final visibleReceipt = entryTool ? live?.receipt ?? receipt : null;
-    final icon = switch (action.toolName) {
-      'set_main_currency' ||
-      'set_large_amount_threshold' => PhosphorIconsDuotone.gearSix,
-      final String name when name.contains('account') =>
+    final struck = deleted || action.status == 'undone';
+    final confirmLabel = preview['confirm_label'] as String?;
+    final destructive = confirmLabel != null;
+    final assumptions = _assumptionLines(preview).toList();
+    final visibleReceipt = entryTool && !destructive
+        ? live?.receipt ?? receipt
+        : null;
+    final (icon, entity) = switch (action.toolName) {
+      'set_main_currency' || 'set_large_amount_threshold' => (
+        PhosphorIconsDuotone.gearSix,
+        'Settings',
+      ),
+      final String name when name.contains('account') => (
         PhosphorIconsDuotone.wallet,
-      final String name when name.contains('category') =>
+        'Account',
+      ),
+      final String name when name.contains('category') => (
         PhosphorIconsDuotone.tag,
-      _ => PhosphorIconsDuotone.receipt,
+        'Category',
+      ),
+      _ => (PhosphorIconsDuotone.receipt, 'Entry'),
     };
+    final pending = action.status == 'pending';
     final status = switch (action.status) {
-      'undone' => 'Undone',
+      'undone' => 'Undone, the entry was removed',
       'cancelled' => 'Cancelled',
       'failed' => _failureText(_decode(action.resultJson)),
+      'pending' when destructive => 'Needs your OK',
+      'pending' when assumptions.isNotEmpty =>
+        '${assumptions.first.split(' assumed:').first} assumed, check it',
+      'pending' when preview['over_limit'] == true =>
+        'Over your limit, needs your OK',
+      'pending' when receipt?.kind == 'transfer' => 'Transfer, needs your OK',
+      'pending' => 'Needs your OK',
       _ when deleted => 'Deleted',
       _ when completed && (!entryTool || action.toolName == 'edit_entry') =>
         'Done',
-      _ => null,
+      'confirmed' => 'Confirmed',
+      _ => 'Saved',
     };
+    final summary = preview['summary'] as String? ?? 'Entry';
+    final count = preview['entry_count'];
     final loop = ref.read(agentLoopProvider);
-    final canEditSaved = completed && id != null && live?.receipt != null;
-    final warning = preview['warning'] as String?;
-    final confirmLabel = preview['confirm_label'] as String?;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors.rule, width: .7),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (visibleReceipt != null)
-              _receiptHeader(visibleReceipt, colors, dimmed)
-            else
-              Row(
-                children: [
-                  _icon(icon, colors.muted),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text(
-                      summary,
-                      style: TextStyle(
-                        color: dimmed ? colors.muted : colors.ink,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            if (preview['old_opening_balance'] case {
-              'formatted': final String old,
-            })
-              if (preview['new_opening_balance'] case {
-                'formatted': final String updated,
-              })
-                _muted('Opening balance: $old to $updated', colors),
-            if (status != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: _muted(status, colors),
-              ),
-            if (action.status == 'pending') ...[
-              if (visibleReceipt != null) _muted(summary, colors),
-              for (final line in _assumptionLines(preview))
-                _muted(line, colors, italic: true),
-              if (warning != null) _muted(warning, colors),
-              Wrap(
-                spacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton(
-                    style: confirmLabel == null
-                        ? FilledButton.styleFrom(
-                            backgroundColor: colors.brass,
-                            foregroundColor: colors.onBrass,
-                            minimumSize: const Size(44, 44),
-                          )
-                        : deleteButtonStyle().copyWith(
-                            minimumSize: const WidgetStatePropertyAll(
-                              Size(44, 44),
-                            ),
-                          ),
-                    onPressed: busy ? null : () => loop.confirm(action.id),
-                    child: Text(confirmLabel ?? 'Confirm'),
-                  ),
-                  if (entryTool && receipt != null && confirmLabel == null)
-                    _outlined(
-                      'Edit',
-                      colors,
-                      busy
-                          ? null
-                          : () => _editProposal(context, ref, preview, receipt),
-                    ),
-                  _plain(
-                    'Cancel',
-                    colors,
-                    busy ? null : () => loop.cancel(action.id),
-                  ),
-                ],
-              ),
-            ],
-            if (canEditSaved)
-              Wrap(
-                spacing: 6,
-                children: [
-                  if (_addTools.contains(action.toolName))
-                    _outlined(
-                      'Undo',
-                      colors,
-                      busy
-                          ? null
-                          : () async {
-                              if (loop.busy.value) return;
-                              final undone = await loop.undo(action.id);
-                              if (!undone && context.mounted) {
-                                showDeletionFeedback(
-                                  context,
-                                  'This entry was already removed.',
-                                );
-                              }
-                            },
-                    ),
-                  _outlined(
-                    'Edit',
-                    colors,
-                    busy ? null : () => context.push<int>('/entry?edit=$id'),
-                  ),
-                ],
-              ),
-          ],
+    return Opacity(
+      opacity: struck || action.status == 'cancelled' ? .6 : 1,
+      child: _card(
+        colors,
+        status: _status(
+          colors,
+          action.createdAt,
+          status,
+          check: completed && !deleted,
+          dot: pending ? (destructive ? colors.warning : colors.brass) : null,
         ),
+        body: [
+          if (visibleReceipt != null)
+            _receiptHeader(visibleReceipt, colors, struck)
+          else
+            _mainRow(
+              colors,
+              icon: destructive ? PhosphorIconsDuotone.trash : icon,
+              iconColor: destructive ? colors.warning : colors.muted,
+              title: destructive && entity != 'Entry'
+                  ? '$summary ${entity.toLowerCase()}'
+                  : summary,
+              meta: destructive && count is int
+                  ? '$entity, $count ${count == 1 ? 'entry' : 'entries'}'
+                  : null,
+            ),
+          if (preview['old_opening_balance'] case {
+            'formatted': final String old,
+          })
+            if (preview['new_opening_balance'] case {
+              'formatted': final String updated,
+            })
+              _muted('Opening balance: $old to $updated', colors),
+          if (pending) ...[
+            for (final line in assumptions) _muted(line, colors),
+            if (preview['warning'] case final String warning)
+              _muted(warning, colors),
+            if (preview['move_to_category_name'] case final String name)
+              _muted('Move entries to $name', colors),
+          ],
+        ],
+        actions: [
+          if (pending) ...[
+            _plain(
+              'Cancel',
+              colors,
+              busy ? null : () => loop.cancel(action.id),
+              muted: true,
+            ),
+            if (visibleReceipt != null && receipt != null)
+              _plain(
+                'Edit',
+                colors,
+                busy
+                    ? null
+                    : () => _editProposal(context, ref, preview, receipt),
+              ),
+            _filled(
+              confirmLabel ?? 'Confirm',
+              colors,
+              busy ? null : () => loop.confirm(action.id),
+              destructive: destructive,
+            ),
+          ],
+          if (completed && id != null && live?.receipt != null) ...[
+            if (_addTools.contains(action.toolName))
+              _plain(
+                'Undo',
+                colors,
+                busy
+                    ? null
+                    : () async {
+                        if (loop.busy.value) return;
+                        final undone = await loop.undo(action.id);
+                        if (!undone && context.mounted) {
+                          showDeletionFeedback(
+                            context,
+                            'This entry was already removed.',
+                          );
+                        }
+                      },
+              ),
+            _plain(
+              'Edit',
+              colors,
+              busy ? null : () => context.push<int>('/entry?edit=$id'),
+            ),
+          ],
+        ],
       ),
+    );
+  }
+
+  Widget _answer(AppColors colors) {
+    final result = _decode(action.resultJson);
+    final available = _decodeMoney(result['available']);
+    final purchase = _decodeMoney(result['purchase']);
+    final after = _decodeMoney(result['available_after']);
+    final note = [
+      if (result['note'] case final String note) note,
+      if (result['partial'] == true) "Some accounts couldn't be converted.",
+    ].join(' ');
+    final rows = <(String, Money)>[
+      if (available != null) ('Available now', available),
+      if (purchase != null) (result['item'] as String? ?? 'Purchase', purchase),
+      if (after != null)
+        (
+          after.minor < 0 ? 'Short by' : 'Left after',
+          Money(after.minor.abs(), after.currency),
+        ),
+    ];
+    return _card(
+      colors,
+      body: [
+        for (final (index, row) in rows.indexed) ...[
+          if (index > 0) Divider(height: 1, thickness: .7, color: colors.rule),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                Expanded(child: _muted(row.$1, colors)),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: AmountText(
+                      row.$2,
+                      size: index == 2 ? 24 : 18,
+                      hero: false,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (note.isNotEmpty) _muted(note, colors, size: 12.5),
+      ],
     );
   }
 
@@ -279,9 +327,31 @@ class ChatActionCard extends ConsumerWidget {
     );
     if (saved != null) await loop.confirmWithEntry(action.id, saved);
   }
+}
 
-  Widget _error(BuildContext context, WidgetRef ref, AppColors colors) {
-    final result = _decode(action.resultJson);
+class _ChatErrorCard extends ConsumerStatefulWidget {
+  const _ChatErrorCard({
+    required this.action,
+    required this.userText,
+    required this.newest,
+    required this.busy,
+  });
+
+  final ChatAction action;
+  final String userText;
+  final bool newest, busy;
+
+  @override
+  ConsumerState<_ChatErrorCard> createState() => _ChatErrorCardState();
+}
+
+class _ChatErrorCardState extends ConsumerState<_ChatErrorCard> {
+  bool _showDetails = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    final result = _decode(widget.action.resultJson);
     final stored = result['kind'];
     final toolFailed = stored == 'tool_failed';
     final kind =
@@ -291,88 +361,197 @@ class ChatActionCard extends ConsumerWidget {
       LlmErrorKind.unauthorized,
       LlmErrorKind.quotaExceeded,
     }.contains(kind);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            _icon(PhosphorIconsDuotone.warningCircle, colors.muted),
-            if (!toolFailed) ...[
-              const SizedBox(width: 8),
-              Expanded(child: _muted(llmErrorText(kind), colors)),
-            ],
-          ],
+    final detail = result['detail'] as String?;
+    final hasDetail = detail != null && detail.isNotEmpty;
+    final meta = switch (kind) {
+      LlmErrorKind.network ||
+      LlmErrorKind.timeout => 'Check your internet. Your message is kept.',
+      LlmErrorKind.noApiKey || LlmErrorKind.unauthorized =>
+        'Check your assistant settings. Your message is kept.',
+      LlmErrorKind.quotaExceeded =>
+        'Check your account with your provider. Your message is kept.',
+      _ => 'Your message is kept.',
+    };
+    return _card(
+      colors,
+      status: _status(
+        colors,
+        widget.action.createdAt,
+        'Not sent',
+        dot: colors.warning,
+      ),
+      body: [
+        _mainRow(
+          colors,
+          icon: PhosphorIconsDuotone.warning,
+          iconColor: colors.warning,
+          title: toolFailed
+              ? "Couldn't complete the action."
+              : llmErrorText(kind),
+          meta: meta,
         ),
-        if (result['detail'] case final String detail when detail.isNotEmpty)
-          _ProviderDetails(detail: detail, colors: colors),
-        Wrap(
-          spacing: 6,
-          children: [
-            if (settings)
-              _plain(
-                'Open settings',
-                colors,
-                busy ? null : () => context.push('/assistant-settings'),
-              )
-            else if (newest)
-              _plain(
-                'Try again',
-                colors,
-                busy
-                    ? null
-                    : () => ref.read(agentLoopProvider).retry(action.turnId),
-              ),
-            _plain(
-              'Add manually',
-              colors,
-              busy
-                  ? null
-                  : () => context.push<int>(
-                      '/entry',
-                      extra: EntryDraft(kind: 'expense', note: userText),
-                    ),
+        if (hasDetail && _showDetails)
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.ground,
+              borderRadius: BorderRadius.circular(10),
             ),
-          ],
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: _muted(detail, colors, size: 12.5),
+            ),
+          ),
+      ],
+      actions: [
+        if (hasDetail)
+          _plain(
+            _showDetails ? 'Hide details' : 'Show details',
+            colors,
+            () => setState(() => _showDetails = !_showDetails),
+            muted: true,
+          ),
+        _plain(
+          'Add manually',
+          colors,
+          widget.busy
+              ? null
+              : () => context.push<int>(
+                  '/entry',
+                  extra: EntryDraft(kind: 'expense', note: widget.userText),
+                ),
         ),
+        if (settings)
+          _filled(
+            'Open settings',
+            colors,
+            widget.busy ? null : () => context.push('/assistant-settings'),
+          )
+        else if (widget.newest)
+          _filled(
+            'Try again',
+            colors,
+            widget.busy
+                ? null
+                : () => ref.read(agentLoopProvider).retry(widget.action.turnId),
+          ),
       ],
     );
   }
 }
 
-class _ProviderDetails extends StatefulWidget {
-  const _ProviderDetails({required this.detail, required this.colors});
-
-  final String detail;
-  final AppColors colors;
-
-  @override
-  State<_ProviderDetails> createState() => _ProviderDetailsState();
-}
-
-class _ProviderDetailsState extends State<_ProviderDetails> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+Widget _card(
+  AppColors colors, {
+  Widget? status,
+  required List<Widget> body,
+  List<Widget> actions = const [],
+}) => DecoratedBox(
+  decoration: BoxDecoration(
+    color: colors.surface,
+    border: Border.all(color: colors.rule, width: .7),
+    borderRadius: BorderRadius.circular(14),
+  ),
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _plain(
-        _expanded ? 'Hide details' : 'Details',
-        widget.colors,
-        () => setState(() => _expanded = !_expanded),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [?status, ...body],
+        ),
       ),
-      if (_expanded) _muted(widget.detail, widget.colors),
+      if (actions.isNotEmpty)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: colors.rule, width: .7)),
+          ),
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 2,
+            children: actions,
+          ),
+        ),
     ],
-  );
-}
+  ),
+);
 
-Widget _receiptHeader(_Receipt receipt, AppColors colors, bool dimmed) {
+Widget _status(
+  AppColors colors,
+  DateTime at,
+  String text, {
+  bool check = false,
+  Color? dot,
+}) => Row(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    if (check)
+      Padding(
+        padding: const EdgeInsets.only(right: 5, top: 1),
+        child: PhosphorIcon(
+          PhosphorIconsRegular.check,
+          size: 14,
+          color: colors.gain,
+        ),
+      ),
+    if (dot != null)
+      Container(
+        margin: const EdgeInsets.only(right: 6, top: 6),
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+      ),
+    Expanded(child: _muted(text, colors, size: 12.5)),
+    const SizedBox(width: 8),
+    _muted(DateFormat('HH:mm').format(at.toLocal()), colors, size: 12.5),
+  ],
+);
+
+Widget _mainRow(
+  AppColors colors, {
+  required IconData icon,
+  required Color iconColor,
+  required String title,
+  String? meta,
+  Widget? amount,
+  bool struck = false,
+}) => Row(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    PhosphorIcon(
+      icon,
+      size: 24,
+      color: iconColor,
+      duotoneSecondaryColor: iconColor,
+      duotoneSecondaryOpacity: .2,
+    ),
+    const SizedBox(width: 10),
+    Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              color: colors.ink,
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              fontVariations: const [FontVariation('wght', 500)],
+              decoration: struck ? TextDecoration.lineThrough : null,
+            ),
+          ),
+          if (meta != null && meta.isNotEmpty) _muted(meta, colors),
+        ],
+      ),
+    ),
+    if (amount != null) ...[const SizedBox(width: 8), Flexible(child: amount)],
+  ],
+);
+
+Widget _receiptHeader(_Receipt receipt, AppColors colors, bool struck) {
   final transfer = receipt.kind == 'transfer';
-  final icon = transfer
-      ? PhosphorIconsDuotone.arrowsLeftRight
-      : receipt.iconKey == null
-      ? PhosphorIconsDuotone.receipt
-      : categoryIcon(receipt.iconKey!);
   final note = receipt.note?.trim();
   final title = transfer
       ? 'Transfer'
@@ -383,106 +562,103 @@ Widget _receiptHeader(_Receipt receipt, AppColors colors, bool dimmed) {
     if (transfer && receipt.account != null && receipt.destination != null)
       '${receipt.account} to ${receipt.destination}'
     else ...[
-      ?receipt.category,
+      if (receipt.category != title) ?receipt.category,
       ?receipt.account,
     ],
-    if (receipt.at case final date?) DateFormat('HH:mm').format(date.toLocal()),
   ].join(', ');
   final amount = receipt.kind == 'expense'
       ? Money(-receipt.amount.minor, receipt.amount.currency)
       : receipt.amount;
-  return Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _icon(
-        icon,
-        dimmed ? colors.muted : currencyColor(colors, amount.currency),
-      ),
-      const SizedBox(width: 9),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: TextStyle(color: dimmed ? colors.muted : colors.ink),
+  final strike = struck ? TextDecoration.lineThrough : null;
+  return _mainRow(
+    colors,
+    icon: transfer
+        ? PhosphorIconsDuotone.arrowsLeftRight
+        : receipt.iconKey == null
+        ? PhosphorIconsDuotone.receipt
+        : categoryIcon(receipt.iconKey!),
+    iconColor: colors.muted,
+    title: title,
+    meta: details,
+    struck: struck,
+    amount: Align(
+      alignment: Alignment.centerRight,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: AmountText(
+              amount,
+              size: 24,
+              hero: false,
+              decimalSize: 15,
+              weight: FontWeight.w600,
+              decoration: strike,
             ),
-            if (details.isNotEmpty) _muted(details, colors),
-          ],
-        ),
-      ),
-      const SizedBox(width: 8),
-      Flexible(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
+          ),
+          if (receipt.received case final received?)
             FittedBox(
               fit: BoxFit.scaleDown,
-              child: dimmed
-                  ? Text(
-                      formatMoney(amount),
-                      style: amountNumberStyle(colors.muted, 20),
-                    )
-                  : AmountText(amount, size: 20),
-            ),
-            if (receipt.received case final received?)
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  formatMoney(received),
-                  style: amountNumberStyle(colors.muted, 14),
-                ),
+              child: Text(
+                'received ${formatMoney(received)}',
+                style: amountNumberStyle(
+                  colors.muted,
+                  14,
+                ).copyWith(decoration: strike),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
-    ],
+    ),
   );
 }
 
-Widget _icon(IconData icon, Color color) => PhosphorIcon(
-  icon,
-  size: 22,
-  color: color,
-  duotoneSecondaryColor: color,
-  duotoneSecondaryOpacity: .2,
-);
-
-Widget _muted(String text, AppColors colors, {bool italic = false}) => Text(
+Widget _muted(String text, AppColors colors, {double size = 13}) => Text(
   text,
-  style: TextStyle(
-    color: colors.muted,
-    fontSize: 13,
-    fontStyle: italic ? FontStyle.italic : null,
-  ),
+  style: TextStyle(color: colors.muted, fontSize: size),
 );
 
-Widget _outlined(String label, AppColors colors, VoidCallback? press) =>
-    OutlinedButton(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: colors.ink,
-        minimumSize: const Size(44, 44),
-        side: BorderSide(color: colors.rule),
-      ),
-      onPressed: press,
-      child: Text(label),
-    );
+Widget _plain(
+  String label,
+  AppColors colors,
+  VoidCallback? press, {
+  bool muted = false,
+}) => TextButton(
+  style: TextButton.styleFrom(
+    foregroundColor: muted ? colors.muted : colors.ink,
+    minimumSize: const Size(44, 44),
+    textStyle: const TextStyle(fontSize: 14),
+  ),
+  onPressed: press,
+  child: Text(label),
+);
 
-Widget _plain(String label, AppColors colors, VoidCallback? press) =>
-    TextButton(
-      style: TextButton.styleFrom(
-        foregroundColor: colors.ink,
-        minimumSize: const Size(44, 44),
-      ),
-      onPressed: press,
-      child: Text(label),
-    );
+Widget _filled(
+  String label,
+  AppColors colors,
+  VoidCallback? press, {
+  bool destructive = false,
+}) => FilledButton(
+  style:
+      (destructive
+              ? deleteButtonStyle()
+              : FilledButton.styleFrom(
+                  backgroundColor: colors.brass,
+                  foregroundColor: colors.onBrass,
+                ))
+          .copyWith(
+            minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+            textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 14)),
+          ),
+  onPressed: press,
+  child: Text(label),
+);
 
 String _failureText(Map<String, Object?> result) =>
     result['reason'] == 'changed'
-    ? 'This changed before you confirmed. Check the new version below.'
+    ? 'Changed before you confirmed, see the new version below'
     : result['message'] as String? ?? 'The action could not be completed.';
-
 Iterable<String> _assumptionLines(Map<String, Object?> preview) sync* {
   final assumed = preview['assumed'];
   if (assumed is! List) return;

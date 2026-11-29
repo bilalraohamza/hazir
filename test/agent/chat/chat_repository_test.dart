@@ -181,7 +181,7 @@ void main() {
         throwsArgumentError,
       );
       await expectLater(
-        repository.addAction(turnId: turn, kind: 'answer', status: 'saved'),
+        repository.addAction(turnId: turn, kind: 'unknown', status: 'saved'),
         throwsArgumentError,
       );
       await expectLater(

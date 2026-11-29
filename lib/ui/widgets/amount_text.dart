@@ -12,6 +12,9 @@ class AmountText extends StatelessWidget {
     this.showDecimals = true,
     this.signed = false,
     this.hero,
+    this.decimalSize,
+    this.weight = FontWeight.w500,
+    this.decoration,
   });
 
   final Money m;
@@ -19,6 +22,9 @@ class AmountText extends StatelessWidget {
   final bool showDecimals;
   final bool signed;
   final bool? hero;
+  final double? decimalSize;
+  final FontWeight weight;
+  final TextDecoration? decoration;
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +44,8 @@ class AmountText extends StatelessWidget {
     final style = amountNumberStyle(
       m.minor == 0 ? colors.muted : colors.ink,
       size,
-    );
+      weight: weight,
+    ).copyWith(decoration: decoration);
     final small = style.copyWith(fontSize: size / 2);
     final raiseSymbol = hero ?? size >= 24;
     final fullSizeMinus = raiseSymbol && m.isNegative;
@@ -65,7 +72,10 @@ class AmountText extends StatelessWidget {
             if (decimals.isNotEmpty)
               TextSpan(
                 text: decimals,
-                style: small.copyWith(color: colors.muted),
+                style: style.copyWith(
+                  color: colors.muted,
+                  fontSize: decimalSize ?? size / 2,
+                ),
               ),
           ],
         ),
@@ -75,11 +85,18 @@ class AmountText extends StatelessWidget {
   }
 }
 
-TextStyle amountNumberStyle(Color ink, double size) => TextStyle(
+TextStyle amountNumberStyle(
+  Color ink,
+  double size, {
+  FontWeight weight = FontWeight.w500,
+}) => TextStyle(
   color: ink,
   fontFamily: 'Bricolage',
   fontSize: size,
-  fontWeight: FontWeight.w500,
-  fontVariations: const [FontVariation('wdth', 80), FontVariation('wght', 500)],
+  fontWeight: weight,
+  fontVariations: [
+    const FontVariation('wdth', 80),
+    FontVariation('wght', weight.value.toDouble()),
+  ],
   fontFeatures: const [FontFeature.tabularFigures()],
 );

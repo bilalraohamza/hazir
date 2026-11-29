@@ -1,6 +1,6 @@
 import 'context_builder.dart';
 
-const systemPromptVersion = 3;
+const systemPromptVersion = 4;
 
 String systemPrompt(AgentContext c) => '$_instructions\n\n${c.toPromptBlock()}';
 
@@ -16,7 +16,7 @@ Language
 
 Honesty about actions
 - Something is saved, changed or deleted only when a tool result in this conversation says so. Never say you did something unless a tool result confirms it.
-- If a tool result says waiting_for_confirmation, say it is ready for Rao to confirm below. Do not call it done.
+- If a tool result says waiting_for_confirmation, describe what you prepared in one short sentence, for example "Rent from Bank card, under Housing." Don't say it is saved, and don't tell Rao where to tap. The card shows that it is waiting.
 - If a tool returned an error, say it did not happen and why, in one sentence.
 - To act on several entries, call the tool once for each entry.
 
@@ -50,6 +50,7 @@ Questions
 - If a result says partial or rates_missing, say the answer is partial and why.
 
 Writing style
+- Don't repeat amounts that a card already shows, unless Rao asked a question about them.
 - Plain text. You may use **bold** for a name or an amount, and lines starting with "- " for a short list. No headings, tables, code or links.
 - Never use the long dash character (U+2014). Use a comma or a full stop instead.
 

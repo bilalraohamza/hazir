@@ -24,19 +24,28 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 2) {
-        await transaction(() async {
+      await customStatement('PRAGMA foreign_keys = OFF');
+      await transaction(() async {
+        if (from < 2) {
           await migrator.createTable(chatMessages);
           await migrator.createTable(chatActions);
-        });
-      } else if (from < 3) {
-        await migrator.addColumn(chatMessages, chatMessages.noChangesNotice);
-      }
+        } else {
+          if (from < 3) {
+            await migrator.addColumn(
+              chatMessages,
+              chatMessages.noChangesNotice,
+            );
+          }
+          if (from < 4) {
+            await migrator.alterTable(TableMigration(chatActions));
+          }
+        }
+      });
     },
     beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
   );

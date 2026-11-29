@@ -7,6 +7,82 @@ import 'package:flutter_test/flutter_test.dart';
 import 'schema/schema.dart';
 
 void main() {
+  test('v4 preserves populated v3 chat and accepts answer actions', () async {
+    final directory = await Directory.systemTemp.createTemp('hazir-chat-v3-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}${Platform.pathSeparator}chat.db');
+    final old = GeneratedHelper().databaseForVersion(NativeDatabase(file), 3);
+    const tables = ['chat_messages', 'chat_actions'];
+    final before = <String, List<Map<String, Object?>>>{};
+    try {
+      await old.customStatement(
+        "INSERT INTO chat_messages (id, role, text, created_at) VALUES (11, 'user', 'Question', 1795881600)",
+      );
+      await old.customStatement(
+        "INSERT INTO chat_messages (id, role, text, turn_id, no_changes_notice, created_at) VALUES (12, 'assistant', 'Reply', 11, 1, 1795881601)",
+      );
+      var id = 20;
+      for (final (kind, status) in [
+        ('saved', 'saved'),
+        ('saved', 'undone'),
+        ('proposed', 'pending'),
+        ('proposed', 'confirmed'),
+        ('proposed', 'cancelled'),
+        ('error', 'failed'),
+      ]) {
+        await old.customStatement(
+          'INSERT INTO chat_actions VALUES (?, 11, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            ++id,
+            kind,
+            'tool$id',
+            '{}',
+            status,
+            id + 100,
+            '{}',
+            1795881600 + id,
+          ],
+        );
+      }
+      for (final table in tables) {
+        before[table] =
+            (await old.customSelect('SELECT * FROM $table ORDER BY id').get())
+                .map((row) => row.data)
+                .toList();
+      }
+    } finally {
+      await old.close();
+    }
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    expect(
+      (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+        'user_version',
+      ),
+      4,
+    );
+    for (final table in tables) {
+      expect(
+        (await db.customSelect('SELECT * FROM $table ORDER BY id').get()).map(
+          (row) => row.data,
+        ),
+        before[table],
+      );
+    }
+    expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
+    final id = await db
+        .into(db.chatActions)
+        .insert(
+          ChatActionsCompanion.insert(
+            turnId: 11,
+            kind: 'answer',
+            status: 'shown',
+            createdAt: DateTime(2026, 11, 28),
+          ),
+        );
+    expect(id, greaterThan(26));
+  });
+
   test('upgrades populated v2 chat and leaves the new notice unset', () async {
     final directory = await Directory.systemTemp.createTemp('hazir-chat-v2-');
     addTearDown(() => directory.delete(recursive: true));
@@ -28,7 +104,7 @@ void main() {
     final db = AppDatabase(NativeDatabase(file));
     addTearDown(db.close);
     final version = await db.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 3);
+    expect(version.read<int>('user_version'), 4);
     final messages = await db.select(db.chatMessages).get();
     expect(messages.map((row) => (row.id, row.text, row.turnId)), [
       (11, 'Original question', null),
@@ -77,7 +153,7 @@ void main() {
       final version = await upgraded
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(version.read<int>('user_version'), 3);
+      expect(version.read<int>('user_version'), 4);
       final account = await upgraded.select(upgraded.accounts).getSingle();
       expect(account.toJson(), containsPair('name', 'Wallet'));
       expect(

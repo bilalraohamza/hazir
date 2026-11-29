@@ -338,3 +338,15 @@ These answers are part of the plan. Where they differ from a task above, these w
 - Use system prompt v3 to honor explicit archive or delete requests and ask which action Rao meant when his wording is ambiguous.
 - Accept only argument names in `assumed` and show their preview values on proposal cards. Clear categories such as Food for lunch do not require confirmation on their own.
 - Blend the Settings theme selector track over the section surface so it remains visible in light and dark mode.
+
+## Fix batch 2 (2026-11-29)
+
+1. Shared light and dark action cards use the same surface, border, typography and footer layout.
+2. App-generated status lines cover saved, confirmed, pending, undone, deleted, failed and cancelled actions.
+3. Transfer cards show both amounts and the route between accounts.
+4. Destructive cards show the affected object, entry count, warning and confirmation action.
+5. Error cards keep messages visible and provide details, manual entry and recovery actions.
+6. Schema v4 rebuilds ChatActions to allow `answer` and `shown`, used for affordability figures. The v3 snapshot and migration test preserve existing chat data.
+7. Chat uses the `bubble` token for user messages, local day separators and reduced-motion thinking dots.
+8. Confirm both or Confirm all processes pending entry proposals independently and excludes destructive tools.
+9. Prompt v4 describes prepared actions and lets the cards show their status and amounts.

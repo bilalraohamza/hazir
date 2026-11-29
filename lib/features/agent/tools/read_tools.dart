@@ -132,6 +132,10 @@ void registerReadTools(
         'description': 'Positive purchase amount as a decimal string.',
       },
       'currency': {..._string, 'description': 'Purchase currency code.'},
+      'item': {
+        ..._string,
+        'description': 'Optional item name as stated by Rao.',
+      },
     },
   );
 }
@@ -366,6 +370,7 @@ class _ReadTools {
     final parsed = money(args, 'amount', 'currency');
     if (parsed is ToolError) return parsed;
     final amount = parsed as Money;
+    final item = args['item'];
     return db.transaction(() async {
       final accounts = (await ledger.balances())
           .where(_availableAccount)
@@ -387,6 +392,8 @@ class _ReadTools {
       final partial = worth.ratesMissing || purchase == null;
       return ToolOk({
         'available': moneyJson(available),
+        'purchase': moneyJson(purchase ?? amount),
+        if (item is String && item.trim().isNotEmpty) 'item': item.trim(),
         'available_after': purchase == null
             ? null
             : moneyJson(available - purchase),

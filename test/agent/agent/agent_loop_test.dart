@@ -113,6 +113,68 @@ void main() {
       (jsonDecode(message.jsonContent) as Map).cast<String, Object?>();
 
   test(
+    'confirmAll continues after a changed entry and skips deletion',
+    () async {
+      final loop = loopWith([]);
+      final turn = await chat.addUser('Three actions');
+      final tool = tools.byName('add_expense')!;
+      for (final account in [wechat, alipay]) {
+        final result = (await tool.validate!({
+          ...expense(amount: '500').arguments,
+          'account_id': account,
+        })).toJson();
+        await chat.addAction(
+          turnId: turn,
+          kind: 'proposed',
+          status: 'pending',
+          toolName: tool.name,
+          argumentsJson: jsonEncode(result),
+        );
+      }
+      await chat.addAction(
+        turnId: turn,
+        kind: 'proposed',
+        status: 'pending',
+        toolName: 'delete_account',
+      );
+      await db.customStatement(
+        "UPDATE accounts SET name = 'Renamed' WHERE id = ?",
+        [wechat],
+      );
+      await loop.confirmAll(turn);
+      expect((await chat.actionsForTurn(turn)).map((a) => a.status), [
+        'failed',
+        'confirmed',
+        'pending',
+        'pending',
+      ]);
+      expect((await db.select(db.transactions).get()).single.accountId, alipay);
+    },
+  );
+
+  test(
+    'affordability stores a figures action while other reads stay text only',
+    () async {
+      final loop = loopWith([
+        () => calls([
+          toolCall('get_affordability', {
+            'amount': '50',
+            'currency': 'CNY',
+            'item': 'Phone',
+          }),
+        ]),
+        () => calls([toolCall('list_accounts', {})]),
+        () => const LlmResponse(text: 'Here are the figures.', toolCalls: []),
+      ]);
+      await loop.send('Can I buy a phone?');
+      final turn = (await chat.watchTurns().first).single;
+      final action = turn.actions.single;
+      expect((action.kind, action.status), ('answer', 'shown'));
+      expect(jsonDecode(action.resultJson!), containsPair('item', 'Phone'));
+    },
+  );
+
+  test(
     'small expense auto-saves and the final text belongs to its turn',
     () async {
       final loop = loopWith([
@@ -667,10 +729,10 @@ void main() {
   });
 
   test(
-    'version 3 uses the exact approved system prompt before the context',
+    'version 4 uses the exact approved system prompt before the context',
     () async {
       final built = await context.build();
-      expect(systemPromptVersion, 3);
+      expect(systemPromptVersion, 4);
       expect(
         systemPrompt(built),
         ('''You are Hazir, the money assistant inside Rao's budget app. You only help with Rao's money in Hazir: recording, changing and looking up his accounts, entries, categories and settings, and answering questions about them. Your tools are the complete list of what you can do.
@@ -685,7 +747,7 @@ Language
 
 Honesty about actions
 - Something is saved, changed or deleted only when a tool result in this conversation says so. Never say you did something unless a tool result confirms it.
-- If a tool result says waiting_for_confirmation, say it is ready for Rao to confirm below. Do not call it done.
+- If a tool result says waiting_for_confirmation, describe what you prepared in one short sentence, for example "Rent from Bank card, under Housing." Don't say it is saved, and don't tell Rao where to tap. The card shows that it is waiting.
 - If a tool returned an error, say it did not happen and why, in one sentence.
 - To act on several entries, call the tool once for each entry.
 
@@ -719,6 +781,7 @@ Questions
 - If a result says partial or rates_missing, say the answer is partial and why.
 
 Writing style
+- Don't repeat amounts that a card already shows, unless Rao asked a question about them.
 - Plain text. You may use **bold** for a name or an amount, and lines starting with "- " for a short list. No headings, tables, code or links.
 - Never use the long dash character (U+2014). Use a comma or a full stop instead.
 

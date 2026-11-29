@@ -113,6 +113,7 @@ class ChatActions extends Table {
     'saved',
     'proposed',
     'error',
+    'answer',
   });
   static const statuses = ChatValueConverter('status', {
     'saved',
@@ -121,6 +122,7 @@ class ChatActions extends Table {
     'confirmed',
     'cancelled',
     'failed',
+    'shown',
   });
 
   IntColumn get id => integer().autoIncrement()();
@@ -135,7 +137,7 @@ class ChatActions extends Table {
 
   @override
   List<String> get customConstraints => [
-    "CHECK (kind IN ('saved', 'proposed', 'error'))",
-    "CHECK (status IN ('saved', 'undone', 'pending', 'confirmed', 'cancelled', 'failed'))",
+    "CHECK (kind IN ('saved', 'proposed', 'error', 'answer'))",
+    "CHECK (status IN ('saved', 'undone', 'pending', 'confirmed', 'cancelled', 'failed', 'shown'))",
   ];
 }

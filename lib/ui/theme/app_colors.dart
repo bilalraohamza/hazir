@@ -14,10 +14,11 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.dollar,
     required this.gain,
     required this.warning,
+    required this.bubble,
   });
 
   final Color ground, surface, ink, muted, rule, brass, onBrass;
-  final Color yuan, rupee, dollar, gain, warning;
+  final Color yuan, rupee, dollar, gain, warning, bubble;
 
   static const light = AppColors(
     ground: Color(0xFFEEF1EC),
@@ -32,6 +33,7 @@ class AppColors extends ThemeExtension<AppColors> {
     dollar: Color(0xFF5F8696),
     gain: Color(0xFF2F7A4F),
     warning: Color(0xFFA32D2D),
+    bubble: Color(0xFFD3DDD4),
   );
 
   static const dark = AppColors(
@@ -47,6 +49,7 @@ class AppColors extends ThemeExtension<AppColors> {
     dollar: Color(0xFF8FB3C2),
     gain: Color(0xFF7FD1A0),
     warning: Color(0xFFF09595),
+    bubble: Color(0xFF24332C),
   );
 
   @override
@@ -63,6 +66,7 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? dollar,
     Color? gain,
     Color? warning,
+    Color? bubble,
   }) => AppColors(
     ground: ground ?? this.ground,
     surface: surface ?? this.surface,
@@ -76,6 +80,7 @@ class AppColors extends ThemeExtension<AppColors> {
     dollar: dollar ?? this.dollar,
     gain: gain ?? this.gain,
     warning: warning ?? this.warning,
+    bubble: bubble ?? this.bubble,
   );
 
   @override
@@ -94,6 +99,7 @@ class AppColors extends ThemeExtension<AppColors> {
       dollar: Color.lerp(dollar, other.dollar, t)!,
       gain: Color.lerp(gain, other.gain, t)!,
       warning: Color.lerp(warning, other.warning, t)!,
+      bubble: Color.lerp(bubble, other.bubble, t)!,
     );
   }
 }

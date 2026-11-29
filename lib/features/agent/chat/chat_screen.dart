@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
@@ -108,10 +109,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         itemCount: turns.length + (busy ? 1 : 0),
                         itemBuilder: (context, index) {
                           if (busy && index == 0) return const _ThinkingLine();
-                          final newest = index == (busy ? 1 : 0);
-                          final turn =
-                              turns[turns.length - 1 - index + (busy ? 1 : 0)];
-                          return _turn(turn, newest: newest, busy: busy);
+                          final turnIndex =
+                              turns.length - 1 - index + (busy ? 1 : 0);
+                          final turn = turns[turnIndex];
+                          final date = turn.user.createdAt.toLocal();
+                          final previous = turnIndex == 0
+                              ? null
+                              : turns[turnIndex - 1].user.createdAt.toLocal();
+                          return _turn(
+                            turn,
+                            newest: turnIndex == turns.length - 1,
+                            busy: busy,
+                            showDay:
+                                previous == null ||
+                                !DateUtils.isSameDay(date, previous),
+                          );
                         },
                       ),
               ),
@@ -171,14 +183,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ),
   );
 
-  Widget _turn(ChatTurn turn, {required bool newest, required bool busy}) {
+  Widget _turn(
+    ChatTurn turn, {
+    required bool newest,
+    required bool busy,
+    required bool showDay,
+  }) {
     final colors = Theme.of(context).extension<AppColors>()!;
+    final pending = turn.actions.where(isPendingEntryProposal).length;
     return Padding(
       key: ValueKey(turn.user.id),
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (showDay)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                _dayLabel(turn.user.createdAt),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colors.muted, fontSize: 12),
+              ),
+            ),
           Align(
             alignment: Alignment.centerRight,
             child: FractionallySizedBox(
@@ -188,9 +215,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 alignment: Alignment.centerRight,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: colors.rule, width: .7),
+                    color: colors.bubble,
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(18),
+                      topRight: Radius.circular(18),
+                      bottomLeft: Radius.circular(18),
+                      bottomRight: Radius.circular(6),
+                    ),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -208,7 +239,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
           for (final reply in turn.replies)
             Padding(
-              padding: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.only(top: 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -239,6 +270,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   busy: busy,
                 ),
               ),
+          if (pending >= 2)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '$pending entries waiting',
+                      style: TextStyle(color: colors.muted),
+                    ),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colors.brass,
+                      foregroundColor: colors.onBrass,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () => ref
+                              .read(agentLoopProvider)
+                              .confirmAll(turn.user.id),
+                    child: Text(pending == 2 ? 'Confirm both' : 'Confirm all'),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -311,6 +369,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   );
 }
 
+String _dayLabel(DateTime time) {
+  final date = time.toLocal();
+  final now = DateTime.now();
+  if (DateUtils.isSameDay(date, now)) return 'Today';
+  if (DateUtils.isSameDay(date, DateTime(now.year, now.month, now.day - 1))) {
+    return 'Yesterday';
+  }
+  return DateFormat('EEE d MMM').format(date);
+}
+
 class _ThinkingLine extends StatefulWidget {
   const _ThinkingLine();
 
@@ -343,42 +411,44 @@ class _ThinkingLineState extends State<_ThinkingLine>
 
   @override
   Widget build(BuildContext context) {
-    final muted = Theme.of(context).extension<AppColors>()!.muted;
-    return Row(
-      children: [
-        Text('Thinking…', style: TextStyle(color: muted)),
-        const SizedBox(width: 8),
-        ExcludeSemantics(
-          child: AnimatedBuilder(
-            animation: _animation,
-            builder: (_, _) => Row(
-              children: [
-                for (var i = 0; i < 3; i++)
-                  Container(
-                    margin: const EdgeInsets.only(right: 3),
-                    width: 4,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: muted.withValues(
-                        alpha:
-                            .35 +
-                            .65 *
-                                ((1 +
+    final colors = Theme.of(context).extension<AppColors>()!;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    const opacities = [1.0, .55, .25];
+    return Semantics(
+      label: 'Thinking',
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: AnimatedBuilder(
+          animation: _animation,
+          builder: (_, _) => Row(
+            spacing: 5,
+            children: [
+              for (final (i, alpha) in opacities.indexed)
+                Container(
+                  key: ValueKey('thinking-dot-$i'),
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: colors.brass.withValues(
+                      alpha: reduced
+                          ? alpha
+                          : alpha *
+                                (.87 +
+                                    .13 *
                                         math.cos(
                                           2 *
                                               math.pi *
                                               (_animation.value - i / 3),
-                                        )) /
-                                    2),
-                      ),
+                                        )),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

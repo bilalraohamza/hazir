@@ -86,6 +86,67 @@ void main() {
   Future<ChatTurn> latest() async =>
       (await chat.watchTurns(limit: 1).first).single;
 
+  testWidgets('shows local day separators and confirms both entries', (
+    tester,
+  ) async {
+    await ChatRepository(
+      fixture.db,
+      clock: () => DateTime.now().subtract(const Duration(days: 1)),
+    ).addUser('Yesterday’s message');
+    final first = expense('500').toolCalls.single;
+    final second = expense('600').toolCalls.single;
+    await open(tester, [
+      () => LlmResponse(
+        text: null,
+        toolCalls: [
+          first,
+          ToolCall(
+            id: 'second',
+            name: second.name,
+            arguments: second.arguments,
+            rawArguments: second.rawArguments,
+          ),
+        ],
+      ),
+      () => reply,
+    ]);
+    expect(find.text('Yesterday'), findsOneWidget);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('2 entries waiting'), findsOneWidget);
+    await tester.ensureVisible(find.text('Confirm both'));
+    await tester.tap(find.text('Confirm both'));
+    await tester.pumpAndSettle();
+    expect(await entries(), hasLength(2));
+    expect((await latest()).actions.map((action) => action.status), [
+      'confirmed',
+      'confirmed',
+    ]);
+  });
+
+  for (final (balance, label) in [(5000, 'Short by'), (15000, 'Left after')]) {
+    testWidgets('affordability figures show $label', (tester) async {
+      await fixture.db.customStatement(
+        'UPDATE accounts SET opening_minor = ? WHERE id = ?',
+        [balance, wechat.id],
+      );
+      await open(tester, [
+        () => tool('get_affordability', {
+          'amount': '100',
+          'currency': 'CNY',
+          'item': 'Headphones',
+        }),
+        () => const LlmResponse(text: 'Here are the figures.', toolCalls: []),
+      ]);
+      await submit(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Available now'), findsOneWidget);
+      expect(find.text('Headphones'), findsOneWidget);
+      expect(find.text(label), findsOneWidget);
+    });
+  }
+
   testWidgets('shows assistant replies above actions and styles basic markup', (
     tester,
   ) async {
@@ -143,7 +204,7 @@ void main() {
     );
     await open(tester, []);
     expect(find.text('Provider refused the model'), findsNothing);
-    await tester.tap(find.text('Details'));
+    await tester.tap(find.text('Show details'));
     await tester.pumpAndSettle();
     expect(find.text('Provider refused the model'), findsOneWidget);
   });
@@ -169,7 +230,7 @@ void main() {
       final pending = Completer<LlmResponse>();
       await open(tester, [() => pending.future, () => reply]);
       await submit(tester);
-      expect(find.text('Thinking…'), findsOneWidget);
+      expect(find.bySemanticsLabel('Thinking'), findsOneWidget);
       expect(find.text('Lunch please'), findsOneWidget);
       expect(tester.widget<TextField>(composer).enabled, isFalse);
       pending.complete(expense('28'));
@@ -185,7 +246,7 @@ void main() {
       expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
-      expect(find.text('Undone'), findsOneWidget);
+      expect(find.text('Undone, the entry was removed'), findsOneWidget);
       expect(await entries(), isEmpty);
     },
   );
@@ -407,7 +468,7 @@ void main() {
       await tester.tap(find.text('Confirm'));
       await tester.pumpAndSettle();
       final old = find.text(
-        'This changed before you confirmed. Check the new version below.',
+        'Changed before you confirmed, see the new version below',
       );
       final fresh = find.textContaining('WeChat wallet').first;
       expect(old, findsOneWidget);
@@ -538,15 +599,43 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byType(ChatActionCard), findsNWidgets(actions.length));
-      expect(find.text('Undone'), findsOneWidget);
+      expect(find.text('Undone, the entry was removed'), findsOneWidget);
       expect(find.text('Cancelled'), findsOneWidget);
       expect(find.text('Done'), findsOneWidget);
       expect(find.text('Transfer'), findsOneWidget);
-      expect(find.text('WeChat to Alipay, 12:41'), findsOneWidget);
+      expect(find.text('WeChat to Alipay'), findsOneWidget);
+      expect(find.text('received ¥28.00'), findsOneWidget);
       expect(find.text('Add manually'), findsOneWidget);
     });
   }
 
+  testWidgets('thinking dots are static with reduced motion', (tester) async {
+    final pending = Completer<LlmResponse>();
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await open(tester, [() => pending.future]);
+    await submit(tester);
+    List<Color> dotColors() => [
+      for (var i = 0; i < 3; i++)
+        (tester
+                    .widget<Container>(find.byKey(ValueKey('thinking-dot-$i')))
+                    .decoration
+                as BoxDecoration)
+            .color!,
+    ];
+    final expected = [
+      for (final alpha in [1.0, .55, .25])
+        AppColors.light.brass.withValues(alpha: alpha),
+    ];
+    expect(dotColors(), expected);
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(dotColors(), expected);
+    expect(find.bySemanticsLabel('Thinking'), findsOneWidget);
+    expect(find.textContaining('Thinking'), findsNothing);
+    pending.complete(reply);
+    await tester.pumpAndSettle();
+  });
   testWidgets('Chat hides tab bar with keyboard and restores it', (
     tester,
   ) async {
