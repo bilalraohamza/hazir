@@ -52,6 +52,9 @@ class AgentContextBuilder {
   final AgentSettingsRepository _settings;
   final DateTime Function() _clock;
 
+  /// Every account, so callers can tell active and archived ones apart.
+  Future<List<Account>> accounts() => _db.select(_db.accounts).get();
+
   Future<AgentContext> build() => _db.transaction(() async {
     final now = _clock();
     final currency = await (_db.select(

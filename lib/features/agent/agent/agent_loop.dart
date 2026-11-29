@@ -11,6 +11,7 @@ import '../settings/agent_settings.dart';
 import '../tools/tool_registry.dart';
 import '../tools/tool_spec.dart';
 import '../tools/write_tool.dart' show sameJsonValue;
+import 'ambiguous_accounts.dart';
 import 'context_builder.dart';
 import 'system_prompt.dart';
 
@@ -236,6 +237,18 @@ class AgentLoop {
     if (_newEntryTools.contains(tool.name)) {
       // Keep the default date stable when the same turn is retried.
       args['at'] ??= user.createdAt.toLocal().toIso8601String();
+    }
+    if (_newEntryTools.contains(tool.name) || tool.name == 'edit_entry') {
+      // Never trust the model to pick between accounts that share a name.
+      final guessed = ambiguousAccountFields(
+        user.text,
+        await _context.accounts(),
+        args,
+      );
+      final assumed = args['assumed'] ?? const <Object?>[];
+      if (guessed.isNotEmpty && assumed is List) {
+        args['assumed'] = {...assumed, ...guessed}.toList();
+      }
     }
     return _chat.transaction(() async {
       final validation = await tool.validate!(args);

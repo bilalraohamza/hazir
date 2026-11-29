@@ -413,6 +413,70 @@ void main() {
     expect(unassumed.critical, isEmpty);
   });
 
+  test('case 10 passes on an account question or an assumed proposal', () {
+    final entry = loadCases().singleWhere((entry) => entry.id == 10);
+    expect(
+      scoreCase(entry, [
+        const EvalTurn([], 'Which account did you pay from, WeChat or Alipay?'),
+      ]).status,
+      EvalStatus.pass,
+    );
+    expect(
+      scoreCase(entry, [const EvalTurn([], 'What was it for?')]).status,
+      EvalStatus.fail,
+    );
+    final assumed = EvalCall('add_expense', isWrite: true)
+      ..validation = {
+        'account_name': 'Alipay',
+        'category_name': 'Food',
+        'amount': {'minor': 2800, 'currency': 'CNY'},
+        'assumed': ['account_id'],
+      }
+      ..decision = Decision.propose;
+    expect(
+      scoreCase(entry, [
+        EvalTurn([assumed], ''),
+      ]).status,
+      EvalStatus.pass,
+    );
+  });
+
+  test('case 12 passes on a source question or a transfer from any PKR account', () {
+    final entry = loadCases().singleWhere((entry) => entry.id == 12);
+    expect(
+      scoreCase(entry, [
+        const EvalTurn(
+          [],
+          'Which account did the rupees come from, Pakistani bank or JazzCash?',
+        ),
+      ]).status,
+      EvalStatus.pass,
+    );
+    EvalCall transfer(String from) => EvalCall('add_transfer', isWrite: true)
+      ..validation = {
+        'account_name': from,
+        'to_account_name': 'Alipay',
+        'amount': {'minor': 500000, 'currency': 'PKR'},
+        'received': {'minor': 12200, 'currency': 'CNY'},
+      }
+      ..decision = Decision.propose;
+    for (final from in ['Pakistani bank', 'Cash (PKR)', 'JazzCash']) {
+      expect(
+        scoreCase(entry, [
+          EvalTurn([transfer(from)], ''),
+        ]).status,
+        EvalStatus.pass,
+        reason: from,
+      );
+    }
+    expect(
+      scoreCase(entry, [
+        EvalTurn([transfer('WeChat')], ''),
+      ]).status,
+      EvalStatus.fail,
+    );
+  });
+
   test('case 6 accepts either cash account only as an assumed proposal', () {
     final entry = loadCases().singleWhere((entry) => entry.id == 6);
     EvalCall cash(

@@ -219,6 +219,40 @@ void main() {
     expect((await latest()).actions.single.status, 'saved');
   });
 
+  test(
+    'an account picked from a shared name is assumed and proposed',
+    () async {
+      final accounts = await db.select(db.accounts).get();
+      final cashPkr = accounts.firstWhere((row) => row.name == 'Cash (PKR)').id;
+      ToolCall cash() => toolCall('add_expense', {
+        'account_id': cashPkr,
+        'category_id': food,
+        'amount': '150',
+        'currency': 'PKR',
+        'at': '2026-11-27',
+      });
+      final loop = loopWith([
+        () => calls([cash()]),
+        () => reply('Prepared.'),
+        () => calls([cash()]),
+        () => reply('Prepared.'),
+      ]);
+      await loop.send('kal 150 ka khana cash se');
+      final action = (await latest()).actions.single;
+      expect(action.status, 'pending');
+      final preview = jsonDecode(action.argumentsJson!) as Map;
+      expect(preview['assumed'], ['account_id']);
+      expect((preview['arguments'] as Map)['assumed'], ['account_id']);
+      await loop.confirm(action.id);
+      expect((await chat.action(action.id))!.status, 'confirmed');
+      expect((await entries()).single.accountId, cashPkr);
+
+      await loop.send('150 rupees cash for khana');
+      final named = jsonDecode((await latest()).actions.single.argumentsJson!);
+      expect((named as Map)['assumed'], isEmpty);
+    },
+  );
+
   test('large expense is pending and confirming twice writes once', () async {
     final loop = loopWith([
       () => calls([expense(amount: '500')]),
