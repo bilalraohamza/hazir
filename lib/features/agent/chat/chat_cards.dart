@@ -85,7 +85,7 @@ class ChatActionCard extends ConsumerWidget {
   });
 
   final ChatAction action;
-  final String userText;
+  final String? userText;
   final bool newest, busy;
 
   @override
@@ -338,7 +338,7 @@ class _ChatErrorCard extends ConsumerStatefulWidget {
   });
 
   final ChatAction action;
-  final String userText;
+  final String? userText;
   final bool newest, busy;
 
   @override
@@ -426,7 +426,7 @@ class _ChatErrorCardState extends ConsumerState<_ChatErrorCard> {
             colors,
             widget.busy ? null : () => context.push('/assistant-settings'),
           )
-        else if (widget.newest)
+        else if (widget.newest && widget.userText != null)
           _filled(
             'Try again',
             colors,

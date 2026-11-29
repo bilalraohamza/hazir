@@ -2166,6 +2166,17 @@ class $ChatMessagesTable extends ChatMessages
     type: DriftSqlType.dateTime,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> deletedAt = GeneratedColumn<DateTime>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -2174,6 +2185,7 @@ class $ChatMessagesTable extends ChatMessages
     turnId,
     noChangesNotice,
     createdAt,
+    deletedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2221,6 +2233,12 @@ class $ChatMessagesTable extends ChatMessages
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
     return context;
   }
 
@@ -2256,6 +2274,10 @@ class $ChatMessagesTable extends ChatMessages
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
       )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}deleted_at'],
+      ),
     );
   }
 
@@ -2274,6 +2296,7 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
   final int? turnId;
   final bool? noChangesNotice;
   final DateTime createdAt;
+  final DateTime? deletedAt;
   const ChatMessage({
     required this.id,
     required this.role,
@@ -2281,6 +2304,7 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
     this.turnId,
     this.noChangesNotice,
     required this.createdAt,
+    this.deletedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2299,6 +2323,9 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
       map['no_changes_notice'] = Variable<bool>(noChangesNotice);
     }
     map['created_at'] = Variable<DateTime>(createdAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt);
+    }
     return map;
   }
 
@@ -2314,6 +2341,9 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
           ? const Value.absent()
           : Value(noChangesNotice),
       createdAt: Value(createdAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
     );
   }
 
@@ -2329,6 +2359,7 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
       turnId: serializer.fromJson<int?>(json['turnId']),
       noChangesNotice: serializer.fromJson<bool?>(json['noChangesNotice']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
     );
   }
   @override
@@ -2341,6 +2372,7 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
       'turnId': serializer.toJson<int?>(turnId),
       'noChangesNotice': serializer.toJson<bool?>(noChangesNotice),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'deletedAt': serializer.toJson<DateTime?>(deletedAt),
     };
   }
 
@@ -2351,6 +2383,7 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
     Value<int?> turnId = const Value.absent(),
     Value<bool?> noChangesNotice = const Value.absent(),
     DateTime? createdAt,
+    Value<DateTime?> deletedAt = const Value.absent(),
   }) => ChatMessage(
     id: id ?? this.id,
     role: role ?? this.role,
@@ -2360,6 +2393,7 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
         ? noChangesNotice.value
         : this.noChangesNotice,
     createdAt: createdAt ?? this.createdAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
   );
   ChatMessage copyWithCompanion(ChatMessagesCompanion data) {
     return ChatMessage(
@@ -2373,6 +2407,7 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
           ? data.noChangesNotice.value
           : this.noChangesNotice,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
     );
   }
 
@@ -2384,14 +2419,22 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
           ..write('messageText: $messageText, ')
           ..write('turnId: $turnId, ')
           ..write('noChangesNotice: $noChangesNotice, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('deletedAt: $deletedAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, role, messageText, turnId, noChangesNotice, createdAt);
+  int get hashCode => Object.hash(
+    id,
+    role,
+    messageText,
+    turnId,
+    noChangesNotice,
+    createdAt,
+    deletedAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2401,7 +2444,8 @@ class ChatMessage extends DataClass implements Insertable<ChatMessage> {
           other.messageText == this.messageText &&
           other.turnId == this.turnId &&
           other.noChangesNotice == this.noChangesNotice &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.deletedAt == this.deletedAt);
 }
 
 class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
@@ -2411,6 +2455,7 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
   final Value<int?> turnId;
   final Value<bool?> noChangesNotice;
   final Value<DateTime> createdAt;
+  final Value<DateTime?> deletedAt;
   const ChatMessagesCompanion({
     this.id = const Value.absent(),
     this.role = const Value.absent(),
@@ -2418,6 +2463,7 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
     this.turnId = const Value.absent(),
     this.noChangesNotice = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
   });
   ChatMessagesCompanion.insert({
     this.id = const Value.absent(),
@@ -2426,6 +2472,7 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
     this.turnId = const Value.absent(),
     this.noChangesNotice = const Value.absent(),
     required DateTime createdAt,
+    this.deletedAt = const Value.absent(),
   }) : role = Value(role),
        messageText = Value(messageText),
        createdAt = Value(createdAt);
@@ -2436,6 +2483,7 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
     Expression<int>? turnId,
     Expression<bool>? noChangesNotice,
     Expression<DateTime>? createdAt,
+    Expression<DateTime>? deletedAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -2444,6 +2492,7 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
       if (turnId != null) 'turn_id': turnId,
       if (noChangesNotice != null) 'no_changes_notice': noChangesNotice,
       if (createdAt != null) 'created_at': createdAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
     });
   }
 
@@ -2454,6 +2503,7 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
     Value<int?>? turnId,
     Value<bool?>? noChangesNotice,
     Value<DateTime>? createdAt,
+    Value<DateTime?>? deletedAt,
   }) {
     return ChatMessagesCompanion(
       id: id ?? this.id,
@@ -2462,6 +2512,7 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
       turnId: turnId ?? this.turnId,
       noChangesNotice: noChangesNotice ?? this.noChangesNotice,
       createdAt: createdAt ?? this.createdAt,
+      deletedAt: deletedAt ?? this.deletedAt,
     );
   }
 
@@ -2488,6 +2539,9 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt.value);
+    }
     return map;
   }
 
@@ -2499,7 +2553,8 @@ class ChatMessagesCompanion extends UpdateCompanion<ChatMessage> {
           ..write('messageText: $messageText, ')
           ..write('turnId: $turnId, ')
           ..write('noChangesNotice: $noChangesNotice, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('deletedAt: $deletedAt')
           ..write(')'))
         .toString();
   }
@@ -4801,6 +4856,7 @@ typedef $$ChatMessagesTableCreateCompanionBuilder =
       Value<int?> turnId,
       Value<bool?> noChangesNotice,
       required DateTime createdAt,
+      Value<DateTime?> deletedAt,
     });
 typedef $$ChatMessagesTableUpdateCompanionBuilder =
     ChatMessagesCompanion Function({
@@ -4810,6 +4866,7 @@ typedef $$ChatMessagesTableUpdateCompanionBuilder =
       Value<int?> turnId,
       Value<bool?> noChangesNotice,
       Value<DateTime> createdAt,
+      Value<DateTime?> deletedAt,
     });
 
 final class $$ChatMessagesTableReferences
@@ -4884,6 +4941,11 @@ class $$ChatMessagesTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4970,6 +5032,11 @@ class $$ChatMessagesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ChatMessagesTableOrderingComposer get turnId {
     final $$ChatMessagesTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -5021,6 +5088,9 @@ class $$ChatMessagesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
 
   $$ChatMessagesTableAnnotationComposer get turnId {
     final $$ChatMessagesTableAnnotationComposer composer = $composerBuilder(
@@ -5105,6 +5175,7 @@ class $$ChatMessagesTableTableManager
                 Value<int?> turnId = const Value.absent(),
                 Value<bool?> noChangesNotice = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
               }) => ChatMessagesCompanion(
                 id: id,
                 role: role,
@@ -5112,6 +5183,7 @@ class $$ChatMessagesTableTableManager
                 turnId: turnId,
                 noChangesNotice: noChangesNotice,
                 createdAt: createdAt,
+                deletedAt: deletedAt,
               ),
           createCompanionCallback:
               ({
@@ -5121,6 +5193,7 @@ class $$ChatMessagesTableTableManager
                 Value<int?> turnId = const Value.absent(),
                 Value<bool?> noChangesNotice = const Value.absent(),
                 required DateTime createdAt,
+                Value<DateTime?> deletedAt = const Value.absent(),
               }) => ChatMessagesCompanion.insert(
                 id: id,
                 role: role,
@@ -5128,6 +5201,7 @@ class $$ChatMessagesTableTableManager
                 turnId: turnId,
                 noChangesNotice: noChangesNotice,
                 createdAt: createdAt,
+                deletedAt: deletedAt,
               ),
           withReferenceMapper: (p0) => p0
               .map(

@@ -607,6 +607,7 @@ void main() {
       expect(actions.map((action) => action.status), ['failed', 'pending']);
       expect(jsonDecode(actions.first.resultJson!), {'reason': 'changed'});
       expect(actions.last.argumentsJson, contains('WeChat wallet'));
+      expect(jsonDecode(actions.last.argumentsJson!)['over_limit'], isTrue);
       expect(await entries(), isEmpty);
     },
   );

@@ -17,6 +17,36 @@ void main() {
     repository = ChatRepository(db, clock: () => now);
   });
 
+  test('soft-deleted messages are absent from history and empty turns do not count toward the limit', () async {
+    final first = await repository.addUser('Retained question');
+    final hiddenReply = await repository.addAssistant(first, 'Hidden reply');
+    await repository.addAssistant(first, 'Retained reply');
+    final hiddenUser = await repository.addUser('Hidden question');
+    final action = await repository.addAction(
+      turnId: hiddenUser,
+      kind: 'answer',
+      status: 'shown',
+    );
+    final empty = await repository.addUser('Hidden empty turn');
+    final newest = await repository.addUser('Newest message');
+    for (final id in [hiddenReply, hiddenUser, empty, hiddenUser]) {
+      await repository.deleteMessage(id);
+    }
+    final turns = await repository.watchTurns(limit: 3).first;
+    expect(turns.map((turn) => turn.user.id), [first, hiddenUser, newest]);
+    expect(turns.first.replies.map((message) => message.text), [
+      'Retained reply',
+    ]);
+    expect(turns[1].user.deletedAt, isNotNull);
+    expect(turns[1].actions.single.id, action);
+    expect(
+      (await repository.historyBefore(
+        newest,
+        8,
+      )).map((message) => message.text),
+      ['Retained question', 'Retained reply'],
+    );
+  });
   test(
     'groups replies and actions by turn and orders each group by time then ID',
     () async {

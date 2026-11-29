@@ -8,6 +8,9 @@ class AssistantText extends StatelessWidget {
 
   static final _bold = RegExp(r'\*\*([^*]+)\*\*');
 
+  static String plainText(String text) => text
+      .replaceAllMapped(_bold, (match) => match[1]!)
+      .replaceAll(RegExp(r'^[-*] ', multiLine: true), '\u2022 ');
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,

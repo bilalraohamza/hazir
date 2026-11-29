@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -9,6 +10,7 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../../app/providers.dart';
 import '../../../ui/theme/app_colors.dart';
+import '../../../ui/widgets/deletion_feedback.dart';
 import '../../../ui/widgets/page_header.dart';
 import 'assistant_text.dart';
 import 'chat_cards.dart';
@@ -35,8 +37,76 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
 
+  int? _revealedMessage;
+  bool _checkedHint = false;
+  bool _showHint = false;
+  bool _copied = false;
+  Timer? _copiedTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(_turnsProvider, (_, next) {
+      if (_checkedHint || (next.value?.length ?? 0) < 3) return;
+      _checkedHint = true;
+      unawaited(_claimHint());
+    }, fireImmediately: true);
+  }
+
+  Future<void> _claimHint() async {
+    if (await ref.read(chatRepositoryProvider).claimMessageActionsHint() &&
+        mounted) {
+      setState(() => _showHint = true);
+    }
+  }
+
+  Future<void> _copy(ChatMessage message) async {
+    await Clipboard.setData(
+      ClipboardData(text: AssistantText.plainText(message.text)),
+    );
+    if (!mounted) return;
+    _copiedTimer?.cancel();
+    setState(() => _copied = true);
+    _copiedTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  Future<void> _delete(ChatMessage message) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        final colors = Theme.of(context).extension<AppColors>()!;
+        return AlertDialog(
+          backgroundColor: colors.surface,
+          title: const Text('Delete this message?'),
+          content: const Text(
+            'Only the message is removed from Chat. Your entries and your balances stay as they are.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: deleteButtonStyle(),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Delete'),
+            ),
+          ],
+        );
+      },
+    );
+    if (accepted != true || !mounted) return;
+    await ref.read(chatRepositoryProvider).deleteMessage(message.id);
+    if (mounted && _revealedMessage == message.id) {
+      setState(() => _revealedMessage = null);
+    }
+  }
+
   @override
   void dispose() {
+    _copiedTimer?.cancel();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -127,7 +197,58 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         },
                       ),
               ),
-              _composer(colors, busy),
+              if (_showHint)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 3, 12, 5),
+                  child: Text(
+                    'Tap a message to copy or delete it.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: colors.muted, fontSize: 12),
+                  ),
+                ),
+              Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.topCenter,
+                children: [
+                  _composer(colors, busy),
+                  if (_copied)
+                    Positioned(
+                      top: -4,
+                      child: IgnorePointer(
+                        child: FractionalTranslation(
+                          translation: const Offset(0, -1),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colors.surface,
+                              border: Border.all(color: colors.rule, width: .7),
+                              borderRadius: BorderRadius.circular(18),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: colors.ink.withValues(alpha: .14),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 6,
+                                horizontal: 14,
+                              ),
+                              child: Text(
+                                'Copied',
+                                style: TextStyle(
+                                  color: colors.ink,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -206,57 +327,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 style: TextStyle(color: colors.muted, fontSize: 12),
               ),
             ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FractionallySizedBox(
-              widthFactor: .8,
-              alignment: Alignment.centerRight,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.bubble,
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(18),
-                      topRight: Radius.circular(18),
-                      bottomLeft: Radius.circular(18),
-                      bottomRight: Radius.circular(6),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 13,
-                      vertical: 9,
-                    ),
-                    child: Text(
-                      turn.user.text,
-                      style: TextStyle(color: colors.ink),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          if (turn.user.deletedAt == null)
+            _message(turn.user, colors, newest: newest, busy: busy),
           for (final reply in turn.replies)
             Padding(
               padding: const EdgeInsets.only(top: 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AssistantText(
-                    reply.text,
-                    style: TextStyle(color: colors.ink),
-                  ),
-                  if (reply.noChangesNotice == true)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        'No changes were made in this message.',
-                        style: TextStyle(color: colors.muted, fontSize: 12),
-                      ),
-                    ),
-                ],
-              ),
+              child: _message(reply, colors, newest: newest, busy: busy),
             ),
           for (final action in turn.actions)
             if (action.kind != 'error' || action.status != 'cancelled')
@@ -265,7 +341,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 padding: const EdgeInsets.only(top: 8),
                 child: ChatActionCard(
                   action: action,
-                  userText: turn.user.text,
+                  userText: turn.user.deletedAt == null ? turn.user.text : null,
                   newest: newest,
                   busy: busy,
                 ),
@@ -302,67 +378,198 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  Widget _message(
+    ChatMessage message,
+    AppColors colors, {
+    required bool newest,
+    required bool busy,
+  }) {
+    final isUser = message.role == 'user';
+    final revealed = _revealedMessage == message.id;
+    final alignment = isUser ? Alignment.centerRight : Alignment.centerLeft;
+    final content = isUser
+        ? Align(
+            alignment: alignment,
+            child: FractionallySizedBox(
+              widthFactor: .8,
+              alignment: alignment,
+              child: Align(
+                alignment: alignment,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.bubble,
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(18),
+                      topRight: Radius.circular(18),
+                      bottomLeft: Radius.circular(18),
+                      bottomRight: Radius.circular(6),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 13,
+                      vertical: 9,
+                    ),
+                    child: Text(
+                      message.text,
+                      style: TextStyle(color: colors.ink),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : AssistantText(message.text, style: TextStyle(color: colors.ink));
+    return TapRegion(
+      key: ValueKey('message-${message.id}'),
+      onTapOutside: revealed
+          ? (_) {
+              if (_revealedMessage == message.id) {
+                setState(() => _revealedMessage = null);
+              }
+            }
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GestureDetector(
+            onTap: newest
+                ? null
+                : () => setState(() => _revealedMessage = message.id),
+            child: content,
+          ),
+          if (message.noChangesNotice == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'No changes were made in this message.',
+                style: TextStyle(color: colors.muted, fontSize: 12),
+              ),
+            ),
+          if (newest || revealed)
+            Align(
+              alignment: alignment,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _messageButton(
+                    'Copy',
+                    PhosphorIconsRegular.copy,
+                    colors,
+                    () => _copy(message),
+                  ),
+                  _messageButton(
+                    'Delete message',
+                    PhosphorIconsRegular.trash,
+                    colors,
+                    busy ? null : () => _delete(message),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _messageButton(
+    String label,
+    IconData icon,
+    AppColors colors,
+    VoidCallback? onPressed,
+  ) => IconButton(
+    tooltip: label,
+    visualDensity: VisualDensity.standard,
+    constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+    padding: EdgeInsets.zero,
+    color: colors.muted,
+    onPressed: onPressed,
+    icon: PhosphorIcon(icon, size: 19),
+  );
+
   Widget _composer(AppColors colors, bool busy) => Padding(
     padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        IconButton(
-          tooltip: 'Add entry',
-          onPressed: () => context.push<int>('/entry'),
-          icon: PhosphorIcon(PhosphorIconsRegular.plus, color: colors.muted),
-        ),
         Expanded(
-          child: TextField(
-            key: const Key('chat-composer'),
-            controller: _input,
-            enabled: !busy,
-            minLines: 1,
-            maxLines: 4,
-            textInputAction: TextInputAction.newline,
-            decoration: InputDecoration(
-              hintText: 'What did you spend or earn?',
-              hintStyle: TextStyle(color: colors.muted),
-              filled: true,
-              fillColor: colors.surface,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 11,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(20),
-                borderSide: BorderSide(color: colors.rule, width: .7),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(20),
-                borderSide: BorderSide(color: colors.rule, width: .7),
-              ),
-              disabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(20),
-                borderSide: BorderSide(color: colors.rule, width: .7),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(20),
-                borderSide: BorderSide(color: colors.muted, width: .7),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: colors.rule, width: .7),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Add entry',
+                    onPressed: () => context.push<int>('/entry'),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 44,
+                      height: 44,
+                    ),
+                    icon: PhosphorIcon(
+                      PhosphorIconsRegular.plus,
+                      color: colors.muted,
+                    ),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      key: const Key('chat-composer'),
+                      controller: _input,
+                      enabled: !busy,
+                      keyboardType: TextInputType.multiline,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.newline,
+                      decoration: InputDecoration(
+                        hintText: 'What did you spend or earn?',
+                        hintStyle: TextStyle(color: colors.muted),
+                        filled: false,
+                        contentPadding: const EdgeInsets.fromLTRB(
+                          0,
+                          11,
+                          13,
+                          11,
+                        ),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 8),
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _input,
-          builder: (context, value, _) => IconButton.filled(
-            tooltip: 'Send',
-            style: IconButton.styleFrom(
-              backgroundColor: colors.brass,
-              foregroundColor: colors.onBrass,
-              disabledBackgroundColor: colors.rule,
-              disabledForegroundColor: colors.muted,
-              minimumSize: const Size(44, 44),
-            ),
-            onPressed: busy || value.text.trim().isEmpty ? null : _send,
-            icon: const PhosphorIcon(PhosphorIconsRegular.arrowUp),
-          ),
+          builder: (context, value, _) {
+            final hasText = value.text.trim().isNotEmpty;
+            final emptyFill = Theme.of(context).brightness == Brightness.dark
+                ? colors.bubble
+                : colors.rule;
+            return IconButton.filled(
+              tooltip: 'Send',
+              style: IconButton.styleFrom(
+                backgroundColor: colors.brass,
+                foregroundColor: colors.onBrass,
+                disabledBackgroundColor: hasText ? colors.brass : emptyFill,
+                disabledForegroundColor: hasText
+                    ? colors.onBrass
+                    : colors.muted,
+                fixedSize: const Size(48, 48),
+                shape: const CircleBorder(),
+              ),
+              onPressed: busy || !hasText ? null : _send,
+              icon: const PhosphorIcon(PhosphorIconsRegular.arrowUp),
+            );
+          },
         ),
       ],
     ),

@@ -7,7 +7,79 @@ import 'package:flutter_test/flutter_test.dart';
 import 'schema/schema.dart';
 
 void main() {
-  test('v4 preserves populated v3 chat and accepts answer actions', () async {
+  test('v5 adds only nullable deleted_at to populated v4 chat', () async {
+    final directory = await Directory.systemTemp.createTemp('hazir-chat-v4-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}${Platform.pathSeparator}chat.db');
+    final old = GeneratedHelper().databaseForVersion(NativeDatabase(file), 4);
+    late List<Map<String, Object?>> messages, actions, tables;
+    try {
+      await old.customStatement(
+        "INSERT INTO chat_messages VALUES (9, 'user', 'Question', NULL, NULL, 1795881600)",
+      );
+      await old.customStatement(
+        "INSERT INTO chat_messages VALUES (10, 'assistant', 'Reply', 9, 1, 1795881601)",
+      );
+      await old.customStatement(
+        "INSERT INTO chat_actions VALUES (11, 9, 'answer', 'get_affordability', NULL, 'shown', NULL, '{}', 1795881602)",
+      );
+      messages =
+          (await old
+                  .customSelect('SELECT * FROM chat_messages ORDER BY id')
+                  .get())
+              .map((row) => row.data)
+              .toList();
+      actions = (await old.customSelect('SELECT * FROM chat_actions').get())
+          .map((row) => row.data)
+          .toList();
+      tables =
+          (await old
+                  .customSelect(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name != 'chat_messages' ORDER BY name",
+                  )
+                  .get())
+              .map((row) => row.data)
+              .toList();
+    } finally {
+      await old.close();
+    }
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    expect(
+      (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+        'user_version',
+      ),
+      5,
+    );
+    final migrated = await db
+        .customSelect('SELECT * FROM chat_messages ORDER BY id')
+        .get();
+    expect(migrated.map((row) => row.readNullable<DateTime>('deleted_at')), [
+      null,
+      null,
+    ]);
+    expect(
+      migrated.map((row) => {...row.data}..remove('deleted_at')),
+      messages,
+    );
+    expect(
+      (await db.customSelect('SELECT * FROM chat_actions').get()).map(
+        (row) => row.data,
+      ),
+      actions,
+    );
+    expect(
+      (await db
+              .customSelect(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name != 'chat_messages' ORDER BY name",
+              )
+              .get())
+          .map((row) => row.data),
+      tables,
+    );
+    expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
+  });
+  test('preserves populated v3 chat and accepts answer actions', () async {
     final directory = await Directory.systemTemp.createTemp('hazir-chat-v3-');
     addTearDown(() => directory.delete(recursive: true));
     final file = File('${directory.path}${Platform.pathSeparator}chat.db');
@@ -59,13 +131,14 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      4,
+      5,
     );
     for (final table in tables) {
+      final rows = await db
+          .customSelect('SELECT * FROM $table ORDER BY id')
+          .get();
       expect(
-        (await db.customSelect('SELECT * FROM $table ORDER BY id').get()).map(
-          (row) => row.data,
-        ),
+        rows.map((row) => {...row.data}..remove('deleted_at')),
         before[table],
       );
     }
@@ -104,7 +177,7 @@ void main() {
     final db = AppDatabase(NativeDatabase(file));
     addTearDown(db.close);
     final version = await db.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 4);
+    expect(version.read<int>('user_version'), 5);
     final messages = await db.select(db.chatMessages).get();
     expect(messages.map((row) => (row.id, row.text, row.turnId)), [
       (11, 'Original question', null),
@@ -153,7 +226,7 @@ void main() {
       final version = await upgraded
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(version.read<int>('user_version'), 4);
+      expect(version.read<int>('user_version'), 5);
       final account = await upgraded.select(upgraded.accounts).getSingle();
       expect(account.toJson(), containsPair('name', 'Wallet'));
       expect(

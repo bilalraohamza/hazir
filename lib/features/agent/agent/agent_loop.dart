@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/money/money.dart';
 import '../../ledger/deletion_service.dart';
 import '../chat/chat_repository.dart';
 import '../llm/llm_client.dart';
@@ -57,6 +58,7 @@ class AgentLoop {
     final turns = await _chat.watchTurns(limit: 1).first;
     if (turns.isEmpty || turns.single.user.id != turnId) return;
     final turn = turns.single;
+    if (turn.user.deletedAt != null) return;
     final newest = turn.actions.lastOrNull;
     if (newest == null || newest.kind != 'error' || newest.status != 'failed') {
       return;
@@ -238,20 +240,7 @@ class AgentLoop {
         threshold: threshold,
       );
       if (decision == Decision.propose) {
-        final assumed = preview['assumed'];
-        final overLimit = switch (preview['policy_amount']) {
-          {'minor': final int minor, 'currency': final String currency} =>
-            currency == threshold.currency && minor >= threshold.minor,
-          _ => false,
-        };
-        await _propose(user.id, tool.name, {
-          ...preview,
-          if (overLimit &&
-              assumed is List &&
-              assumed.isEmpty &&
-              (tool.name == 'add_expense' || tool.name == 'add_income'))
-            'over_limit': true,
-        });
+        await _propose(user.id, tool.name, preview, threshold);
         return _pendingResult(preview);
       }
 
@@ -290,14 +279,35 @@ class AgentLoop {
     return null;
   }
 
-  Future<int> _propose(int turnId, String name, Map<String, Object?> preview) =>
-      _chat.addAction(
-        turnId: turnId,
-        kind: 'proposed',
-        status: 'pending',
-        toolName: name,
-        argumentsJson: jsonEncode(preview),
-      );
+  Future<int> _propose(
+    int turnId,
+    String name,
+    Map<String, Object?> preview,
+    Money threshold,
+  ) {
+    final assumed = preview['assumed'];
+    final overLimit = switch (preview['policy_amount']) {
+      {'minor': final int minor, 'currency': final String currency} =>
+        currency == threshold.currency &&
+            minor >= 0 &&
+            minor >= threshold.minor,
+      _ => false,
+    };
+    return _chat.addAction(
+      turnId: turnId,
+      kind: 'proposed',
+      status: 'pending',
+      toolName: name,
+      argumentsJson: jsonEncode({
+        ...preview,
+        if (overLimit &&
+            assumed is List &&
+            assumed.isEmpty &&
+            (name == 'add_expense' || name == 'add_income'))
+          'over_limit': true,
+      }),
+    );
+  }
 
   ToolOk _pendingResult(Map<String, Object?> preview) => ToolOk({
     'status': 'waiting_for_confirmation',
@@ -380,7 +390,12 @@ class AgentLoop {
           'failed',
           resultJson: jsonEncode({'reason': 'changed'}),
         );
-        await _propose(action.turnId, tool.name, fresh.data);
+        await _propose(
+          action.turnId,
+          tool.name,
+          fresh.data,
+          await _settings.readLargeAmountThreshold(),
+        );
       } else {
         await _failConfirmation(actionId, fresh as ToolError);
       }

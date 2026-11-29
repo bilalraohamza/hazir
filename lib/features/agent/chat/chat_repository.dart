@@ -28,6 +28,8 @@ bool isPendingEntryProposal(ChatAction action) =>
       'edit_entry',
     }.contains(action.toolName);
 
+const _messageActionsHintKey = 'chatMessageActionsHintShown';
+
 class ChatRepository {
   ChatRepository(this._db, {DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
@@ -54,9 +56,23 @@ class ChatRepository {
         .watch()
         .asyncMap(
           (_) => _db.transaction(() async {
+            final reply = _db.alias(messages, 'visible_reply');
+            final visibleReplies = _db.selectOnly(reply)
+              ..addColumns([reply.id])
+              ..where(
+                reply.turnId.equalsExp(messages.id) & reply.deletedAt.isNull(),
+              );
+            final existingActions = _db.selectOnly(actions)
+              ..addColumns([actions.id])
+              ..where(actions.turnId.equalsExp(messages.id));
             final recentIds = _db.selectOnly(messages)
               ..addColumns([messages.id])
-              ..where(messages.role.equals('user'))
+              ..where(
+                messages.role.equals('user') &
+                    (messages.deletedAt.isNull() |
+                        existsQuery(visibleReplies) |
+                        existsQuery(existingActions)),
+              )
               ..orderBy([
                 OrderingTerm.desc(messages.createdAt),
                 OrderingTerm.desc(messages.id),
@@ -72,7 +88,11 @@ class ChatRepository {
                     .get();
             final replies =
                 await (_db.select(messages)
-                      ..where((row) => row.turnId.isInQuery(recentIds))
+                      ..where(
+                        (row) =>
+                            row.turnId.isInQuery(recentIds) &
+                            row.deletedAt.isNull(),
+                      )
                       ..orderBy([
                         (row) => OrderingTerm.asc(row.createdAt),
                         (row) => OrderingTerm.asc(row.id),
@@ -198,13 +218,35 @@ class ChatRepository {
     RangeError.checkNotNegative(n, 'n');
     final rows =
         await (_db.select(_db.chatMessages)
-              ..where((row) => row.id.isSmallerThanValue(turnId))
+              ..where(
+                (row) =>
+                    row.id.isSmallerThanValue(turnId) & row.deletedAt.isNull(),
+              )
               ..orderBy([(row) => OrderingTerm.desc(row.id)])
               ..limit(n))
             .get();
     return rows.reversed.toList();
   }
 
+  Future<void> deleteMessage(int id) async {
+    await (_db.update(_db.chatMessages)
+          ..where((row) => row.id.equals(id) & row.deletedAt.isNull()))
+        .write(ChatMessagesCompanion(deletedAt: Value(_clock())));
+  }
+
+  Future<bool> claimMessageActionsHint() => _db.transaction(() async {
+    final existing =
+        await (_db.select(_db.settings)
+              ..where((row) => row.key.equals(_messageActionsHintKey)))
+            .getSingleOrNull();
+    if (existing != null) return false;
+    await _db
+        .into(_db.settings)
+        .insert(
+          SettingsCompanion.insert(key: _messageActionsHintKey, value: 'true'),
+        );
+    return true;
+  });
   Future<void> _requireUserTurn(int turnId) async {
     final turn =
         await (_db.select(_db.chatMessages)

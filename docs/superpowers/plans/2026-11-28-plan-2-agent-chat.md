@@ -350,3 +350,6 @@ These answers are part of the plan. Where they differ from a task above, these w
 7. Chat uses the `bubble` token for user messages, local day separators and reduced-motion thinking dots.
 8. Confirm both or Confirm all processes pending entry proposals independently and excludes destructive tools.
 9. Prompt v4 describes prepared actions and lets the cards show their status and amounts.
+10. Schema v5 adds nullable `ChatMessages.deletedAt` only. Message actions support plain-text copy, a one-time hint and deletion that preserves replies and cards and omits deleted messages from model history.
+11. The composer puts Add inside the field, uses a circular Send button and keeps Enter for newlines.
+12. Widget coverage and populated v3/v4 migrations verify card states, motion, confirmation, affordability, copy, deletion, hint persistence and multiline input.

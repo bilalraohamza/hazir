@@ -12,6 +12,7 @@ import 'package:budget_app/features/settings/assistant_settings_screen.dart';
 import 'package:budget_app/ui/theme/app_colors.dart';
 import 'package:budget_app/ui/theme/app_theme.dart';
 import 'package:budget_app/ui/widgets/amount_text.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -635,6 +636,118 @@ void main() {
     expect(find.textContaining('Thinking'), findsNothing);
     pending.complete(reply);
     await tester.pumpAndSettle();
+  });
+  testWidgets('copies plain assistant text and dismisses the Copied pill', (
+    tester,
+  ) async {
+    final turn = await chat.addUser('Question');
+    await chat.addAssistant(turn, '**Total**\n- One item');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await open(tester, []);
+    expect(find.byTooltip('Copy'), findsNWidgets(2));
+    await tester.enterText(composer, 'Draft\nLine two\nLine three\nLine four');
+    await tester.pumpAndSettle();
+    final assistantCopy = find.byTooltip('Copy').hitTestable().last;
+    await tester.tap(assistantCopy);
+    await tester.pump();
+    expect(copied, 'Total\n• One item');
+    expect(find.text('Copied'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.text('Copied')).dy,
+      lessThan(tester.getTopLeft(composer).dy),
+    );
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(find.text('Copied'), findsNothing);
+  });
+
+  testWidgets('deletes message text and preserves replies, cards and ledger', (
+    tester,
+  ) async {
+    await open(tester, [() => expense('28'), () => reply]);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    final before = await entries();
+    final ledger = ProviderScope.containerOf(tester.element(composer))
+        .read(ledgerServiceProvider);
+    final balance = await ledger.watchBalances().first;
+    final turn = await latest();
+    await tester.tap(find.byTooltip('Delete message').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this message?'), findsOneWidget);
+    expect(
+      find.text(
+        'Only the message is removed from Chat. Your entries and your balances stay as they are.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lunch please'), findsNothing);
+    expect(find.text('All set.'), findsOneWidget);
+    expect(find.text('Saved'), findsOneWidget);
+    expect(await entries(), before);
+    expect(
+      (await ledger.watchBalances().first).map((row) => row.balance),
+      balance.map((row) => row.balance),
+    );
+    expect(await chat.actionsForTurn(turn.user.id), turn.actions);
+  });
+
+  testWidgets(
+    'shows the hint once and reveals only the tapped older message actions',
+    (tester) async {
+      await chat.addUser('Older one');
+      await chat.addUser('Older two');
+      await chat.addUser('Newest message');
+      await open(tester, []);
+      const hint = 'Tap a message to copy or delete it.';
+      expect(find.text(hint), findsOneWidget);
+      expect(find.byTooltip('Copy'), findsOneWidget);
+      await tester.tap(find.text('Older one'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Copy'), findsNWidgets(2));
+      await tester.tap(find.text('Older two'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Copy'), findsNWidgets(2));
+      await tester.tap(find.text('Today'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Copy'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await open(tester, []);
+      expect(find.text(hint), findsNothing);
+    },
+  );
+
+  testWidgets('composer Enter inserts a newline and only Send submits', (
+    tester,
+  ) async {
+    await open(tester, [() => reply]);
+    await tester.enterText(composer, 'First line');
+    final field = tester.widget<TextField>(composer);
+    expect(field.textInputAction, TextInputAction.newline);
+    await tester.testTextInput.receiveAction(TextInputAction.newline);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'First line\nSecond line',
+        selection: TextSelection.collapsed(offset: 22),
+      ),
+    );
+    await tester.pump();
+    expect(await chat.watchTurns().first, isEmpty);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect((await latest()).user.text, 'First line\nSecond line');
   });
   testWidgets('Chat hides tab bar with keyboard and restores it', (
     tester,
