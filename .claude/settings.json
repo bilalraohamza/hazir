@@ -10,9 +10,7 @@
       "Read(./android/key.properties)",
       "Read(./**/*.jks)",
       "Read(./.env)",
-      "Read(./.env.*)",
-      "Bash(git push)",
-      "Bash(git push *)"
+      "Read(./.env.*)"
     ]
   },
   "env": {
