@@ -24,6 +24,8 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(fixture.build());
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Wealth'));
+    await tester.pumpAndSettle();
   }
 
   ProviderContainer providers(WidgetTester tester) =>

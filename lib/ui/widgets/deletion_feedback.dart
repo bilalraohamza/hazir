@@ -49,59 +49,76 @@ void Function(String, DeletionReceipt) deletionUndoFor(BuildContext context) {
     messenger.clearSnackBars();
     messenger.removeCurrentSnackBar();
     messenger.showSnackBar(
-      SnackBar(
+      _deletionSnackBar(
+        colors,
+        message,
         duration: const Duration(seconds: 8),
-        backgroundColor: colors.surface,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: colors.rule, width: .7),
-        ),
-        content: Row(
-          children: [
-            PhosphorIcon(
-              PhosphorIconsDuotone.trash,
-              size: 18,
-              color: colors.muted,
-              duotoneSecondaryColor: colors.muted,
-              duotoneSecondaryOpacity: .2,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(message, style: TextStyle(color: colors.ink)),
-            ),
-            const SizedBox(width: 12),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.brass,
-                foregroundColor: colors.onBrass,
-                minimumSize: const Size(0, 32),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                shape: const StadiumBorder(),
-              ),
-              onPressed: () async {
-                messenger.hideCurrentSnackBar();
-                try {
-                  await receipt.restore();
-                } catch (_) {
-                  if (messenger.mounted) {
-                    messenger.showSnackBar(
-                      SnackBar(
-                        backgroundColor: colors.surface,
-                        content: Text(
-                          'Could not undo this deletion.',
-                          style: TextStyle(color: colors.ink),
-                        ),
-                      ),
-                    );
-                  }
-                }
-              },
-              child: const Text('Undo'),
-            ),
-          ],
+        action: FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: colors.brass,
+            foregroundColor: colors.onBrass,
+            minimumSize: const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: const StadiumBorder(),
+          ),
+          onPressed: () async {
+            messenger.hideCurrentSnackBar();
+            try {
+              await receipt.restore();
+            } catch (_) {
+              if (messenger.mounted) {
+                messenger.showSnackBar(
+                  SnackBar(
+                    backgroundColor: colors.surface,
+                    content: Text(
+                      'Could not undo this deletion.',
+                      style: TextStyle(color: colors.ink),
+                    ),
+                  ),
+                );
+              }
+            }
+          },
+          child: const Text('Undo'),
         ),
       ),
     );
   };
 }
+
+void showDeletionFeedback(BuildContext context, String message) {
+  final colors = Theme.of(context).extension<AppColors>()!;
+  ScaffoldMessenger.of(context)
+      .showSnackBar(_deletionSnackBar(colors, message));
+}
+
+SnackBar _deletionSnackBar(
+  AppColors colors,
+  String message, {
+  Duration duration = const Duration(seconds: 4),
+  Widget? action,
+}) => SnackBar(
+  duration: duration,
+  backgroundColor: colors.surface,
+  behavior: SnackBarBehavior.floating,
+  shape: RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(12),
+    side: BorderSide(color: colors.rule, width: .7),
+  ),
+  content: Row(
+    children: [
+      PhosphorIcon(
+        PhosphorIconsDuotone.trash,
+        size: 18,
+        color: colors.muted,
+        duotoneSecondaryColor: colors.muted,
+        duotoneSecondaryOpacity: .2,
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(message, style: TextStyle(color: colors.ink)),
+      ),
+      if (action != null) ...[const SizedBox(width: 12), action],
+    ],
+  ),
+);

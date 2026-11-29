@@ -334,6 +334,19 @@ void main() {
     },
   );
 
+  test('retry omits the saved-action note when nothing was saved', () async {
+    final loop = loopWith([
+      () => throw const LlmException(LlmErrorKind.network, 'Offline'),
+      reply,
+    ]);
+    await loop.send('Lunch');
+    await loop.retry((await latest()).user.id);
+    expect(
+      client.requests.last.messages.whereType<SystemMessage>(),
+      hasLength(1),
+    );
+  });
+
   test(
     'retry refuses an older turn and a newest turn without a failed error',
     () async {

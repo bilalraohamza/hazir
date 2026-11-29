@@ -60,7 +60,7 @@ void main() {
   }
 
   Future<void> entry(WidgetTester tester) async {
-    await tap(tester, find.text('Chat'));
+    await tap(tester, find.text('Chat').last);
     await tap(tester, find.byTooltip('Add entry'));
   }
 
@@ -347,6 +347,7 @@ void main() {
     );
     await tap(tester, find.byTooltip('Back'));
     await tap(tester, find.byTooltip('Back'));
+    await tap(tester, find.text('Wealth'));
     expect(
       tester.getTopLeft(find.text('Alipay')).dy,
       lessThan(tester.getTopLeft(find.text('WeChat')).dy),

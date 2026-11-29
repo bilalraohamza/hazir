@@ -36,8 +36,10 @@ class ChatRepository {
     RangeError.checkNotNegative(limit, 'limit');
     final messages = _db.chatMessages;
     final actions = _db.chatActions;
+    // Drift shares watched queries by SQL and parameters, so use a chat-specific
+    // SQL key to keep this subscription separate from the ledger's watch query.
     return _db
-        .customSelect('SELECT 1', readsFrom: {messages, actions})
+        .customSelect('SELECT 1 AS chat_update', readsFrom: {messages, actions})
         .watch()
         .asyncMap(
           (_) => _db.transaction(() async {

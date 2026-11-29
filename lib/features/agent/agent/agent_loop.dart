@@ -38,10 +38,11 @@ class AgentLoop {
 
   ValueListenable<bool> get busy => _busy;
 
-  Future<void> send(String userText) async {
+  Future<void> send(String userText, {VoidCallback? onStored}) async {
     if (userText.trim().isEmpty) return;
     await _whileIdle(() async {
       final turnId = await _chat.addUser(userText);
+      onStored?.call();
       await _run(await _chat.userMessage(turnId));
     });
   }
@@ -140,11 +141,13 @@ class AgentLoop {
     }
     if (retrying) {
       final actionLines = _savedLines(await _chat.actionsForTurn(user.id));
-      messages.add(
-        SystemMessage(
-          'Already done in this turn, do not repeat: ${actionLines.join('\n')}',
-        ),
-      );
+      if (actionLines.isNotEmpty) {
+        messages.add(
+          SystemMessage(
+            'Already done in this turn, do not repeat: ${actionLines.join('\n')}',
+          ),
+        );
+      }
     }
     messages.add(UserMessage(user.text));
     return messages;
@@ -315,28 +318,42 @@ class AgentLoop {
         );
         await _propose(action.turnId, tool.name, fresh.data);
       } else {
-        await _failConfirmation(
-          actionId,
-          fresh as ToolError,
-          reason: 'changed',
-        );
+        await _failConfirmation(actionId, fresh as ToolError);
       }
     });
   });
 
-  Future<void> _failConfirmation(
-    int actionId,
-    ToolError error, {
-    String? reason,
-  }) => _chat.setActionStatus(
-    actionId,
-    'failed',
-    resultJson: jsonEncode({
-      'reason': ?reason,
-      'code': error.code,
-      'message': error.message,
-    }),
-  );
+  Future<void> _failConfirmation(int actionId, ToolError error) =>
+      _chat.setActionStatus(
+        actionId,
+        'failed',
+        resultJson: jsonEncode({'code': error.code, 'message': error.message}),
+      );
+
+  Future<void> confirmWithEntry(int actionId, int transactionId) =>
+      _whileIdle(() async {
+        await _chat.transaction(() async {
+          final action = await _chat.action(actionId);
+          if (action == null ||
+              action.kind != 'proposed' ||
+              action.status != 'pending') {
+            return;
+          }
+          if (action.toolName == 'edit_entry') {
+            if (_storedMap(action.argumentsJson)['entry_id'] != transactionId) {
+              return;
+            }
+          } else if (!_newEntryTools.contains(action.toolName)) {
+            return;
+          }
+          await _chat.setActionStatus(
+            actionId,
+            'confirmed',
+            transactionId: transactionId,
+            resultJson: jsonEncode({'transaction_id': transactionId}),
+          );
+        });
+      });
 
   Future<void> cancel(int actionId) => _whileIdle(() async {
     await _chat.transaction(() async {

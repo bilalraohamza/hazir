@@ -24,7 +24,7 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(fixture.build());
     await t.pumpAndSettle();
-    await t.tap(find.text('Chat'));
+    await t.tap(find.text('Chat').last);
     await t.pumpAndSettle();
     if (history) {
       final ledger = ProviderScope.containerOf(

@@ -4,6 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/db/app_database.dart';
 import '../features/accounts/account_service.dart';
+import '../features/agent/agent/agent_loop.dart';
+import '../features/agent/agent/context_builder.dart';
+import '../features/agent/chat/chat_repository.dart';
+import '../features/agent/llm/openai_compatible_client.dart';
+import '../features/agent/policy/save_policy.dart';
+import '../features/agent/settings/agent_settings.dart';
+import '../features/agent/tools/account_tools.dart';
+import '../features/agent/tools/category_tools.dart';
+import '../features/agent/tools/entry_tools.dart';
+import '../features/agent/tools/read_tools.dart';
+import '../features/agent/tools/settings_tools.dart';
+import '../features/agent/tools/tool_registry.dart';
 import '../features/categories/category_service.dart';
 import '../features/fx/fx_service.dart';
 import '../features/fx/rates_api.dart';
@@ -56,3 +68,42 @@ final themeModeProvider = StreamProvider<ThemeMode>((ref) {
     },
   );
 });
+
+final chatRepositoryProvider = Provider<ChatRepository>(
+  (ref) => ChatRepository(ref.watch(databaseProvider)),
+);
+
+final toolRegistryProvider = Provider<ToolRegistry>((ref) {
+  final db = ref.watch(databaseProvider);
+  final ledger = ref.watch(ledgerServiceProvider);
+  final fx = ref.watch(fxServiceProvider);
+  final settings = ref.watch(agentSettingsRepositoryProvider);
+  final registry = ToolRegistry();
+  registerReadTools(registry, db, ledger, fx);
+  registerEntryTools(registry, db, ledger, fx, settings);
+  registerAccountTools(registry, db);
+  registerCategoryTools(registry, db);
+  registerSettingsTools(registry, db, settings);
+  return registry;
+});
+
+final savePolicyProvider = Provider<SavePolicy>((ref) => SavePolicy());
+
+final agentContextBuilderProvider = Provider<AgentContextBuilder>(
+  (ref) => AgentContextBuilder(
+    ref.watch(databaseProvider),
+    ref.watch(agentSettingsRepositoryProvider),
+  ),
+);
+
+final agentLoopProvider = Provider<AgentLoop>(
+  (ref) => AgentLoop(
+    ref.watch(llmClientProvider),
+    ref.watch(toolRegistryProvider),
+    ref.watch(savePolicyProvider),
+    ref.watch(chatRepositoryProvider),
+    ref.watch(agentContextBuilderProvider),
+    ref.watch(agentSettingsRepositoryProvider),
+    ref.watch(deletionServiceProvider),
+  ),
+);

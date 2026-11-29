@@ -2,7 +2,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../features/agent/chat/chat_screen.dart';
 import '../features/entry/entry_form_screen.dart';
+import '../features/settings/assistant_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/spending/spending_screen.dart';
 import '../features/wealth/wealth_screen.dart';
@@ -13,7 +15,7 @@ const _tabs = [
   (
     label: 'Chat',
     icon: PhosphorIconsDuotone.chatCircleText,
-    screen: PlaceholderTab('Chat', showAdd: true),
+    screen: ChatScreen(),
   ),
   (label: 'Wealth', icon: PhosphorIconsDuotone.wallet, screen: WealthScreen()),
   (
@@ -34,7 +36,7 @@ const _tabs = [
 ];
 
 GoRouter buildRouter() => GoRouter(
-  initialLocation: '/wealth',
+  initialLocation: '/chat',
   routes: [
     StatefulShellRoute.indexedStack(
       branches: [
@@ -48,16 +50,34 @@ GoRouter buildRouter() => GoRouter(
             ],
           ),
       ],
-      builder: (_, _, shell) =>
-          Scaffold(body: shell, bottomNavigationBar: _TabBar(shell)),
+      builder: (context, _, shell) {
+        final chatActive = shell.currentIndex == 0;
+        final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+        return Scaffold(
+          // Chat's scaffold handles its own keyboard inset.
+          resizeToAvoidBottomInset: chatActive ? false : null,
+          body: shell,
+          bottomNavigationBar: chatActive && keyboardOpen
+              ? null
+              : _TabBar(shell),
+        );
+      },
     ),
     GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+    GoRoute(
+      path: '/assistant-settings',
+      builder: (_, _) => const AssistantSettingsScreen(),
+    ),
     GoRoute(
       path: '/entry',
       builder: (_, state) {
         final kind = state.uri.queryParameters['kind'];
+        final edit = int.tryParse(state.uri.queryParameters['edit'] ?? '');
+        final draft = state.extra;
         return EntryFormScreen(
-          key: ValueKey(kind),
+          key: ValueKey((kind, edit)),
+          editTransactionId: edit,
+          initial: draft is EntryDraft ? draft : null,
           initialKind: kind == 'income' || kind == 'transfer'
               ? kind!
               : 'expense',

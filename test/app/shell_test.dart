@@ -1,3 +1,4 @@
+import 'package:budget_app/features/agent/chat/chat_screen.dart';
 import 'package:budget_app/features/entry/entry_form_screen.dart';
 import 'package:budget_app/features/settings/settings_screen.dart';
 import 'package:budget_app/features/spending/spending_screen.dart';
@@ -23,11 +24,14 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'opens Wealth and switches to Spending in ${brightness.name} mode',
+      'opens Chat and switches between Wealth and Spending in ${brightness.name} mode',
       (tester) async {
         tester.platformDispatcher.platformBrightnessTestValue = brightness;
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         await start(tester);
+        expect(find.byType(ChatScreen), findsOneWidget);
+        await tester.tap(find.text('Wealth'));
+        await tester.pumpAndSettle();
         final wealth = find.byType(WealthScreen);
         expect(wealth, findsOneWidget);
         final original = tester.element(wealth);
@@ -64,8 +68,6 @@ void main() {
     tester,
   ) async {
     await start(tester);
-    await tester.tap(find.text('Chat'));
-    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Add entry'));
     await tester.pumpAndSettle();
     final entry = find.byType(EntryFormScreen);
@@ -79,7 +81,7 @@ void main() {
     tester,
   ) async {
     await start(tester);
-    expect(find.byType(WealthScreen), findsOneWidget);
+    expect(find.byType(ChatScreen), findsOneWidget);
     final accounts = fixture.db.select(fixture.db.accounts).get();
     await tester.pump();
     expect(await accounts, hasLength(9));
@@ -87,8 +89,16 @@ void main() {
     fixture.api.response.complete({});
     await tester.pumpAndSettle();
     fixture.now = fixture.now.add(const Duration(days: 1));
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
     await tester.pumpAndSettle();
     expect(fixture.api.calls, 2);
   });
@@ -108,14 +118,15 @@ void main() {
   });
 
   testWidgets(
-    'Chat, Wealth and Spending align their add buttons and open preset kinds',
+    'Wealth and Spending align their add buttons and open preset kinds',
     (tester) async {
       await start(tester);
+      await tester.tap(find.text('Wealth'));
+      await tester.pumpAndSettle();
       final add = find.byTooltip('Add entry');
       final center = tester.getCenter(add);
       for (final (tab, kind) in [
         ('Wealth', 'transfer'),
-        ('Chat', 'expense'),
         ('Spending', 'expense'),
       ]) {
         await tester.tap(find.text(tab).last);
@@ -144,6 +155,8 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(400, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await start(tester);
+    await tester.tap(find.text('Wealth'));
+    await tester.pumpAndSettle();
   }
 
   final wealthScroll = find.descendant(
@@ -251,7 +264,7 @@ void main() {
       await tester.pumpAndSettle();
       await start(tester);
       expect(
-        Theme.of(tester.element(find.byType(WealthScreen)))
+        Theme.of(tester.element(find.byType(ChatScreen)))
             .extension<AppColors>(),
         AppColors.dark,
       );

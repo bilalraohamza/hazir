@@ -1,0 +1,472 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:budget_app/app/providers.dart';
+import 'package:budget_app/data/db/app_database.dart';
+import 'package:budget_app/features/accounts/account_service.dart';
+import 'package:budget_app/features/agent/chat/chat_cards.dart';
+import 'package:budget_app/features/agent/chat/chat_repository.dart';
+import 'package:budget_app/features/agent/llm/llm_client.dart';
+import 'package:budget_app/features/entry/entry_form_screen.dart';
+import 'package:budget_app/features/settings/assistant_settings_screen.dart';
+import 'package:budget_app/ui/theme/app_colors.dart';
+import 'package:budget_app/ui/theme/app_theme.dart';
+import 'package:budget_app/ui/widgets/amount_text.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/shell_fixture.dart';
+import '../fakes.dart';
+
+void main() {
+  late ShellFixture fixture;
+  late ChatRepository chat;
+  late Account wechat;
+  late Category food;
+  final composer = find.byKey(const Key('chat-composer'));
+  final send = find.byWidgetPredicate(
+    (w) => w is IconButton && w.tooltip == 'Send',
+  );
+  const reply = LlmResponse(text: 'All set.', toolCalls: []);
+
+  setUp(() async {
+    fixture = ShellFixture();
+    addTearDown(fixture.db.close);
+    await fixture.db.seedIfEmpty();
+    wechat = (await fixture.db.select(fixture.db.accounts).get()).firstWhere(
+      (row) => row.name == 'WeChat',
+    );
+    food = (await fixture.db.select(fixture.db.categories).get()).firstWhere(
+      (row) => row.name == 'Food',
+    );
+    chat = ChatRepository(fixture.db);
+  });
+
+  LlmResponse tool(String name, Map<String, Object?> args) => LlmResponse(
+    text: null,
+    toolCalls: [
+      ToolCall(
+        id: 'call',
+        name: name,
+        arguments: args,
+        rawArguments: jsonEncode(args),
+      ),
+    ],
+  );
+  LlmResponse expense(String amount) => tool('add_expense', {
+    'account_id': wechat.id,
+    'category_id': food.id,
+    'amount': amount,
+    'currency': 'CNY',
+    'note': 'Lunch',
+  });
+
+  Future<void> open(
+    WidgetTester tester,
+    List<FutureOr<LlmResponse> Function()> script,
+  ) async {
+    await tester.pumpWidget(fixture.build(llmClient: FakeLlmClient(script)));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> submit(
+    WidgetTester tester, [
+    String text = 'Lunch please',
+  ]) async {
+    await tester.enterText(composer, text);
+    await tester.pump();
+    await tester.tap(send);
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<List<Transaction>> entries() =>
+      fixture.db.select(fixture.db.transactions).get();
+  Future<ChatTurn> latest() async =>
+      (await chat.watchTurns(limit: 1).first).single;
+
+  testWidgets(
+    'opens on Chat, disables empty send and example chips only fill',
+    (tester) async {
+      await open(tester, []);
+      expect(tester.widget<IconButton>(send).onPressed, isNull);
+      await tester.tap(find.text('lunch 28 wechat'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(composer).controller!.text,
+        'lunch 28 wechat',
+      );
+      expect(await chat.watchTurns().first, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'shows the stored user message, thinking and saved receipt, then undoes it',
+    (tester) async {
+      final pending = Completer<LlmResponse>();
+      await open(tester, [() => pending.future, () => reply]);
+      await submit(tester);
+      expect(find.text('Thinking…'), findsOneWidget);
+      expect(find.text('Lunch please'), findsOneWidget);
+      expect(tester.widget<TextField>(composer).enabled, isFalse);
+      pending.complete(expense('28'));
+      await tester.pumpAndSettle();
+      expect(find.text('Lunch'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is AmountText && w.m.minor == -2800 && w.m.currency == 'CNY',
+        ),
+        findsOneWidget,
+      );
+      expect((await entries()).single.amountMinor, 2800);
+      expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Undone'), findsOneWidget);
+      expect(await entries(), isEmpty);
+    },
+  );
+
+  for (final action in [
+    'Confirm',
+    'Cancel',
+    'Edit and save',
+    'Edit and close',
+  ]) {
+    testWidgets('pending entry proposal: $action', (tester) async {
+      await open(tester, [() => expense('500'), () => reply]);
+      await submit(tester);
+      await tester.pumpAndSettle();
+      expect(await entries(), isEmpty);
+      await tester.tap(find.text(action.startsWith('Edit') ? 'Edit' : action));
+      await tester.pumpAndSettle();
+      if (action.startsWith('Edit')) {
+        expect(find.byType(EntryFormScreen), findsOneWidget);
+        expect(find.text('Lunch'), findsOneWidget);
+        if (action == 'Edit and save') {
+          await tester.tap(find.text('Save'));
+        } else {
+          await tester.tap(find.byTooltip('Close'));
+        }
+        await tester.pumpAndSettle();
+      }
+      final stored = (await latest()).actions.single;
+      if (action == 'Confirm' || action == 'Edit and save') {
+        expect(stored.status, 'confirmed');
+        expect(stored.transactionId, (await entries()).single.id);
+        expect((await entries()).single.amountMinor, 50000);
+      } else {
+        expect(stored.status, action == 'Cancel' ? 'cancelled' : 'pending');
+        expect(await entries(), isEmpty);
+      }
+    });
+  }
+
+  testWidgets(
+    'no-key error opens Assistant settings and prefills the manual note',
+    (tester) async {
+      await open(tester, [
+        () => throw const LlmException(LlmErrorKind.noApiKey, ''),
+      ]);
+      await submit(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AssistantSettingsScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add manually'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EntryFormScreen), findsOneWidget);
+      expect(find.text('Lunch please'), findsOneWidget);
+    },
+  );
+
+  testWidgets('retry hides the cancelled error from the same turn', (
+    tester,
+  ) async {
+    await open(tester, [
+      () => throw const LlmException(LlmErrorKind.network, ''),
+      () => reply,
+    ]);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Try again'), findsNothing);
+    expect(find.text('Add manually'), findsNothing);
+    expect(find.text('Lunch please'), findsOneWidget);
+    expect(find.text('All set.'), findsOneWidget);
+  });
+
+  testWidgets('a receipt updates after deletion elsewhere', (tester) async {
+    await open(tester, [() => expense('28'), () => reply]);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    await fixture.db.delete(fixture.db.transactions).go();
+    await tester.pumpAndSettle();
+    expect(find.text('Deleted'), findsOneWidget);
+    expect(find.text('Undo'), findsNothing);
+    expect(find.text('Edit'), findsNothing);
+  });
+
+  testWidgets('a destructive proposal shows the shared warning and label', (
+    tester,
+  ) async {
+    await open(tester, [
+      () => expense('28'),
+      () => reply,
+      () => tool('delete_account', {'account_id': wechat.id}),
+      () => reply,
+    ]);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    await submit(tester, 'Delete WeChat');
+    await tester.pumpAndSettle();
+    final proposal = find.byWidgetPredicate(
+      (w) => w is ChatActionCard && w.action.status == 'pending',
+    );
+    expect(
+      find.text('This permanently deletes the account and its 1 entry.'),
+      findsOneWidget,
+    );
+    final destructive = find.widgetWithText(
+      FilledButton,
+      'Delete account and 1 entry',
+    );
+    final colors = Theme.of(tester.element(destructive))
+        .extension<AppColors>()!;
+    expect(
+      tester
+          .widget<FilledButton>(destructive)
+          .style!
+          .backgroundColor!
+          .resolve({}),
+      colors.warning,
+    );
+    expect(
+      find.descendant(of: proposal, matching: find.text('Edit')),
+      findsNothing,
+    );
+    expect((await entries()).single.accountId, wechat.id);
+  });
+
+  testWidgets('editing a pending edit confirms the same entry without Undo', (
+    tester,
+  ) async {
+    await open(tester, [
+      () => expense('28'),
+      () => reply,
+      () async => tool('edit_entry', {
+        'entry_id': (await entries()).single.id,
+        'note': 'Updated lunch',
+      }),
+      () => reply,
+    ]);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    final id = (await entries()).single.id;
+    await submit(tester, 'Change the lunch note');
+    await tester.pumpAndSettle();
+    final editCard = find.byWidgetPredicate(
+      (w) => w is ChatActionCard && w.action.toolName == 'edit_entry',
+    );
+    await tester.tap(
+      find.descendant(of: editCard, matching: find.text('Edit')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Updated lunch'), findsOneWidget);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect((await latest()).actions.single.status, 'confirmed');
+    expect((await latest()).actions.single.transactionId, id);
+    expect((await entries()).single.note, 'Updated lunch');
+    expect(
+      find.descendant(of: editCard, matching: find.text('Done')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: editCard, matching: find.text('Undo')),
+      findsNothing,
+    );
+    final originalCard = find.byWidgetPredicate(
+      (w) => w is ChatActionCard && w.action.toolName == 'add_expense',
+    );
+    expect(
+      find.descendant(of: originalCard, matching: find.text('Updated lunch')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'a changed proposal explains the failure above the fresh version',
+    (tester) async {
+      await open(tester, [() => expense('500'), () => reply]);
+      await submit(tester);
+      await tester.pumpAndSettle();
+      await AccountService(fixture.db)
+          .renameAccount(wechat.id, 'WeChat wallet');
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      final old = find.text(
+        'This changed before you confirmed. Check the new version below.',
+      );
+      final fresh = find.textContaining('WeChat wallet').first;
+      expect(old, findsOneWidget);
+      expect(tester.getTopLeft(old).dy, lessThan(tester.getTopLeft(fresh).dy));
+      expect(find.text('Confirm'), findsOneWidget);
+      expect(await entries(), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'busy disables card actions and an ignored send keeps the draft',
+    (tester) async {
+      final pending = Completer<LlmResponse>();
+      await open(tester, [
+        () => expense('28'),
+        () => reply,
+        () => expense('500'),
+        () => reply,
+        () => pending.future,
+      ]);
+      await submit(tester);
+      await tester.pumpAndSettle();
+      await submit(tester, 'Large lunch');
+      await tester.pumpAndSettle();
+      await tester.enterText(composer, 'Keep this draft');
+      await tester.pump();
+      final oldSend = tester.widget<IconButton>(send).onPressed!;
+      final loop = ProviderScope.containerOf(tester.element(composer))
+          .read(agentLoopProvider);
+      final running = loop.send('Hold');
+      oldSend();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.widget<IconButton>(send).onPressed, isNull);
+      expect(tester.widget<TextField>(composer).enabled, isFalse);
+      expect(
+        tester.widget<TextField>(composer).controller!.text,
+        'Keep this draft',
+      );
+      for (final label in ['Edit', 'Undo', 'Confirm', 'Cancel']) {
+        final buttons = find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        );
+        expect(buttons, findsWidgets);
+        expect(
+          tester
+              .widgetList<ButtonStyleButton>(buttons)
+              .every((button) => button.onPressed == null),
+          isTrue,
+        );
+      }
+      pending.complete(reply);
+      await running;
+      await tester.pumpAndSettle();
+      expect((await chat.watchTurns().first).map((turn) => turn.user.text), [
+        'Lunch please',
+        'Large lunch',
+        'Hold',
+      ]);
+      expect(
+        tester.widget<TextField>(composer).controller!.text,
+        'Keep this draft',
+      );
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets('all action cards build in ${brightness.name}', (tester) async {
+      final turnId = await chat.addUser('Card examples');
+      final preview = jsonEncode({
+        'summary': 'Lunch at WeChat',
+        'kind': 'expense',
+        'amount': {'minor': 2800, 'currency': 'CNY'},
+        'account_name': 'WeChat',
+        'category_name': 'Food',
+        'at': '2026-11-28T12:41:00',
+      });
+      for (final state in [
+        (kind: 'saved', status: 'saved', tool: 'add_expense'),
+        (kind: 'saved', status: 'undone', tool: 'add_expense'),
+        (kind: 'proposed', status: 'confirmed', tool: 'add_transfer'),
+        (kind: 'proposed', status: 'pending', tool: 'add_expense'),
+        (kind: 'proposed', status: 'cancelled', tool: 'add_expense'),
+        (kind: 'proposed', status: 'failed', tool: 'add_expense'),
+        (kind: 'proposed', status: 'confirmed', tool: 'delete_account'),
+        (kind: 'error', status: 'failed', tool: null),
+      ]) {
+        await chat.addAction(
+          turnId: turnId,
+          kind: state.kind,
+          status: state.status,
+          toolName: state.tool,
+          argumentsJson: state.tool == 'add_transfer'
+              ? jsonEncode({
+                  ...jsonDecode(preview) as Map<String, Object?>,
+                  'kind': 'transfer',
+                  'to_account_name': 'Alipay',
+                  'received': {'minor': 2800, 'currency': 'CNY'},
+                })
+              : preview,
+          resultJson: '{"kind":"network"}',
+        );
+      }
+      final actions = await chat.actionsForTurn(turnId);
+      await tester.pumpWidget(
+        fixture.build(
+          child: MaterialApp(
+            theme: buildTheme(brightness),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final action in actions)
+                      ChatActionCard(
+                        action: action,
+                        userText: 'Card examples',
+                        newest: true,
+                        busy: false,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ChatActionCard), findsNWidgets(actions.length));
+      expect(find.text('Undone'), findsOneWidget);
+      expect(find.text('Cancelled'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+      expect(find.text('Transfer'), findsOneWidget);
+      expect(find.text('WeChat to Alipay, 12:41'), findsOneWidget);
+      expect(find.text('Add manually'), findsOneWidget);
+    });
+  }
+
+  testWidgets('Chat hides tab bar with keyboard and restores it', (
+    tester,
+  ) async {
+    await open(tester, []);
+    expect(find.text('Upcoming'), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(find.text('Upcoming'), findsNothing);
+    expect(
+      tester.getBottomLeft(composer).dy,
+      lessThanOrEqualTo(
+        (tester.view.physicalSize.height - 180) / tester.view.devicePixelRatio,
+      ),
+    );
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.text('Upcoming'), findsOneWidget);
+  });
+}

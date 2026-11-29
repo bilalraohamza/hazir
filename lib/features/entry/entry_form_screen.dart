@@ -22,16 +22,39 @@ import '../ledger/ledger_errors.dart';
 import '../categories/category_edit_sheet.dart';
 import '../ledger/ledger_service.dart';
 
+class EntryDraft {
+  const EntryDraft({
+    this.kind,
+    this.accountId,
+    this.amount,
+    this.currency,
+    this.categoryId,
+    this.note,
+    this.date,
+    this.toAccountId,
+    this.received,
+    this.rate,
+  });
+
+  final String? kind, currency, note;
+  final int? accountId, categoryId, toAccountId;
+  final Money? amount, received;
+  final DateTime? date;
+  final Decimal? rate;
+}
+
 class EntryFormScreen extends ConsumerStatefulWidget {
   const EntryFormScreen({
     super.key,
     this.initialKind = 'expense',
     this.editTransactionId,
     this.initialDate,
+    this.initial,
   });
   final String initialKind;
   final int? editTransactionId;
   final DateTime? initialDate;
+  final EntryDraft? initial;
   @override
   ConsumerState<EntryFormScreen> createState() => _EntryFormState();
 }
@@ -102,7 +125,10 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
     destination = accounts.where((a) => a.id != source).firstOrNull?.id;
     category = choices.firstOrNull?.id;
     final id = widget.editTransactionId;
-    if (id == null) return;
+    if (id == null) {
+      if (widget.initial case final initial?) applyInitial(initial);
+      return;
+    }
     final row = await (db.select(
       db.transactions,
     )..where((t) => t.id.equals(id))).getSingle();
@@ -116,6 +142,10 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
       withSymbol: false,
     );
     originalNote = row.note;
+    if (widget.initial case final initial?) {
+      applyInitial(initial);
+      return;
+    }
     note.text = row.note ?? '';
     date = row.occurredAt;
     if (cross) {
@@ -123,6 +153,39 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         Money(row.toAmountMinor!, row.toCurrency!),
         withSymbol: false,
       );
+      syncConversion();
+    }
+  }
+
+  void applyInitial(EntryDraft draft) {
+    kind = draft.kind ?? kind;
+    final currency = draft.amount?.currency ?? draft.currency;
+    source = draft.accountId == null
+        ? currency == null
+              ? source
+              : accounts
+                    .where((row) => row.currency == currency)
+                    .firstOrNull
+                    ?.id
+        : account(draft.accountId)?.id;
+    destination = draft.toAccountId == null
+        ? accounts.where((row) => row.id != source).firstOrNull?.id
+        : account(draft.toAccountId)?.id;
+    category = draft.categoryId == null
+        ? choices.firstOrNull?.id
+        : choices.where((row) => row.id == draft.categoryId).firstOrNull?.id;
+    note.text = draft.note ?? '';
+    date = draft.date ?? date;
+    if (draft.amount case final value?) {
+      amount.text = formatMoney(value, withSymbol: false);
+    }
+    if (cross) {
+      if (draft.received case final value?) {
+        received.text = formatMoney(value, withSymbol: false);
+      } else if (draft.rate case final value?) {
+        rate.text = value.toString();
+        rateEdited = true;
+      }
       syncConversion();
     }
   }
@@ -174,9 +237,15 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
     errors.clear();
     action();
   });
-  void finish() {
+  void finish([int? savedId]) {
     if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
+      if (savedId != null &&
+          ModalRoute.of(context)?.settings is Page &&
+          GoRouter.maybeOf(context) != null) {
+        context.pop(savedId);
+      } else {
+        Navigator.of(context).pop();
+      }
     } else {
       context.go('/wealth');
     }
@@ -225,10 +294,12 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         field = 'To account';
         throw const FormatException('Choose a destination account.');
       }
-      if (widget.editTransactionId != null) {
-        await ledger.replaceTransaction(widget.editTransactionId!, draft);
+      final int savedId;
+      if (widget.editTransactionId case final id?) {
+        await ledger.replaceTransaction(id, draft);
+        savedId = id;
       } else if (transfer) {
-        await ledger.addTransfer(
+        savedId = await ledger.addTransfer(
           fromAccountId: a.id,
           toAccountId: destination!,
           amount: value,
@@ -239,7 +310,7 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         );
       } else {
         final add = kind == 'income' ? ledger.addIncome : ledger.addExpense;
-        await add(
+        savedId = await add(
           accountId: a.id,
           amount: value,
           categoryId: category!,
@@ -247,7 +318,7 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
           at: date,
         );
       }
-      if (mounted) finish();
+      if (mounted) finish(savedId);
     } on LedgerException catch (e) {
       field = switch (e.code) {
         'non_positive_amount' || 'currency_mismatch' => 'Amount',
@@ -786,7 +857,7 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
       centerTitle: true,
       leading: IconButton(
         tooltip: 'Close',
-        onPressed: busy ? null : finish,
+        onPressed: busy ? null : () => finish(),
         icon: icon(PhosphorIconsRegular.x, colors.ink),
       ),
       title: Text(
