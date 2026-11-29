@@ -1,6 +1,9 @@
 import 'tool_spec.dart';
 
 class ToolRegistry {
+  ToolRegistry({DateTime Function()? clock}) : clock = clock ?? DateTime.now;
+
+  final DateTime Function() clock;
   final _tools = <String, ToolSpec>{};
 
   void register(ToolSpec s) {

@@ -58,7 +58,7 @@ lib/features/agent/
   chat/chat_cards.dart                 receipt, proposal, answer, error cards
 lib/data/db/tables.dart                + ChatMessages, ChatActions (schema v2)
 lib/features/settings/assistant_settings_screen.dart
-tool/agent_eval.dart                   opt-in live evaluation script
+test/agent/eval/                       opt-in live evaluation and offline scorer tests
 test/agent/...                         unit and widget tests
 test/agent/eval/messages.json          evaluation cases
 ```
@@ -257,15 +257,15 @@ Never invent accounts, categories, ids or entries.
 - [x] Write and run failing widget tests with FakeLlmClient and an in-memory database. Cover saved receipts, Undo, proposal actions and draft handling, changed previews, destructive warning copy, live deletion, retry and error recovery, the composer and keyboard, existing entry routes, Chat-first startup and both themes.
 - [x] Implement the Chat screen and retry fix, run the full tests and analysis, build the Hazir Dev debug APK, and commit `feat: chat screen`.
 
-### Task 9: Live evaluation and device check
+### Task 9: Live accuracy evaluation
 
-**Files:** `test/agent/eval/messages.json`, `tool/agent_eval.dart`
+**Files:** `test/agent/eval/messages.json`, `test/agent/eval/agent_eval_test.dart`, `test/agent/eval/eval_harness.dart`, `test/agent/eval/eval_scorer.dart`, `test/agent/eval/eval_scorer_test.dart`, `dart_test.yaml`.
 
-- [ ] **Step 1:** write `messages.json` with at least 30 cases: each has `input`, and `expect` as either `{"tool": name, "args": {subset}}`, `{"ask": true}` (clarifying question expected), or `{"answer_with_tool": name}`. Cover: English, Chinese ("午饭 28 微信"), Roman Urdu ("kal 1500 ka khana cash se", "abbu ne 20000 bheje bank mein"), mixed; expenses, income, transfers with received amount and with rate; questions ("how much did I spend on food this month", "can I afford 600 yuan"); missing account; unknown category ("gym 200"); large amount; delete and rename requests; dates ("yesterday", "on monday").
-- [ ] **Step 2:** `tool/agent_eval.dart` runs every case against the real API using the key from the environment variable `HAZIR_EVAL_KEY` and provider/model from `HAZIR_EVAL_PROVIDER` / `HAZIR_EVAL_MODEL`, with tools in a dry-run mode (validate only, nothing written, on a temporary seeded database). It prints per case pass or fail and the overall accuracy. It is not part of `flutter test`.
-- [ ] **Step 3:** Rao runs it for the default model and for OpenRouter `z-ai/glm-5.3-flash:free` (if he has a key) and reports both accuracies. Target: at least 90% on logging cases and 100% "no wrong save" (a wrong account, amount or currency that would have been auto-saved counts as a critical failure). If the default model misses the target, switch the default to the better one or improve the prompt (bump `systemPromptVersion`) and rerun.
-- [ ] **Step 4:** build the signed release split APK, install as an update on Rao's phone, and check by hand: set up the key, log a lunch by chat, a Roman Urdu income, a PKR to CNY transfer with received amount, ask a spending question, Undo one entry, turn off internet and see the error card with Add manually.
-- [ ] **Step 5:** commit `test: agent evaluation set and script`.
+- [x] **Step 1:** Add the 38 approved cases, including both follow-up conversations. Each case defines an ID, input or turns, scoring kind and expectation.
+- [x] **Step 2:** Use the current prompt, real agent loop, tool validators and save policy with a fresh in-memory database per case. Use the approved synthetic fixtures and fake rates (1 CNY = 39.20 PKR, 1 USD = 7.10 CNY). Run in UTC+08:00 so the fixed clock is Sunday 2026-11-29 14:00 and local-day tools see the same calendar. Record each call, validation and policy decision without executing any write tool. Send follow-up turns through the app's chat history path.
+- [x] **Step 3:** Tag the runner `eval` and skip that tag by default. Opt in with `flutter test --tags eval --run-skipped test/agent/eval/agent_eval_test.dart`. Use `HAZIR_EVAL_KEY` from the environment, `HAZIR_EVAL_PROVIDER` (default `deepSeek`), optional `HAZIR_EVAL_MODEL` and `HAZIR_EVAL_BASE_URL` for Custom. Custom also requires a model. With no key, show usage and skip. Retry only rate limits, timeouts and network errors, with 2, 4 and 8 seconds of backoff. Report case results, critical failures, accuracies, provider, model and elapsed time to the console and `build/agent_eval_report.md`.
+- [x] **Step 4:** Test scoring and the dry-run loop with scripted responses offline. Run the full normal suite and analysis, then commit `test: agent evaluation set and runner` and push.
+- [ ] **Manual follow-up:** Rao runs the live evaluation with his DeepSeek key. Target at least 90% on logging cases and zero critical failures. The handset check is separate from this runner.
 
 ## Decisions from the understanding check (2026-11-28)
 
@@ -307,14 +307,15 @@ These answers are part of the plan. Where they differ from a task above, these w
     - Transfer card: arrows-left-right icon, title "Transfer", muted line "<from> to <to>, <time>", sent amount on the right and the received amount under it in muted text.
     - Account, category and settings changes: a compact card with an icon and the summary text. Opening balance proposals also show the previous and proposed amounts.
     - There is no mockup file in the repo; the written layout in this plan controls. The balance and "You can spend" header waits for plan 3. Chat only has the shared page header.
-11. **Existing UI and rollout.** Confirmed: Assistant goes first, above Appearance and Money; those sections, the theme setting and the Accounts and Categories pages stay as they are. Update the Wealth-first tests to Chat-first. Wealth and Spending keep the shared add button; Chat uses the input bar's "+". For Task 9, Codex builds the signed split APK; Rao installs it and does the phone check.
+11. **Existing UI and rollout.** Confirmed: Assistant goes first, above Appearance and Money; those sections, the theme setting and the Accounts and Categories pages stay as they are. Update the Wealth-first tests to Chat-first. Wealth and Spending keep the shared add button; Chat uses the input bar's "+".
 
 ### Evaluation and prompt (Tasks 7 and 9)
 
 12. **Scoring and deferred features.**
-    - A case passes only if the expected call happens and no other write is attempted. Read calls are allowed.
-    - Record the save policy decision for every write. A critical failure is any write that would have auto-saved with the wrong account, amount, currency or kind.
-    - Rate-limited or failed requests retry up to 3 times with backoff. After that the case counts as skipped: it is reported, but left out of the accuracy. A run is invalid if more than 10% of cases are skipped.
+    - Tool and multi cases compare the exact set of write calls, their expected argument subsets and decisions. Read calls are allowed. Compare IDs by the names resolved in the validated preview and amounts as Money. The two cases with a clarification alternative accept either path.
+    - Ask cases require a closing question and no write. Answer cases require the named successful read, grounded money amounts and no write. Declines require zero tool calls and fewer than 300 characters. The two follow-up cases also score the opening clarification.
+    - Record the save policy decision for every valid write. Report any wrong account, amount, currency or kind that would auto-save as critical, including an auto-save where confirmation or clarification is required.
+    - Exhausted rate-limit, timeout and network retries count as skipped. Exclude skips from accuracy and invalidate runs with more than 10% skips. Report accuracy for logging (tool and multi), ask, answer, decline and overall.
     - Lending and borrowing: the assistant says debt tracking is coming in a later update and does not log it as income or spending. Budgets, upcoming bills and goals: it says they are not available yet. Replace the plan's "suggest logging it as a normal entry" line with this.
 
 ### Package and API notes

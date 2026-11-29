@@ -23,6 +23,11 @@ final _completionClaim = RegExp(
 const _completionCheck =
     'Check your last reply. No tool saved, changed or deleted anything in this message. If Rao asked for a change, call the tool now. If you were only describing earlier entries or asking a question, repeat your reply.';
 
+typedef DryRunTrace = ({
+  void Function(ToolCall, ToolResult, Decision?) onValidation,
+  void Function(ToolCall, ToolResult) onResult,
+});
+
 class AgentLoop {
   AgentLoop(
     this._llm,
@@ -31,8 +36,9 @@ class AgentLoop {
     this._chat,
     this._context,
     this._settings,
-    this._deletion,
-  );
+    this._deletion, {
+    this.dryRun,
+  });
 
   final LlmClient _llm;
   final ToolRegistry _tools;
@@ -41,6 +47,7 @@ class AgentLoop {
   final AgentContextBuilder _context;
   final AgentSettingsRepository _settings;
   final DeletionService _deletion;
+  final DryRunTrace? dryRun;
   final _busy = ValueNotifier(false);
 
   ValueListenable<bool> get busy => _busy;
@@ -117,6 +124,7 @@ class AgentLoop {
         messages.add(AssistantMessage(response.text, response.toolCalls));
         for (final call in response.toolCalls) {
           final result = await _runTool(user, call);
+          dryRun?.onResult(call, result);
           messages.add(
             ToolMessage(call.id, call.name, jsonEncode(result.toJson())),
           );
@@ -201,10 +209,14 @@ class AgentLoop {
         raw.isNotEmpty &&
         raw != '{}' &&
         raw != 'null') {
-      return const ToolError(
+      const error = ToolError(
         'invalid_arguments',
         'Send arguments as a JSON object.',
       );
+      if (tool.kind != ToolKind.read) {
+        dryRun?.onValidation(call, error, null);
+      }
+      return error;
     }
     if (tool.kind == ToolKind.read) {
       final result = await tool.run!(call.arguments);
@@ -227,10 +239,13 @@ class AgentLoop {
     }
     return _chat.transaction(() async {
       final validation = await tool.validate!(args);
-      if (validation is ToolError) return validation;
+      if (validation is ToolError) {
+        dryRun?.onValidation(call, validation, null);
+        return validation;
+      }
       final preview = (validation as ToolOk).data;
       final previous = await _findDuplicate(user.id, tool.name, preview);
-      if (previous != null) return previous;
+      if (previous != null && dryRun == null) return previous;
 
       final threshold = await _settings.readLargeAmountThreshold();
       final decision = _policy.decide(
@@ -239,12 +254,18 @@ class AgentLoop {
         preview: preview,
         threshold: threshold,
       );
+      dryRun?.onValidation(call, validation, decision);
+      if (previous != null) return previous;
       if (decision == Decision.propose) {
         await _propose(user.id, tool.name, preview, threshold);
         return _pendingResult(preview);
       }
 
-      final result = await tool.execute!(preview);
+      // The scratch chat records the outcome so the model sees normal history.
+      // Dry runs never invoke the callback that can change the ledger.
+      final result = dryRun == null
+          ? await tool.execute!(preview)
+          : ToolOk({'summary': preview['summary']});
       if (result is ToolOk) {
         await _chat.addAction(
           turnId: user.id,
@@ -347,6 +368,7 @@ class AgentLoop {
   });
 
   Future<void> _confirm(int actionId) async {
+    if (dryRun != null) return;
     await _chat.transaction(() async {
       final action = await _chat.action(actionId);
       if (action == null || action.status != 'pending') return;
@@ -444,6 +466,7 @@ class AgentLoop {
   });
 
   Future<bool> undo(int actionId) async {
+    if (dryRun != null) return false;
     var undone = false;
     await _whileIdle(() async {
       undone = await _chat.transaction(() async {

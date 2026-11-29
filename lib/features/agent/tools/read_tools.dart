@@ -20,7 +20,7 @@ void registerReadTools(
   FxService fx, {
   DateTime Function()? clock,
 }) {
-  final tools = _ReadTools(db, ledger, fx, clock ?? DateTime.now);
+  final tools = _ReadTools(db, ledger, fx, clock ?? registry.clock);
 
   void register(
     String name,

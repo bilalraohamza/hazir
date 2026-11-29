@@ -69,7 +69,7 @@ void registerWriteTool(
   DateTime Function()? clock,
   bool freezeEntryDate = false,
 }) {
-  final now = clock ?? DateTime.now;
+  final now = clock ?? registry.clock;
   Future<(Map<String, Object?>, WriteAction)> build(
     Map<String, Object?> input, {
     DateTime? previewedAt,
