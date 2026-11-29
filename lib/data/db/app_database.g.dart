@@ -522,8 +522,26 @@ class $CategoriesTable extends Categories
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _seedKeyMeta = const VerificationMeta(
+    'seedKey',
+  );
   @override
-  List<GeneratedColumn> get $columns => [id, name, kind, iconKey, archived];
+  late final GeneratedColumn<String> seedKey = GeneratedColumn<String>(
+    'seed_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    kind,
+    iconKey,
+    archived,
+    seedKey,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -569,6 +587,12 @@ class $CategoriesTable extends Categories
         archived.isAcceptableOrUnknown(data['archived']!, _archivedMeta),
       );
     }
+    if (data.containsKey('seed_key')) {
+      context.handle(
+        _seedKeyMeta,
+        seedKey.isAcceptableOrUnknown(data['seed_key']!, _seedKeyMeta),
+      );
+    }
     return context;
   }
 
@@ -598,6 +622,10 @@ class $CategoriesTable extends Categories
         DriftSqlType.bool,
         data['${effectivePrefix}archived'],
       )!,
+      seedKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}seed_key'],
+      ),
     );
   }
 
@@ -613,12 +641,17 @@ class Category extends DataClass implements Insertable<Category> {
   final String kind;
   final String iconKey;
   final bool archived;
+
+  /// Stable key of a seeded category, kept when Rao renames it.
+  /// 'other' marks the catch-all category of its kind.
+  final String? seedKey;
   const Category({
     required this.id,
     required this.name,
     required this.kind,
     required this.iconKey,
     required this.archived,
+    this.seedKey,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -628,6 +661,9 @@ class Category extends DataClass implements Insertable<Category> {
     map['kind'] = Variable<String>(kind);
     map['icon_key'] = Variable<String>(iconKey);
     map['archived'] = Variable<bool>(archived);
+    if (!nullToAbsent || seedKey != null) {
+      map['seed_key'] = Variable<String>(seedKey);
+    }
     return map;
   }
 
@@ -638,6 +674,9 @@ class Category extends DataClass implements Insertable<Category> {
       kind: Value(kind),
       iconKey: Value(iconKey),
       archived: Value(archived),
+      seedKey: seedKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(seedKey),
     );
   }
 
@@ -652,6 +691,7 @@ class Category extends DataClass implements Insertable<Category> {
       kind: serializer.fromJson<String>(json['kind']),
       iconKey: serializer.fromJson<String>(json['iconKey']),
       archived: serializer.fromJson<bool>(json['archived']),
+      seedKey: serializer.fromJson<String?>(json['seedKey']),
     );
   }
   @override
@@ -663,6 +703,7 @@ class Category extends DataClass implements Insertable<Category> {
       'kind': serializer.toJson<String>(kind),
       'iconKey': serializer.toJson<String>(iconKey),
       'archived': serializer.toJson<bool>(archived),
+      'seedKey': serializer.toJson<String?>(seedKey),
     };
   }
 
@@ -672,12 +713,14 @@ class Category extends DataClass implements Insertable<Category> {
     String? kind,
     String? iconKey,
     bool? archived,
+    Value<String?> seedKey = const Value.absent(),
   }) => Category(
     id: id ?? this.id,
     name: name ?? this.name,
     kind: kind ?? this.kind,
     iconKey: iconKey ?? this.iconKey,
     archived: archived ?? this.archived,
+    seedKey: seedKey.present ? seedKey.value : this.seedKey,
   );
   Category copyWithCompanion(CategoriesCompanion data) {
     return Category(
@@ -686,6 +729,7 @@ class Category extends DataClass implements Insertable<Category> {
       kind: data.kind.present ? data.kind.value : this.kind,
       iconKey: data.iconKey.present ? data.iconKey.value : this.iconKey,
       archived: data.archived.present ? data.archived.value : this.archived,
+      seedKey: data.seedKey.present ? data.seedKey.value : this.seedKey,
     );
   }
 
@@ -696,13 +740,14 @@ class Category extends DataClass implements Insertable<Category> {
           ..write('name: $name, ')
           ..write('kind: $kind, ')
           ..write('iconKey: $iconKey, ')
-          ..write('archived: $archived')
+          ..write('archived: $archived, ')
+          ..write('seedKey: $seedKey')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, name, kind, iconKey, archived);
+  int get hashCode => Object.hash(id, name, kind, iconKey, archived, seedKey);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -711,7 +756,8 @@ class Category extends DataClass implements Insertable<Category> {
           other.name == this.name &&
           other.kind == this.kind &&
           other.iconKey == this.iconKey &&
-          other.archived == this.archived);
+          other.archived == this.archived &&
+          other.seedKey == this.seedKey);
 }
 
 class CategoriesCompanion extends UpdateCompanion<Category> {
@@ -720,12 +766,14 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
   final Value<String> kind;
   final Value<String> iconKey;
   final Value<bool> archived;
+  final Value<String?> seedKey;
   const CategoriesCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
     this.kind = const Value.absent(),
     this.iconKey = const Value.absent(),
     this.archived = const Value.absent(),
+    this.seedKey = const Value.absent(),
   });
   CategoriesCompanion.insert({
     this.id = const Value.absent(),
@@ -733,6 +781,7 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     required String kind,
     required String iconKey,
     this.archived = const Value.absent(),
+    this.seedKey = const Value.absent(),
   }) : name = Value(name),
        kind = Value(kind),
        iconKey = Value(iconKey);
@@ -742,6 +791,7 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     Expression<String>? kind,
     Expression<String>? iconKey,
     Expression<bool>? archived,
+    Expression<String>? seedKey,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -749,6 +799,7 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
       if (kind != null) 'kind': kind,
       if (iconKey != null) 'icon_key': iconKey,
       if (archived != null) 'archived': archived,
+      if (seedKey != null) 'seed_key': seedKey,
     });
   }
 
@@ -758,6 +809,7 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     Value<String>? kind,
     Value<String>? iconKey,
     Value<bool>? archived,
+    Value<String?>? seedKey,
   }) {
     return CategoriesCompanion(
       id: id ?? this.id,
@@ -765,6 +817,7 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
       kind: kind ?? this.kind,
       iconKey: iconKey ?? this.iconKey,
       archived: archived ?? this.archived,
+      seedKey: seedKey ?? this.seedKey,
     );
   }
 
@@ -786,6 +839,9 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
     if (archived.present) {
       map['archived'] = Variable<bool>(archived.value);
     }
+    if (seedKey.present) {
+      map['seed_key'] = Variable<String>(seedKey.value);
+    }
     return map;
   }
 
@@ -796,7 +852,8 @@ class CategoriesCompanion extends UpdateCompanion<Category> {
           ..write('name: $name, ')
           ..write('kind: $kind, ')
           ..write('iconKey: $iconKey, ')
-          ..write('archived: $archived')
+          ..write('archived: $archived, ')
+          ..write('seedKey: $seedKey')
           ..write(')'))
         .toString();
   }
@@ -3590,6 +3647,7 @@ typedef $$CategoriesTableCreateCompanionBuilder = CategoriesCompanion Function({
   required String kind,
   required String iconKey,
   Value<bool> archived,
+  Value<String?> seedKey,
 });
 typedef $$CategoriesTableUpdateCompanionBuilder = CategoriesCompanion Function({
   Value<int> id,
@@ -3597,6 +3655,7 @@ typedef $$CategoriesTableUpdateCompanionBuilder = CategoriesCompanion Function({
   Value<String> kind,
   Value<String> iconKey,
   Value<bool> archived,
+  Value<String?> seedKey,
 });
 
 final class $$CategoriesTableReferences
@@ -3653,6 +3712,11 @@ class $$CategoriesTableFilterComposer
 
   ColumnFilters<bool> get archived => $composableBuilder(
     column: $table.archived,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get seedKey => $composableBuilder(
+    column: $table.seedKey,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3715,6 +3779,11 @@ class $$CategoriesTableOrderingComposer
     column: $table.archived,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get seedKey => $composableBuilder(
+    column: $table.seedKey,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CategoriesTableAnnotationComposer
@@ -3740,6 +3809,9 @@ class $$CategoriesTableAnnotationComposer
 
   GeneratedColumn<bool> get archived =>
       $composableBuilder(column: $table.archived, builder: (column) => column);
+
+  GeneratedColumn<String> get seedKey =>
+      $composableBuilder(column: $table.seedKey, builder: (column) => column);
 
   Expression<T> transactionsRefs<T extends Object>(
     Expression<T> Function($$TransactionsTableAnnotationComposer a) f,
@@ -3800,12 +3872,14 @@ class $$CategoriesTableTableManager
                 Value<String> kind = const Value.absent(),
                 Value<String> iconKey = const Value.absent(),
                 Value<bool> archived = const Value.absent(),
+                Value<String?> seedKey = const Value.absent(),
               }) => CategoriesCompanion(
                 id: id,
                 name: name,
                 kind: kind,
                 iconKey: iconKey,
                 archived: archived,
+                seedKey: seedKey,
               ),
           createCompanionCallback:
               ({
@@ -3814,12 +3888,14 @@ class $$CategoriesTableTableManager
                 required String kind,
                 required String iconKey,
                 Value<bool> archived = const Value.absent(),
+                Value<String?> seedKey = const Value.absent(),
               }) => CategoriesCompanion.insert(
                 id: id,
                 name: name,
                 kind: kind,
                 iconKey: iconKey,
                 archived: archived,
+                seedKey: seedKey,
               ),
           withReferenceMapper: (p0) => p0
               .map(

@@ -1,3 +1,4 @@
+import 'package:decimal/decimal.dart';
 import 'package:drift/drift.dart';
 
 import '../../../core/money/convert.dart';
@@ -77,7 +78,12 @@ void registerReadTools(
   );
   register(
     'get_entries',
-    'Find newest ledger entries using any of the optional filters.',
+    'Find newest ledger entries using any of the optional filters. Also '
+        'returns totals over every matching entry, not only the returned '
+        'ones: money out and money in, each per currency and converted to '
+        'the main currency, plus the matching count. Without an account '
+        'filter, transfers between accounts count as neither. Use these '
+        'totals when Rao asks how much; never add amounts up yourself.',
     tools.entries,
     properties: {
       'category_id': {..._id, 'description': 'Entry category ID.'},
@@ -113,12 +119,20 @@ void registerReadTools(
   );
   register(
     'get_exchange_rate',
-    'Get the latest rate and snapshot day for a currency pair.',
+    'Get the latest rate and snapshot day for a currency pair. Send amount '
+        'to also get it converted. Use it whenever Rao asks how much an '
+        'amount in one currency is in another.',
     tools.exchangeRate,
     required: ['from', 'to'],
     properties: {
       'from': {..._string, 'description': 'Source currency code.'},
       'to': {..._string, 'description': 'Destination currency code.'},
+      'amount': {
+        ..._string,
+        'description':
+            'Optional amount in the source currency as a decimal string, '
+            'for example "1500".',
+      },
     },
   );
   register(
@@ -297,16 +311,17 @@ class _ReadTools {
     return db.transaction(() async {
       final error = await _checkIds(accountId, categoryId);
       if (error != null) return error;
-      final rows = await ledger.entries(
+      final matching = await ledger.entries(
         accountId: accountId,
         categoryId: categoryId,
         kind: kind as String?,
         from: start,
         to: end,
         noteContains: note as String?,
-        limit: limit.clamp(1, 20),
       );
-      if (rows.isEmpty) return const ToolOk({'entries': []});
+      final totals = await _entryTotals(matching, accountId);
+      final rows = matching.take(limit.clamp(1, 20)).toList();
+      if (rows.isEmpty) return ToolOk({'entries': const [], 'totals': totals});
       final accounts = {
         for (final a
             in await (db.select(db.accounts)..where(
@@ -346,8 +361,56 @@ class _ReadTools {
               'note': row.note,
             },
         ],
+        'totals': totals,
       });
     });
+  }
+
+  /// Totals over every matching entry. Each entry converts at its own
+  /// snapshot day, the same way get_spending does.
+  Future<Map<String, Object?>> _entryTotals(
+    List<Transaction> rows,
+    int? accountId,
+  ) async {
+    final main = await ledger.mainCurrency();
+    final rates = <(String, String), Decimal?>{};
+    Future<Money?> toMain(Money amount, String? day) async {
+      if (amount.currency == main) return amount;
+      if (day == null) return null;
+      final key = (amount.currency, day);
+      if (!rates.containsKey(key)) {
+        rates[key] = await fx.rateForDay(amount.currency, main, day);
+      }
+      final rate = rates[key];
+      return rate == null ? null : convert(amount, rate, main);
+    }
+
+    final out = _Total(main);
+    final into = _Total(main);
+    for (final row in rows) {
+      final sent = Money(row.amountMinor, row.currency);
+      switch (row.kind) {
+        case 'expense':
+          out.add(sent, await toMain(sent, row.fxDay));
+        case 'income':
+          into.add(sent, await toMain(sent, row.fxDay));
+        case 'transfer' when accountId != null:
+          if (row.accountId == accountId) {
+            out.add(sent, await toMain(sent, row.fxDay));
+          }
+          if (row.toAccountId == accountId) {
+            final received = row.toAmountMinor != null && row.toCurrency != null
+                ? Money(row.toAmountMinor!, row.toCurrency!)
+                : sent;
+            into.add(received, await toMain(received, row.fxDay));
+          }
+      }
+    }
+    return {
+      'count': rows.length,
+      'money_out': out.toJson(),
+      'money_in': into.toJson(),
+    };
   }
 
   Future<ToolResult> exchangeRate(Map<String, Object?> args) async {
@@ -355,14 +418,27 @@ class _ReadTools {
     if (from is ToolError) return from;
     final to = currencyArg(args, 'to');
     if (to is ToolError) return to;
+    final Money? amount;
+    if (args['amount'] == null) {
+      amount = null;
+    } else {
+      final parsed = money(args, 'amount', 'from');
+      if (parsed is ToolError) return parsed;
+      amount = parsed as Money;
+    }
     return db.transaction(() async {
       final day = await fx.latestSnapshotDay();
       final rate = day == null
           ? null
           : await fx.rateForDay(from as String, to as String, day);
-      return rate == null
-          ? const ToolOk({'rates_missing': true})
-          : ToolOk({'rate': rate.toString(), 'day': day});
+      if (rate == null) return const ToolOk({'rates_missing': true});
+      return ToolOk({
+        'rate': rate.toString(),
+        'day': day,
+        if (amount != null) 'amount': moneyJson(amount),
+        if (amount != null)
+          'converted': moneyJson(convert(amount, rate, to as String)),
+      });
     });
   }
 
@@ -410,6 +486,36 @@ class _ReadTools {
       });
     });
   }
+}
+
+class _Total {
+  _Total(this.main);
+
+  final String main;
+  final byCurrency = <String, Money>{};
+  var converted = 0;
+  var ratesMissing = false;
+
+  void add(Money amount, Money? inMain) {
+    byCurrency.update(
+      amount.currency,
+      (sum) => sum + amount,
+      ifAbsent: () => amount,
+    );
+    if (inMain == null) {
+      ratesMissing = true;
+    } else {
+      converted += inMain.minor;
+    }
+  }
+
+  Map<String, Object?> toJson() => {
+    'by_currency': byCurrency.map(
+      (code, amount) => MapEntry(code, moneyJson(amount)),
+    ),
+    'total': ratesMissing ? null : moneyJson(Money(converted, main)),
+    'rates_missing': ratesMissing,
+  };
 }
 
 Object? _optionalId(Map<String, Object?> args, String name) =>

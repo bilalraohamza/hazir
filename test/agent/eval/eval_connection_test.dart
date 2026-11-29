@@ -132,21 +132,24 @@ void main() {
     },
   );
 
-  test('scoring failures distinguish a successful HTTP response', () async {
-    adapter.body = {
-      'choices': [
-        {
-          'message': {'content': 'Can you clarify?'},
-        },
-      ],
-    };
-    final entry = loadCases().first;
-    final score = scoreCase(entry, await runCase(entry, connection.connect));
-    expect(score.status, EvalStatus.fail);
-    expect(score.reason, contains('Error kind: none'));
-    expect(score.reason, contains('HTTP status: 200'));
-    expect(score.reason, contains('Provider message: unavailable'));
-  });
+  test(
+    'scoring failures after a successful HTTP response show no error noise',
+    () async {
+      adapter.body = {
+        'choices': [
+          {
+            'message': {'content': 'Can you clarify?'},
+          },
+        ],
+      };
+      final entry = loadCases().first;
+      final score = scoreCase(entry, await runCase(entry, connection.connect));
+      expect(score.status, EvalStatus.fail);
+      expect(score.reason, isNot(contains('Error kind')));
+      expect(score.reason, isNot(contains('HTTP status')));
+      expect(score.details, ['calls: none', 'Reply: Can you clarify?']);
+    },
+  );
 }
 
 class _Adapter implements HttpClientAdapter {

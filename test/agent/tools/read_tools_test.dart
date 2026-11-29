@@ -1,3 +1,4 @@
+import 'package:budget_app/core/money/convert.dart';
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart';
 import 'package:budget_app/features/agent/tools/read_tools.dart';
@@ -328,6 +329,141 @@ void main() {
           'rate': '0.025',
           'day': '2026-11-28',
         });
+      },
+    );
+
+    test('exchange rate converts an optional amount with convert()', () async {
+      final args = {'from': 'PKR', 'to': 'CNY', 'amount': '1500'};
+      expect(await read('get_exchange_rate', args), {'rates_missing': true});
+      await fx.refreshIfNeeded();
+      expect(await read('get_exchange_rate', args), {
+        'rate': '0.025',
+        'day': '2026-11-28',
+        'amount': json(const Money(150000, 'PKR')),
+        'converted': json(
+          convert(const Money(150000, 'PKR'), Decimal.parse('0.025'), 'CNY'),
+        ),
+      });
+      expect(
+        (await read('get_exchange_rate', args))['converted'],
+        json(const Money(3750, 'CNY')),
+      );
+      expect(
+        await run('get_exchange_rate', {...args, 'amount': 1500}),
+        isA<ToolError>().having((e) => e.code, 'code', 'amount_must_be_string'),
+      );
+      expect(
+        await run('get_exchange_rate', {...args, 'amount': '-5'}),
+        isA<ToolError>().having((e) => e.code, 'code', 'invalid_amount'),
+      );
+    });
+
+    test(
+      'entry totals cover every match, split in and out, and convert per entry',
+      () async {
+        await fx.refreshIfNeeded();
+        final stipend = (await db.select(db.categories).get())
+            .singleWhere((c) => c.name == 'Scholarship/Stipend')
+            .id;
+        for (var i = 0; i < 12; i++) {
+          await ledger.addExpense(
+            accountId: wechat,
+            amount: const Money(100, 'CNY'),
+            categoryId: food,
+          );
+        }
+        await ledger.addExpense(
+          accountId: bank,
+          amount: const Money(10000, 'PKR'),
+          categoryId: food,
+        );
+        await ledger.addIncome(
+          accountId: wechat,
+          amount: const Money(300000, 'CNY'),
+          categoryId: stipend,
+        );
+        await ledger.addTransfer(
+          fromAccountId: bank,
+          toAccountId: wechat,
+          amount: const Money(500000, 'PKR'),
+          received: const Money(12200, 'CNY'),
+        );
+
+        final all = await read('get_entries', {'limit': 1});
+        expect(all['entries'], hasLength(1));
+        expect(all['totals'], {
+          'count': 15,
+          'money_out': {
+            'by_currency': {
+              'CNY': json(const Money(1200, 'CNY')),
+              'PKR': json(const Money(10000, 'PKR')),
+            },
+            'total': json(const Money(1450, 'CNY')),
+            'rates_missing': false,
+          },
+          'money_in': {
+            'by_currency': {'CNY': json(const Money(300000, 'CNY'))},
+            'total': json(const Money(300000, 'CNY')),
+            'rates_missing': false,
+          },
+        });
+
+        final wechatTotals =
+            (await read('get_entries', {'account_id': wechat}))['totals']
+                as Map;
+        expect(wechatTotals['count'], 14);
+        expect(
+          (wechatTotals['money_in'] as Map)['total'],
+          json(const Money(312200, 'CNY')),
+        );
+        final bankTotals =
+            (await read('get_entries', {'account_id': bank}))['totals'] as Map;
+        expect(bankTotals['count'], 2);
+        expect((bankTotals['money_out'] as Map)['by_currency'], {
+          'PKR': json(const Money(510000, 'PKR')),
+        });
+        expect(
+          (bankTotals['money_out'] as Map)['total'],
+          json(const Money(12750, 'CNY')),
+        );
+
+        final none = await read('get_entries', {
+          'from': '2026-01-01',
+          'to': '2026-01-31',
+        });
+        expect(none['entries'], isEmpty);
+        expect((none['totals'] as Map)['count'], 0);
+        expect(
+          ((none['totals'] as Map)['money_out'] as Map)['total'],
+          json(const Money(0, 'CNY')),
+        );
+      },
+    );
+
+    test(
+      'entry totals are null with rates_missing when an entry has no rate',
+      () async {
+        await ledger.addExpense(
+          accountId: bank,
+          amount: const Money(10000, 'PKR'),
+          categoryId: food,
+        );
+        await ledger.addExpense(
+          accountId: wechat,
+          amount: const Money(2850, 'CNY'),
+          categoryId: food,
+        );
+        final totals = (await read('get_entries'))['totals'] as Map;
+        expect(totals['count'], 2);
+        expect(totals['money_out'], {
+          'by_currency': {
+            'PKR': json(const Money(10000, 'PKR')),
+            'CNY': json(const Money(2850, 'CNY')),
+          },
+          'total': null,
+          'rates_missing': true,
+        });
+        expect((totals['money_in'] as Map)['rates_missing'], isFalse);
       },
     );
 

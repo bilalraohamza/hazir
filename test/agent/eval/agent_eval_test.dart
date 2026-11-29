@@ -151,6 +151,9 @@ String _report(
     report.writeln(
       '- ${score.entry.id}. ${score.status.name} — ${score.reason}',
     );
+    for (final detail in score.details) {
+      report.writeln('  - $detail');
+    }
   }
   return report.toString();
 }

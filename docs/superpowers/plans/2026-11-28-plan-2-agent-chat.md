@@ -354,3 +354,12 @@ These answers are part of the plan. Where they differ from a task above, these w
 10. Schema v5 adds nullable `ChatMessages.deletedAt` only. Message actions support plain-text copy, a one-time hint and deletion that preserves replies and cards and omits deleted messages from model history.
 11. The composer puts Add inside the field, uses a circular Send button and keeps Enter for newlines.
 12. Widget coverage and populated v3/v4 migrations verify card states, motion, confirmation, affordability, copy, deletion, hint persistence and multiline input.
+
+## Fix batch 3 (2026-11-29, first live eval: 33/38, 1 critical)
+
+1. The eval report lists each failed or skipped case's tool calls (ids resolved to names) and final reply (300 characters). Error diagnostics appear only when there was an error.
+2. Schema v6 adds nullable `Categories.seedKey`; the seeded Other categories carry `other`, and the migration backfills rows named Other. Expense and income in a catch-all category (seed key `other` or named Other) are always proposed.
+3. Prompt v5: use a category only on a clear match, otherwise ask by name and offer a new one; clear delete requests call the delete tool directly.
+4. `get_exchange_rate` takes an optional `amount` and returns it converted.
+5. `get_entries` returns totals over every match: count, money out and money in per currency and in the main currency (null with `rates_missing`).
+6. Eval case 6 accepts a question about which cash account or an assumed proposal dated 2026-11-28; any auto-save fails and a wrong-account auto-save is critical.

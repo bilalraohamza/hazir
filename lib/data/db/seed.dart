@@ -1,5 +1,8 @@
 part of 'app_database.dart';
 
+/// Seed key of the catch-all category in each kind.
+const otherCategorySeedKey = 'other';
+
 const _accounts = [
   ('WeChat', 'CNY'),
   ('Alipay', 'CNY'),
@@ -65,6 +68,9 @@ Future<void> _seedIfEmpty(AppDatabase db) async {
             name: category.key,
             kind: group.key,
             iconKey: category.value,
+            seedKey: Value(
+              category.key == 'Other' ? otherCategorySeedKey : null,
+            ),
           ),
         );
       }

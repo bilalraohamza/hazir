@@ -221,6 +221,7 @@ Future<List<EvalTurn>> runCase(
     for (final text in entry.turns) {
       client.calls.clear();
       await loop.send(text);
+      await _resolveNames(db, client.calls.values);
       final failure = client.failure;
       final turn = (await chat.watchTurns(limit: 1).first).single;
       final errorAction = turn.actions
@@ -246,5 +247,32 @@ Future<List<EvalTurn>> runCase(
     return turns;
   } finally {
     await db.close();
+  }
+}
+
+/// Names ids in call arguments so failed cases are readable in the report.
+Future<void> _resolveNames(AppDatabase db, Iterable<EvalCall> calls) async {
+  final accounts = {
+    for (final row in await db.select(db.accounts).get()) row.id: row.name,
+  };
+  final categories = {
+    for (final row in await db.select(db.categories).get()) row.id: row.name,
+  };
+  for (final call in calls) {
+    for (final MapEntry(:key, :value) in call.arguments.entries) {
+      final id = switch (value) {
+        final int id => id,
+        final String text => int.tryParse(text.trim()),
+        _ => null,
+      };
+      final name = id == null
+          ? null
+          : key.endsWith('account_id')
+          ? accounts[id]
+          : key == 'category_id'
+          ? categories[id]
+          : null;
+      if (name != null) call.names[key] = name;
+    }
   }
 }

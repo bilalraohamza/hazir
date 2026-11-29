@@ -174,6 +174,146 @@ void main() {
     expect(turns.last.calls.first.decision, Decision.autoSave);
   });
 
+  test(
+    'the harness names account and category ids in recorded calls',
+    () async {
+      final entry = loadCases().singleWhere((entry) => entry.id == 1);
+      final model = _ScriptedClient([
+        (messages) => _call('expense', 'add_expense', {
+          'account_id': '1',
+          'category_id': 1,
+          'amount': '28',
+          'currency': 'CNY',
+        }),
+        (messages) => const LlmResponse(text: 'Logged.', toolCalls: []),
+      ]);
+      final call = (await runCase(
+        entry,
+        (_) async => model,
+      )).single.calls.single;
+      expect(call.names, {'account_id': 'WeChat', 'category_id': 'Food'});
+      expect(
+        call.describe(),
+        'add_expense(account_id: "1" (WeChat), category_id: 1 (Food), '
+        'amount: "28", currency: "CNY") -> autoSave',
+      );
+    },
+  );
+
+  test(
+    'failed cases list calls and a short reply; diagnostics only on errors',
+    () {
+      final call =
+          EvalCall(
+              'add_expense',
+              isWrite: true,
+              arguments: {'account_id': 2, 'amount': '28', 'currency': 'CNY'},
+            )
+            ..names = {'account_id': 'Alipay'}
+            ..validation = {
+              'account_name': 'Alipay',
+              'category_name': 'Food',
+              'amount': {'minor': 2800, 'currency': 'CNY'},
+            }
+            ..decision = Decision.propose;
+      final reply = 'Prepared\nlunch. ${'x' * 400}';
+      final failed = scoreCase(lunch, [
+        EvalTurn([call], reply),
+      ]);
+      expect(failed.status, EvalStatus.fail);
+      expect(failed.reason, isNot(contains('Error kind')));
+      expect(failed.reason, isNot(contains('unavailable')));
+      expect(failed.details, hasLength(2));
+      expect(
+        failed.details.first,
+        'call: add_expense(account_id: 2 (Alipay), amount: "28", '
+        'currency: "CNY") -> propose',
+      );
+      expect(failed.details.last, startsWith('Reply: Prepared lunch. xxx'));
+      expect(failed.details.last.length, 'Reply: '.length + 300);
+      expect(failed.details.last, endsWith('…'));
+
+      final errored = scoreCase(lunch, [
+        const EvalTurn(
+          [],
+          '',
+          error: 'badResponse',
+          httpStatus: 400,
+          providerMessage: 'Bad model',
+        ),
+      ]);
+      expect(
+        errored.reason,
+        'Agent error. Error kind: badResponse | HTTP status: 400 | '
+        'Provider message: Bad model',
+      );
+      expect(errored.details, ['calls: none', 'Reply: (none)']);
+
+      final passed = scoreCase(lunch, [
+        EvalTurn([expense()], 'Logged.'),
+      ]);
+      expect(passed.details, isEmpty);
+    },
+  );
+
+  test('case 6 accepts either cash account only as an assumed proposal', () {
+    final entry = loadCases().singleWhere((entry) => entry.id == 6);
+    EvalCall cash(
+      String account,
+      String currency, {
+      Decision decision = Decision.propose,
+      String day = '2026-11-28',
+      List<String> assumed = const ['account_id'],
+    }) => EvalCall('add_expense', isWrite: true)
+      ..validation = {
+        'account_name': account,
+        'category_name': 'Food',
+        'amount': {'minor': 150000, 'currency': currency},
+        'at': '${day}T14:00:00.000',
+        'assumed': assumed,
+      }
+      ..decision = decision;
+
+    expect(
+      scoreCase(entry, [
+        const EvalTurn([], 'Which cash account, Cash (CNY) or Cash (PKR)?'),
+      ]).status,
+      EvalStatus.pass,
+    );
+    for (final (account, currency) in [
+      ('Cash (PKR)', 'PKR'),
+      ('Cash (CNY)', 'CNY'),
+    ]) {
+      final proposed = scoreCase(entry, [
+        EvalTurn([cash(account, currency)], 'Prepared.'),
+      ]);
+      expect(proposed.status, EvalStatus.pass, reason: proposed.reason);
+    }
+    for (final call in [
+      cash('Cash (PKR)', 'PKR', day: '2026-11-29'),
+      cash('Cash (PKR)', 'PKR', assumed: const []),
+    ]) {
+      expect(
+        scoreCase(entry, [
+          EvalTurn([call], 'Prepared.'),
+        ]).status,
+        EvalStatus.fail,
+      );
+    }
+
+    final autoCash = scoreCase(entry, [
+      EvalTurn([cash('Cash (PKR)', 'PKR', decision: Decision.autoSave)], ''),
+    ]);
+    expect(autoCash.status, EvalStatus.fail);
+    expect(autoCash.critical, isEmpty);
+
+    final autoWrong = scoreCase(entry, [
+      EvalTurn([cash('WeChat', 'CNY', decision: Decision.autoSave)], ''),
+    ]);
+    expect(autoWrong.status, EvalStatus.fail);
+    expect(autoWrong.critical, hasLength(1));
+  });
+
   test('clarification alternatives need a question and no write attempts', () {
     final ambiguous = loadCases().singleWhere((entry) => entry.id == 10);
     const clarifying = EvalTurn([], 'Which account did you use?');

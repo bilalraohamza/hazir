@@ -17,6 +17,7 @@ import 'package:budget_app/features/fx/fx_service.dart';
 import 'package:budget_app/features/fx/rates_api.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
 import 'package:decimal/decimal.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -167,6 +168,54 @@ void main() {
     });
     expect(normalized['assumed'], ['account_id']);
   });
+
+  test(
+    'catch-all categories are found by seed key or name and always proposed',
+    () async {
+      Future<int> category(String name, String kind, {String? seedKey}) => db
+          .into(db.categories)
+          .insert(
+            CategoriesCompanion.insert(
+              name: name,
+              kind: kind,
+              iconKey: 'tag',
+              seedKey: Value(seedKey),
+            ),
+          );
+      final renamedOther = await category(
+        'Misc',
+        'expense',
+        seedKey: otherCategorySeedKey,
+      );
+      final namedOther = await category('other ', 'income');
+      final gym = await category('Gym', 'expense');
+      await fx.refreshIfNeeded();
+      Decision decide(String tool, Map<String, Object?> p) =>
+          SavePolicy().decide(
+            toolName: tool,
+            kind: ToolKind.write,
+            preview: p,
+            threshold: const Money(50000, 'CNY'),
+          );
+      for (final (tool, categoryId) in [
+        ('add_expense', renamedOther),
+        ('add_income', namedOther),
+      ]) {
+        final p = await preview(tool, {
+          ...expense(),
+          'category_id': categoryId,
+        });
+        expect(p['catch_all_category'], isTrue);
+        expect(decide(tool, p), Decision.propose);
+      }
+      final clear = await preview('add_expense', {
+        ...expense(),
+        'category_id': gym,
+      });
+      expect(clear, isNot(contains('catch_all_category')));
+      expect(decide('add_expense', clear), Decision.autoSave);
+    },
+  );
 
   test('opening balance previews old and new money and always requires confirmation', () async {
     const name = 'set_opening_balance';

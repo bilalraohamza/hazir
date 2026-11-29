@@ -46,6 +46,12 @@ void main() {
       expect(categories, originalCategories);
       expect(categories.length, 18);
       expect(
+        categories
+            .where((c) => c.seedKey != null)
+            .map((c) => (c.name, c.kind, c.seedKey)),
+        [('Other', 'expense', 'other'), ('Other', 'income', 'other')],
+      );
+      expect(
         categories.every((c) => !c.archived && c.iconKey.isNotEmpty),
         isTrue,
       );

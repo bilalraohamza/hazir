@@ -125,6 +125,13 @@ void registerEntryTools(
   );
 }
 
+/// The seeded Other category, even after a rename, or any category Rao
+/// named Other himself.
+bool isCatchAllCategory(Category? category) =>
+    category != null &&
+    (category.seedKey == otherCategorySeedKey ||
+        category.name.trim().toLowerCase() == 'other');
+
 class _EntryTools {
   _EntryTools(this.db, this.ledger, this.fx, this.settings);
   final AppDatabase db;
@@ -303,6 +310,8 @@ class _EntryTools {
             when customRate != null && fields.contains('rate'))
           'rate': customRate.toString(),
         'policy_amount': await policyAmount(amount),
+        if (!isTransfer && isCatchAllCategory(await category(categoryId)))
+          'catch_all_category': true,
       },
       () async {
         final replacement = draft(destination: resolved);

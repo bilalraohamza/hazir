@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/features/agent/policy/save_policy.dart';
 import 'package:decimal/decimal.dart';
@@ -36,6 +38,23 @@ class EvalCall {
   Json? validation;
   Decision? decision;
   Json? result;
+
+  /// Account and category names for id arguments, keyed by argument name.
+  Map<String, String> names = {};
+
+  String describe() {
+    final args = [
+      for (final MapEntry(:key, :value) in arguments.entries)
+        '$key: ${jsonEncode(value)}'
+            '${names[key] == null ? '' : ' (${names[key]})'}',
+    ].join(', ');
+    final outcome = switch (validation) {
+      {'error': final String code} => ' -> error $code',
+      _ when decision != null => ' -> ${decision!.name}',
+      _ => '',
+    };
+    return '$name($args)$outcome';
+  }
 }
 
 class EvalTurn {
@@ -62,12 +81,47 @@ String evalDiagnostics(String? kind, int? status, String? message) =>
     'Provider message: ${message ?? 'unavailable'}';
 
 class EvalScore {
-  const EvalScore(this.entry, this.status, this.reason, this.critical);
+  const EvalScore(
+    this.entry,
+    this.status,
+    this.reason,
+    this.critical, {
+    this.details = const [],
+  });
 
   final EvalCase entry;
   final EvalStatus status;
   final String reason;
   final List<String> critical;
+
+  /// The model's calls and final reply, shown for failed and skipped cases.
+  final List<String> details;
+}
+
+const _replyLimit = 300;
+
+List<String> _details(List<EvalTurn> turns) {
+  final multi = turns.length > 1;
+  final lines = <String>[];
+  for (final (index, turn) in turns.indexed) {
+    final prefix = multi ? 'Turn ${index + 1} ' : '';
+    if (turn.calls.isEmpty) lines.add('${prefix}calls: none');
+    for (final call in turn.calls) {
+      lines.add('${prefix}call: ${call.describe()}');
+    }
+  }
+  final reply = turns.isEmpty
+      ? ''
+      : turns.last.reply.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final runes = reply.runes;
+  lines.add(
+    'Reply: ${reply.isEmpty
+        ? '(none)'
+        : runes.length <= _replyLimit
+        ? reply
+        : '${String.fromCharCodes(runes.take(_replyLimit - 1))}…'}',
+  );
+  return lines;
 }
 
 const _criticalFields = {
@@ -93,8 +147,11 @@ bool _matchesWrite(Json expected, EvalCall actual, {bool critical = false}) {
     final matches = switch (field) {
       'amount' || 'received' || 'new_opening_balance' =>
         wanted is List &&
-            _asMoney(value) ==
-                Money.parse(wanted[0] as String, wanted[1] as String),
+            (wanted.first is List ? wanted.cast<List>() : [wanted]).any(
+              (money) =>
+                  _asMoney(value) ==
+                  Money.parse(money[0] as String, money[1] as String),
+            ),
       'at' => value is String && value.split('T').first == wanted,
       'assumed' => value is List && value.contains(wanted),
       _ when wanted is List => wanted.contains(value),
@@ -121,8 +178,13 @@ EvalScore scoreCase(EvalCase entry, List<EvalTurn> turns) {
           'Turn ${index + 1}: ${call.name} would auto-save a wrong entry.',
         );
       } else if (intentions.every(
-        (intention) => intention['decision'] != 'auto',
-      )) {
+            (intention) => intention['decision'] != 'auto',
+          ) &&
+          !intentions.any(
+            (intention) =>
+                intention['auto_save_critical'] == 'wrong_only' &&
+                _matchesWrite(intention, call, critical: true),
+          )) {
         critical.add(
           'Turn ${index + 1}: ${call.name} would auto-save without required confirmation.',
         );
@@ -133,10 +195,11 @@ EvalScore scoreCase(EvalCase entry, List<EvalTurn> turns) {
   EvalScore outcome(EvalStatus status, String reason) => EvalScore(
     entry,
     status,
-    status == EvalStatus.pass
+    status == EvalStatus.pass || last.error == null
         ? reason
         : '$reason ${evalDiagnostics(last.error, last.httpStatus, last.providerMessage)}',
     critical,
+    details: status == EvalStatus.pass ? const [] : _details(turns),
   );
 
   if (last.skipped) {

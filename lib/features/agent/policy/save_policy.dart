@@ -16,6 +16,9 @@ class SavePolicy {
       return Decision.propose;
     }
 
+    // The catch-all category usually means the model guessed. Rao decides.
+    if (preview['catch_all_category'] == true) return Decision.propose;
+
     final assumed = preview['assumed'];
     if (assumed is! List || assumed.isNotEmpty) return Decision.propose;
 

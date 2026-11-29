@@ -65,6 +65,15 @@ void main() {
       cnyThreshold,
       Decision.propose,
     ),
+    for (final tool in ['add_expense', 'add_income'])
+      (
+        '$tool in the catch-all category requires confirmation',
+        tool,
+        ToolKind.write,
+        {...preview(2800), 'catch_all_category': true},
+        cnyThreshold,
+        Decision.propose,
+      ),
     (
       'an assumed field requires confirmation',
       'add_expense',

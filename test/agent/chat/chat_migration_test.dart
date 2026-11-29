@@ -1,12 +1,53 @@
 import 'dart:io';
 
 import 'package:budget_app/data/db/app_database.dart';
+import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'schema/schema.dart';
 
 void main() {
+  test('v6 marks seeded Other categories by key and keeps the rest', () async {
+    final directory = await Directory.systemTemp.createTemp('hazir-cat-v5-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}${Platform.pathSeparator}cat.db');
+    final old = GeneratedHelper().databaseForVersion(NativeDatabase(file), 5);
+    try {
+      await old.customStatement(
+        "INSERT INTO categories (id, name, kind, icon_key, archived) VALUES "
+        "(1, 'Food', 'expense', 'forkKnife', 0), "
+        "(2, 'Other', 'expense', 'tag', 0), "
+        "(3, 'Other', 'income', 'tag', 1), "
+        "(4, 'Gym', 'expense', 'tag', 0)",
+      );
+    } finally {
+      await old.close();
+    }
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    expect(
+      (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+        'user_version',
+      ),
+      6,
+    );
+    final rows = await (db.select(
+      db.categories,
+    )..orderBy([(row) => OrderingTerm(expression: row.id)])).get();
+    expect(
+      rows.map(
+        (row) => (row.id, row.name, row.kind, row.archived, row.seedKey),
+      ),
+      [
+        (1, 'Food', 'expense', false, null),
+        (2, 'Other', 'expense', false, 'other'),
+        (3, 'Other', 'income', true, 'other'),
+        (4, 'Gym', 'expense', false, null),
+      ],
+    );
+  });
+
   test('v5 adds only nullable deleted_at to populated v4 chat', () async {
     final directory = await Directory.systemTemp.createTemp('hazir-chat-v4-');
     addTearDown(() => directory.delete(recursive: true));
@@ -35,7 +76,7 @@ void main() {
       tables =
           (await old
                   .customSelect(
-                    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name != 'chat_messages' ORDER BY name",
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT IN ('chat_messages', 'categories') ORDER BY name",
                   )
                   .get())
               .map((row) => row.data)
@@ -49,7 +90,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      5,
+      6,
     );
     final migrated = await db
         .customSelect('SELECT * FROM chat_messages ORDER BY id')
@@ -71,7 +112,7 @@ void main() {
     expect(
       (await db
               .customSelect(
-                "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name != 'chat_messages' ORDER BY name",
+                "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT IN ('chat_messages', 'categories') ORDER BY name",
               )
               .get())
           .map((row) => row.data),
@@ -131,7 +172,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      5,
+      6,
     );
     for (final table in tables) {
       final rows = await db
@@ -177,7 +218,7 @@ void main() {
     final db = AppDatabase(NativeDatabase(file));
     addTearDown(db.close);
     final version = await db.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 5);
+    expect(version.read<int>('user_version'), 6);
     final messages = await db.select(db.chatMessages).get();
     expect(messages.map((row) => (row.id, row.text, row.turnId)), [
       (11, 'Original question', null),
@@ -226,7 +267,7 @@ void main() {
       final version = await upgraded
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(version.read<int>('user_version'), 5);
+      expect(version.read<int>('user_version'), 6);
       final account = await upgraded.select(upgraded.accounts).getSingle();
       expect(account.toJson(), containsPair('name', 'Wallet'));
       expect(

@@ -18,6 +18,10 @@ class Categories extends Table {
   TextColumn get iconKey => text()();
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
 
+  /// Stable key of a seeded category, kept when Rao renames it.
+  /// 'other' marks the catch-all category of its kind.
+  TextColumn get seedKey => text().nullable()();
+
   @override
   List<String> get customConstraints => [
     "CHECK (kind IN ('expense', 'income'))",
