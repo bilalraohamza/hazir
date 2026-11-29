@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hazir Chat, light</title>
+</head>
+<body>
+<style>
+body{margin:0}
+@font-face{font-family:'Bricolage Grotesque';src:url('../../../assets/fonts/BricolageGrotesque-Variable.ttf')}
+@font-face{font-family:'Instrument Sans';src:url('../../../assets/fonts/InstrumentSans-Variable.ttf')}
+
+.num{font-family:'Bricolage Grotesque',sans-serif;font-variation-settings:'wdth' 80;font-feature-settings:'tnum'}
+button{font:inherit;cursor:pointer}
+input::placeholder{color:#5E6B64}
+@font-face{font-family:'PhD';src:url('../../../packages/phosphor_flutter/lib/fonts/Phosphor-Duotone.ttf') format('truetype')}
+@font-face{font-family:'PhR';src:url('../../../packages/phosphor_flutter/lib/fonts/Phosphor.ttf') format('truetype')}
+.dt{position:relative;display:inline-block;width:24px;height:24px;flex-shrink:0;font-family:'PhD';font-size:24px;line-height:1}
+.dt i{position:absolute;left:0;top:0;font-style:normal}
+.dt i:first-child{opacity:.2}
+.pr{font-family:'PhR';font-size:20px;line-height:1;font-style:normal}
+</style>
+<div style="width:390px;min-height:1200px;box-sizing:border-box;background:#EEF1EC;color:#15201B;font-family:'Instrument Sans',sans-serif;font-size:15px;line-height:1.45;display:flex;flex-direction:column;position:relative">
+<div style="display:flex;align-items:center;justify-content:space-between;padding:20px 20px 8px">
+<h1 style="margin:0;font-size:28px;font-weight:500;letter-spacing:-0.3px">Chat</h1>
+<button aria-label="Settings" style="width:44px;height:44px;border:0;background:none;display:flex;align-items:center;justify-content:center;color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:22px">&#xe272;</i></button>
+</div>
+<div style="display:flex;flex-direction:column;gap:16px;padding:4px 16px 16px;flex:1">
+<div style="text-align:center;font-size:12px;color:#5E6B64">Today</div>
+<div style="display:flex;flex-direction:column;align-items:flex-end">
+<div style="max-width:80%;background:#D3DDD4;border-radius:18px 18px 6px 18px;padding:9px 14px">lunch 28 wechat</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<p style="margin:0">Lunch from WeChat, under Food.</p>
+<div style="background:#FFFFFF;border:0.7px solid #D5DCD6;border-radius:14px">
+<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px 0;font-size:12.5px;color:#5E6B64"><span style="display:flex;align-items:center;gap:5px;color:#5E6B64"><span style="color:#2F7A4F;display:flex"><i class="pr" aria-hidden="true" style="font-size:13px">&#xe182;</i></span>Saved</span><span>12:41</span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:6px 14px 12px"><span class="dt" aria-hidden="true" style="color:#5E6B64"><i>&#xe262;</i><i>&#xe263;</i></span><div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:500;color:#15201B">Lunch</div><div style="font-size:13px;color:#5E6B64">Food, WeChat</div></div><div style="text-align:right"><div class="num" style="font-size:24px;font-weight:600;line-height:1.1">−¥28<span style="font-size:15px">.00</span></div></div></div>
+<div style="display:flex;align-items:center;justify-content:flex-end;gap:2px;border-top:0.7px solid #D5DCD6;padding:0 6px"><button style="height:44px;padding:0 12px;border:0;background:none;color:#15201B;font-size:14px">Undo</button><button style="height:44px;padding:0 12px;border:0;background:none;color:#15201B;font-size:14px">Edit</button></div></div>
+</div>
+<div style="display:flex;flex-direction:column;align-items:flex-end">
+<div style="max-width:80%;background:#D3DDD4;border-radius:18px 18px 6px 18px;padding:9px 14px">rent 2400 bank card, and taxi 35</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<p style="margin:0">Two entries ready. I picked Alipay for the taxi, since you didn't say.</p>
+<div style="background:#FFFFFF;border:0.7px solid #D5DCD6;border-radius:14px">
+<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px 0;font-size:12.5px;color:#5E6B64"><span style="display:flex;align-items:center;gap:6px;color:#5E6B64"><span style="width:7px;height:7px;border-radius:4px;background:#E8B83A"></span>Over your limit, needs your OK</span><span>12:44</span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:6px 14px 12px"><span class="dt" aria-hidden="true" style="color:#5E6B64"><i>&#xe2c2;</i><i>&#xe2c3;</i></span><div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:500;color:#15201B">Rent</div><div style="font-size:13px;color:#5E6B64">Housing, Bank card</div></div><div style="text-align:right"><div class="num" style="font-size:24px;font-weight:600;line-height:1.1">−¥2,400<span style="font-size:15px">.00</span></div></div></div>
+<div style="display:flex;align-items:center;justify-content:flex-end;gap:2px;border-top:0.7px solid #D5DCD6;padding:0 6px"><button style="height:44px;padding:0 12px;border:0;background:none;color:#5E6B64;font-size:14px">Cancel</button><button style="height:44px;padding:0 12px;border:0;background:none;color:#15201B;font-size:14px">Edit</button><button style="height:36px;padding:0 16px;margin-left:4px;border:0;border-radius:18px;background:#E8B83A;color:#15201B;font-size:14px;font-weight:600">Confirm</button></div></div>
+<div style="background:#FFFFFF;border:0.7px solid #D5DCD6;border-radius:14px">
+<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px 0;font-size:12.5px;color:#5E6B64"><span style="display:flex;align-items:center;gap:6px;color:#5E6B64"><span style="width:7px;height:7px;border-radius:4px;background:#E8B83A"></span>Account assumed, check it</span><span>12:44</span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:6px 14px 12px"><span class="dt" aria-hidden="true" style="color:#5E6B64"><i>&#xe106;</i><i>&#xe107;</i></span><div style="flex:1;min-width:0"><div style="font-size:16px;font-weight:500;color:#15201B">Taxi</div><div style="font-size:13px;color:#5E6B64">Transport, Alipay</div></div><div style="text-align:right"><div class="num" style="font-size:24px;font-weight:600;line-height:1.1">−¥35<span style="font-size:15px">.00</span></div></div></div>
+<div style="display:flex;align-items:center;justify-content:flex-end;gap:2px;border-top:0.7px solid #D5DCD6;padding:0 6px"><button style="height:44px;padding:0 12px;border:0;background:none;color:#5E6B64;font-size:14px">Cancel</button><button style="height:44px;padding:0 12px;border:0;background:none;color:#15201B;font-size:14px">Edit</button><button style="height:36px;padding:0 16px;margin-left:4px;border:0;border-radius:18px;background:#E8B83A;color:#15201B;font-size:14px;font-weight:600">Confirm</button></div></div>
+<div style="display:flex;align-items:center;justify-content:space-between;padding:0 2px 0 4px"><span style="font-size:14px;color:#5E6B64">2 entries waiting</span><button style="height:40px;padding:0 18px;border:0;border-radius:20px;background:#E8B83A;color:#15201B;font-size:14px;font-weight:600">Confirm both</button></div>
+</div>
+<div style="display:flex;flex-direction:column;align-items:flex-end">
+<div style="max-width:80%;background:#D3DDD4;border-radius:18px 18px 6px 18px;padding:9px 14px">can I afford a phone of 5000 rmb</div>
+<div style="display:flex;justify-content:flex-end;margin:-8px -12px -10px"><button aria-label="Copy" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:19px">&#xe1ca;</i></button><button aria-label="Delete message" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:19px">&#xe4a6;</i></button></div>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<p style="margin:0">Not yet. The phone costs more than you have right now.</p>
+<div style="background:#FFFFFF;border:0.7px solid #D5DCD6;border-radius:14px;padding:2px 14px">
+<div style="display:flex;justify-content:space-between;align-items:baseline;padding:9px 0;border-bottom:0.7px solid #D5DCD6"><span style="color:#5E6B64;font-size:14px">Available now</span><span class="num" style="font-size:18px;font-weight:500">¥672<span style="font-size:12px">.00</span></span></div>
+<div style="display:flex;justify-content:space-between;align-items:baseline;padding:9px 0;border-bottom:0.7px solid #D5DCD6"><span style="color:#5E6B64;font-size:14px">Phone</span><span class="num" style="font-size:18px;font-weight:500">¥5,000<span style="font-size:12px">.00</span></span></div>
+<div style="display:flex;justify-content:space-between;align-items:baseline;padding:9px 0 4px"><span style="font-size:14px;font-weight:500">Short by</span><span class="num" style="font-size:24px;font-weight:600">¥4,328<span style="font-size:15px">.00</span></span></div>
+<div style="padding:0 0 10px;font-size:12.5px;color:#5E6B64">Budget limits and upcoming bills aren't counted yet.</div>
+</div>
+<div style="display:flex;justify-content:flex-start;margin:-8px -12px -10px"><button aria-label="Copy" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:19px">&#xe1ca;</i></button><button aria-label="Delete message" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:19px">&#xe4a6;</i></button></div>
+</div>
+<div role="status" aria-label="Thinking" style="display:flex;gap:5px;padding:2px 0"><span style="width:7px;height:7px;border-radius:4px;background:#E8B83A"></span><span style="width:7px;height:7px;border-radius:4px;background:#E8B83A;opacity:.55"></span><span style="width:7px;height:7px;border-radius:4px;background:#E8B83A;opacity:.25"></span></div>
+</div>
+<div style="display:flex;align-items:center;gap:8px;padding:10px 12px 14px;border-top:0.7px solid #D5DCD6;background:#EEF1EC">
+<div style="flex:1;display:flex;align-items:center;background:#FFFFFF;border:0.7px solid #D5DCD6;border-radius:24px;min-height:48px">
+<button aria-label="Add manually" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:20px">&#xe3d4;</i></button>
+<label for="msg" style="position:absolute;left:-9999px">Message</label>
+<input id="msg" placeholder="What did you spend or earn?" style="flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;color:#15201B;padding:0 14px 0 0">
+</div>
+<button aria-label="Send" style="width:48px;height:48px;border:0;border-radius:24px;background:#DDE3DC;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:20px">&#xe08e;</i></button>
+</div>
+<div role="status" style="position:absolute;left:50%;transform:translateX(-50%);bottom:84px;background:#FFFFFF;border:0.7px solid #D5DCD6;box-shadow:0 4px 14px rgba(0,0,0,.12);color:#15201B;font-size:14px;border-radius:18px;padding:8px 16px">Copied</div>
+</div>
+</body>
+</html>
