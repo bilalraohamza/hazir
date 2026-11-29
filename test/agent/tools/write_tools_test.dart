@@ -1,3 +1,6 @@
+import 'package:budget_app/core/money/money.dart';
+import 'package:budget_app/features/agent/policy/save_policy.dart';
+
 import 'dart:convert';
 
 import 'package:budget_app/data/db/app_database.dart';
@@ -143,6 +146,40 @@ void main() {
     registerAccountTools(registry, db);
     registerCategoryTools(registry, db);
     registerSettingsTools(registry, db, settings);
+  });
+
+  test('opening balance previews old and new money and always requires confirmation', () async {
+    const name = 'set_opening_balance';
+    final args = {'account_id': source, 'amount': '-28.50'};
+    final old = await (db.select(
+      db.accounts,
+    )..where((row) => row.id.equals(source))).getSingle();
+    final p = await preview(name, args);
+    expect(p['old_opening_balance'], containsPair('minor', old.openingMinor));
+    expect(p['new_opening_balance'], containsPair('minor', -2850));
+    expect(
+      p['new_opening_balance'],
+      containsPair('formatted', formatMoney(const Money(-2850, 'PKR'))),
+    );
+    expect(
+      SavePolicy().decide(
+        toolName: name,
+        kind: registry.byName(name)!.kind,
+        preview: p,
+        threshold: const Money(50000, 'PKR'),
+      ),
+      Decision.propose,
+    );
+    expect(
+      await validate(name, {...args, 'currency': 'CNY'}),
+      error('currency_mismatch'),
+    );
+    await run(name, args);
+    final changed = await (db.select(
+      db.accounts,
+    )..where((row) => row.id.equals(source))).getSingle();
+    expect(changed.openingMinor, -2850);
+    expect(await db.select(db.transactions).get(), isEmpty);
   });
 
   test('add_expense normalizes dates and uses the threshold currency at the latest rate', () async {

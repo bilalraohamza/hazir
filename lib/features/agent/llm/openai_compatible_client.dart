@@ -121,22 +121,54 @@ class OpenAiCompatibleClient implements LlmClient {
         ),
         _ => LlmErrorKind.badResponse,
       };
-      throw _error(kind);
+      throw _error(
+        kind,
+        detail: _providerDetail(
+          _errorMessage(_decode(error.response?.data)),
+          key,
+        ),
+      );
     } on Object {
       throw _error(LlmErrorKind.badResponse);
     }
     final body = _decode(response.data);
     final status = response.statusCode;
-    final hasProviderError = body is Map && body['error'] is Map;
+    final hasProviderError = body is Map && body['error'] != null;
     if (status == null || status < 200 || status >= 300 || hasProviderError) {
-      throw _error(_httpError(status, body, settings.provider));
+      throw _error(
+        _httpError(status, body, settings.provider),
+        detail: _providerDetail(_errorMessage(body), key),
+      );
     }
-    return _parseReply(body);
+    return _parseReply(body, key);
   }
 }
 
-LlmException _error(LlmErrorKind kind) =>
-    LlmException(kind, llmErrorText(kind));
+LlmException _error(LlmErrorKind kind, {String? detail}) =>
+    LlmException(kind, llmErrorText(kind), detail: detail);
+
+Object? _errorMessage(Object? body) => switch (body) {
+  {'error': {'message': final message}} => message,
+  {'error': final String message} => message,
+  _ => null,
+};
+
+final _requestEcho = RegExp(
+  r'\b(?:authorization|proxy-authorization|content-type|x-api-key|api-key|cookie|request[ _-]?(?:headers|body|data|payload)|headers|payload)\s*["\x27]?\s*[:=]|\bbearer\s+|\{\s*"(?:messages|model)"\s*:',
+  caseSensitive: false,
+);
+
+String? _providerDetail(Object? value, String key) {
+  if (value is! String) return null;
+  final echoStart = _requestEcho.firstMatch(value)?.start ?? value.length;
+  final jsonKey = jsonEncode(key);
+  final detail = value
+      .substring(0, echoStart)
+      .replaceAll(key, '')
+      .replaceAll(jsonKey.substring(1, jsonKey.length - 1), '')
+      .trim();
+  return detail.isEmpty ? null : String.fromCharCodes(detail.runes.take(300));
+}
 
 Object? _decode(Object? value) {
   if (value is! String) return value;
@@ -202,9 +234,29 @@ Map<String, Object?> _serializeMessage(LlmMessage message) => switch (message) {
   },
 };
 
-LlmResponse _parseReply(Object? body) {
-  if (body case {'choices': [{'message': final Map message}, ...]}) {
-    final content = message['content'];
+// Some relays wrap provider failures in a normal completion choice.
+const _relayFailure = (
+  finishReason: 'error',
+  prefixes: ['[generation failed]', '[generation canceled]'],
+  fragment: 'validation error for',
+);
+
+LlmResponse _parseReply(Object? body, String key) {
+  if (body case {'choices': [final Map choice, ...]}) {
+    final message = choice['message'];
+    final content = message is Map ? message['content'] : null;
+    final comparable = content is String
+        ? content.trimLeft().toLowerCase()
+        : '';
+    if (choice['finish_reason'] == _relayFailure.finishReason ||
+        _relayFailure.prefixes.any(comparable.startsWith) ||
+        comparable.contains(_relayFailure.fragment)) {
+      throw _error(
+        LlmErrorKind.badResponse,
+        detail: _providerDetail(content, key),
+      );
+    }
+    if (message is! Map) throw _error(LlmErrorKind.badResponse);
     final text = content is String && content.trim().isNotEmpty
         ? content
         : null;

@@ -16,6 +16,37 @@ void registerAccountTools(ToolRegistry registry, AppDatabase db) {
   registerWriteTool(
     registry,
     db,
+    'set_opening_balance',
+    'Change an existing account opening balance in its own currency.',
+    {...accountId, 'amount': 'New opening balance in the account currency.'},
+    (args) async {
+      final id = args.id('account_id');
+      final account = await service.validateAccount(id);
+      final currency = args.has('currency')
+          ? args.currency()
+          : account.currency;
+      final opening = args.amount('amount', currency);
+      await service.validateOpeningBalance(id, opening);
+      final old = Money(account.openingMinor, account.currency);
+      final balances = {
+        'old_opening_balance': moneyJson(old),
+        'new_opening_balance': moneyJson(opening),
+      };
+      return WriteAction(
+        'Change ${account.name} opening balance',
+        {'account_name': account.name, ...balances},
+        () async {
+          await service.setOpeningBalance(id, opening);
+          return ToolOk({'account_id': id, ...balances});
+        },
+      );
+    },
+    required: ['account_id', 'amount'],
+  );
+
+  registerWriteTool(
+    registry,
+    db,
     'create_account',
     'Create an account with one currency.',
     {

@@ -86,6 +86,68 @@ void main() {
   Future<ChatTurn> latest() async =>
       (await chat.watchTurns(limit: 1).first).single;
 
+  testWidgets('shows assistant replies above actions and styles basic markup', (
+    tester,
+  ) async {
+    await open(tester, [
+      () => expense('28'),
+      () => const LlmResponse(
+        text: '**Lunch** recorded.\n- One\n* Two\nUnmatched **',
+        toolCalls: [],
+      ),
+    ]);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    final rich = find.byWidgetPredicate(
+      (w) => w is Text && w.textSpan?.toPlainText() == 'Lunch recorded.',
+    );
+    final span = tester.widget<Text>(rich).textSpan! as TextSpan;
+    expect(
+      span.children!.whereType<TextSpan>().first.style?.fontWeight,
+      FontWeight.bold,
+    );
+    expect(find.text('\u2022'), findsNWidgets(2));
+    expect(find.text('One'), findsOneWidget);
+    expect(find.text('Two'), findsOneWidget);
+    expect(find.text('Unmatched **'), findsOneWidget);
+    expect(
+      tester.getTopLeft(rich).dy,
+      lessThan(tester.getTopLeft(find.text('Undo')).dy),
+    );
+  });
+
+  testWidgets('shows the notice below unsupported completion text', (
+    tester,
+  ) async {
+    const claimed = LlmResponse(text: 'Done.', toolCalls: []);
+    await open(tester, [() => claimed, () => claimed]);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    final notice = find.text('No changes were made in this message.');
+    expect(
+      tester.getTopLeft(notice).dy,
+      greaterThan(tester.getTopLeft(find.text('Done.')).dy),
+    );
+  });
+
+  testWidgets('provider details are collapsed and can be opened', (
+    tester,
+  ) async {
+    final turn = await chat.addUser('Please explain');
+    await chat.addAction(
+      turnId: turn,
+      kind: 'error',
+      status: 'failed',
+      resultJson:
+          '{"kind":"badResponse","detail":"Provider refused the model"}',
+    );
+    await open(tester, []);
+    expect(find.text('Provider refused the model'), findsNothing);
+    await tester.tap(find.text('Details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Provider refused the model'), findsOneWidget);
+  });
+
   testWidgets(
     'opens on Chat, disables empty send and example chips only fill',
     (tester) async {

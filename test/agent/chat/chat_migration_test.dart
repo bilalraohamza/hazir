@@ -7,6 +7,44 @@ import 'package:flutter_test/flutter_test.dart';
 import 'schema/schema.dart';
 
 void main() {
+  test('upgrades populated v2 chat and leaves the new notice unset', () async {
+    final directory = await Directory.systemTemp.createTemp('hazir-chat-v2-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}${Platform.pathSeparator}chat.db');
+    final old = GeneratedHelper().databaseForVersion(NativeDatabase(file), 2);
+    try {
+      await old.customStatement(
+        "INSERT INTO chat_messages (id, role, text, created_at) VALUES (11, 'user', 'Original question', 1795881600)",
+      );
+      await old.customStatement(
+        "INSERT INTO chat_messages (id, role, text, turn_id, created_at) VALUES (12, 'assistant', 'Original reply', 11, 1795881601)",
+      );
+      await old.customStatement(
+        "INSERT INTO chat_actions (id, turn_id, kind, status, created_at) VALUES (21, 11, 'proposed', 'pending', 1795881602)",
+      );
+    } finally {
+      await old.close();
+    }
+    final db = AppDatabase(NativeDatabase(file));
+    addTearDown(db.close);
+    final version = await db.customSelect('PRAGMA user_version').getSingle();
+    expect(version.read<int>('user_version'), 3);
+    final messages = await db.select(db.chatMessages).get();
+    expect(messages.map((row) => (row.id, row.text, row.turnId)), [
+      (11, 'Original question', null),
+      (12, 'Original reply', 11),
+    ]);
+    final added = await db
+        .customSelect('SELECT no_changes_notice FROM chat_messages')
+        .get();
+    expect(added.map((row) => row.readNullable<bool>('no_changes_notice')), [
+      null,
+      null,
+    ]);
+    final action = await db.select(db.chatActions).getSingle();
+    expect((action.id, action.turnId, action.status), (21, 11, 'pending'));
+  });
+
   test(
     'upgrades a populated v1 database file without changing its ledger rows',
     () async {
@@ -39,7 +77,7 @@ void main() {
       final version = await upgraded
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(version.read<int>('user_version'), 2);
+      expect(version.read<int>('user_version'), 3);
       final account = await upgraded.select(upgraded.accounts).getSingle();
       expect(account.toJson(), containsPair('name', 'Wallet'));
       expect(

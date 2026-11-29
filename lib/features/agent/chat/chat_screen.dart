@@ -9,6 +9,7 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 import '../../../app/providers.dart';
 import '../../../ui/theme/app_colors.dart';
 import '../../../ui/widgets/page_header.dart';
+import 'assistant_text.dart';
 import 'chat_cards.dart';
 import 'chat_repository.dart';
 
@@ -205,6 +206,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ),
           ),
+          for (final reply in turn.replies)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AssistantText(
+                    reply.text,
+                    style: TextStyle(color: colors.ink),
+                  ),
+                  if (reply.noChangesNotice == true)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'No changes were made in this message.',
+                        style: TextStyle(color: colors.muted, fontSize: 12),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           for (final action in turn.actions)
             if (action.kind != 'error' || action.status != 'cancelled')
               Padding(
@@ -217,11 +239,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   busy: busy,
                 ),
               ),
-          for (final reply in turn.replies)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(reply.text, style: TextStyle(color: colors.ink)),
-            ),
         ],
       ),
     );

@@ -92,6 +92,48 @@ void main() {
         ),
   );
 
+  for (final (reason, text) in [
+    ('error', 'Request rejected'),
+    ('stop', '[Generation failed] Retry is required'),
+    ('stop', '[Generation canceled] Retry is required'),
+    ('stop', 'Reason: validation error for Call'),
+  ]) {
+    test('treats provider failure as badResponse ($text)', () async {
+      adapter.body = {
+        'choices': [
+          {
+            'finish_reason': reason,
+            'message': {'content': text},
+          },
+        ],
+      };
+      await expectLater(complete(), throwsKind(LlmErrorKind.badResponse));
+    });
+  }
+
+  test('provider diagnostics are redacted before truncation', () async {
+    adapter.status = 400;
+    adapter.body = {
+      'error': {'message': 'Invalid $key ${'x' * 400}'},
+    };
+    Future<String> detail() async {
+      try {
+        await complete();
+        fail('Expected a provider error');
+      } on LlmException catch (error) {
+        return error.detail!;
+      }
+    }
+
+    final truncated = await detail();
+    expect(truncated.length, 300);
+    expect(truncated, isNot(contains(key)));
+    adapter.body = {
+      'error': {'message': 'Invalid model. Authorization: Bearer $key $prompt'},
+    };
+    expect(await detail(), 'Invalid model.');
+  });
+
   test('serializes messages and function schemas with saved credentials and safe options', () async {
     const tool = ToolCall(
       id: 'id',

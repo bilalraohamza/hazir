@@ -184,6 +184,63 @@ void main() {
     expect(client.requests, hasLength(2));
   });
 
+  test(
+    'checks unsupported completion once and flags the stored repeat',
+    () async {
+      final loop = loopWith([
+        () => reply('ADDED your expense.'),
+        () => reply('I logged it.'),
+      ]);
+      await loop.send('Log lunch');
+      final turn = await latest();
+      expect(turn.actions, isEmpty);
+      expect(turn.replies.single.text, 'I logged it.');
+      expect(turn.replies.single.toJson()['noChangesNotice'], true);
+      expect(client.requests, hasLength(2));
+      final messages = client.requests.last.messages;
+      expect(
+        (messages[messages.length - 2] as AssistantMessage).text,
+        'ADDED your expense.',
+      );
+      expect(
+        (messages.last as SystemMessage).text,
+        startsWith('Check your last reply.'),
+      );
+    },
+  );
+
+  test('completion check lets the model repair a missing tool call', () async {
+    final loop = loopWith([
+      reply,
+      () => calls([expense()]),
+      reply,
+    ]);
+    await loop.send('Log lunch');
+    final turn = await latest();
+    expect(turn.actions.single.status, 'saved');
+    expect(turn.replies.single.toJson()['noChangesNotice'], isNull);
+    expect(await entries(), hasLength(1));
+  });
+
+  test('completion check matches whole words', () async {
+    final loop = loopWith([() => reply('The addedvalue marker is here.')]);
+    await loop.send('Question');
+    expect(client.requests, hasLength(1));
+    expect((await latest()).replies.single.toJson()['noChangesNotice'], isNull);
+  });
+
+  test('cleans assistant text before storing it', () async {
+    final id = await chat.addUser('Question');
+    await chat.addAssistant(
+      id,
+      '## Heading\n- **Lunch** \u2014 [link](https://example.org) \u2013 `code`\n* next\nOne\u2014two',
+    );
+    expect(
+      (await latest()).replies.single.text,
+      'Heading\n- **Lunch**, link, code\n* next\nOne, two',
+    );
+  });
+
   test('a clarification is stored as text with no action', () async {
     final loop = loopWith([() => reply('Which account did you use?')]);
     await loop.send('Lunch 28');
@@ -324,11 +381,11 @@ void main() {
       expect(turns.single.replies.single.text, 'Saved your expense.');
       expect(
         (client.requests[2].messages[1] as SystemMessage).text,
-        startsWith('Already done in this turn, do not repeat: [saved: '),
+        startsWith('Already done in this turn, do not repeat: [done: '),
       );
       expect(
         (client.requests[2].messages[1] as SystemMessage).text,
-        contains(', entry ${saved.transactionId}]'),
+        contains('; internal entry id ${saved.transactionId}]'),
       );
       expect(result(results(3).single), result(results(1).single));
     },
@@ -352,7 +409,7 @@ void main() {
     () async {
       final loop = loopWith([
         () => throw const LlmException(LlmErrorKind.network, 'Offline'),
-        reply,
+        () => reply('Which account?'),
       ]);
       await loop.send('Earlier');
       final older = await latest();
@@ -413,7 +470,7 @@ void main() {
           argumentsJson: '{"summary":"pending change"}',
         );
       }
-      final loop = loopWith([reply]);
+      final loop = loopWith([() => reply('Here is the history.')]);
       await loop.send('current');
       final messages = client.requests.single.messages;
       expect(messages, hasLength(10));
@@ -431,7 +488,7 @@ void main() {
           'assistant 1',
           'assistant 2',
           'assistant 3',
-          'assistant 4\n[saved: lunch, entry 41]\n[saved: renamed account]',
+          'assistant 4\n[done: lunch; internal entry id 41]\n[done: renamed account]',
         ],
       );
     },
@@ -589,36 +646,55 @@ void main() {
   });
 
   test(
-    'version 1 uses the exact approved system prompt before the context',
+    'version 2 uses the exact approved system prompt before the context',
     () async {
       final built = await context.build();
-      expect(systemPromptVersion, 1);
+      expect(systemPromptVersion, 2);
       expect(
         systemPrompt(built),
-        ('''You are Hazir, Rao's personal money assistant inside his budget app.
+        ('''You are Hazir, the money assistant inside Rao's budget app. You only help with Rao's money in Hazir: recording, changing and looking up his accounts, entries, categories and settings, and answering questions about them. Your tools are the complete list of what you can do.
+
+Scope
+- If a request is not about Rao's money or Hazir, reply in one sentence that you can only help with his money in Hazir, and name one thing you can do. Do not answer the request, not even partly.
+- If Rao asks for something about money that no tool can do, say plainly that Hazir can't do that yet.
 
 Language
 - Rao may write in English, Chinese, Roman Urdu or a mix. Always reply in short, plain English.
 - Examples: "aaj khana 50 ka khaya wechat se" means today he spent 50 on food from WeChat. "午饭 28 微信" means lunch, 28, from WeChat. "kal" about past spending means yesterday. "bheje" means sent.
 
-Numbers
+Honesty about actions
+- Something is saved, changed or deleted only when a tool result in this conversation says so. Never say you did something unless a tool result confirms it.
+- If a tool result says waiting_for_confirmation, say it is ready for Rao to confirm below. Do not call it done.
+- If a tool returned an error, say it did not happen and why, in one sentence.
+- To act on several entries, call the tool once for each entry.
+
+Numbers and currencies
 - Never calculate, convert, add up or estimate money yourself. Every number in your reply must come from a tool result in this conversation.
+- When you mention an amount from a tool result, copy its "formatted" value exactly. Never write a currency symbol yourself. For an amount Rao just said that no tool has returned yet, write the number with its three-letter code, for example 5,000 PKR.
 - Send amounts to tools as decimal strings exactly as Rao said them, for example "28" or "1500.50", with a three-letter currency code.
 
+Accounts, categories and ids
+- The lists below are the only accounts and categories that exist right now. Earlier messages may mention names that were renamed or deleted since. Trust the lists.
+- Ids are only for tool calls. Never show an id to Rao and never ask him for one. Use names. If two names are similar, tell them apart by currency.
+- If exactly one account matches what Rao said, use it without asking.
+
 Logging
-- To record something, call the matching tool. Use only the account and category ids listed below.
+- To record something, call the matching tool.
 - If Rao names an account, use it. Its currency is implied.
-- If he names no account and exactly one active account fits, use it and put "account_id" in assumed. If several fit, ask which one.
-- Pick the category that clearly fits. If none clearly fits, ask. Ask before creating a new category.
+- If he names no account and exactly one active account fits, use it and put "account_id" in assumed. If several fit, ask which one, by name.
+- Pick the category that clearly fits. If none clearly fits, ask, by name. Ask before creating a new category.
 - If he gives no date, leave "at" out, which means now. Work out "yesterday", "on monday" and similar from today's date below.
 - Put every field you filled in yourself in assumed.
 - If a required detail is missing and has no reasonable default, ask one short question instead of calling a tool.
-- After a tool saves something, confirm it in one short sentence. If it is waiting for confirmation, say Rao can confirm it below.
-- If a tool returns an error, fix the call if you can, or explain the problem in one sentence.
+- For an account's starting balance, use set_opening_balance. Never log a starting balance as income.
 
 Questions
 - For questions about balances, spending, entries, rates or whether Rao can afford something, call the read tools and answer in one or two sentences.
 - If a result says partial or rates_missing, say the answer is partial and why.
+
+Writing style
+- Plain text. You may use **bold** for a name or an amount, and lines starting with "- " for a short list. No headings, tables, code or links.
+- Never use the long dash character (U+2014). Use a comma or a full stop instead.
 
 Not available yet
 - Lending and borrowing: say debt tracking is coming in a later update. Do not log it as income or spending.

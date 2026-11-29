@@ -98,6 +98,7 @@ class ChatMessages extends Table {
   TextColumn get role => text().map(ChatMessages.roles)();
   TextColumn get messageText => text().named('text')();
   IntColumn get turnId => integer().nullable().references(ChatMessages, #id)();
+  BoolColumn get noChangesNotice => boolean().nullable()();
   DateTimeColumn get createdAt => dateTime()();
 
   @override

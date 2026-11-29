@@ -63,9 +63,10 @@ enum LlmErrorKind {
 }
 
 class LlmException implements Exception {
-  const LlmException(this.kind, this.message);
+  const LlmException(this.kind, this.message, {this.detail});
   final LlmErrorKind kind;
   final String message;
+  final String? detail;
 
   @override
   String toString() => message;

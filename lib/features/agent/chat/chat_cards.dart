@@ -165,6 +165,13 @@ class ChatActionCard extends ConsumerWidget {
                   ),
                 ],
               ),
+            if (preview['old_opening_balance'] case {
+              'formatted': final String old,
+            })
+              if (preview['new_opening_balance'] case {
+                'formatted': final String updated,
+              })
+                _muted('Opening balance: $old to $updated', colors),
             if (status != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -274,7 +281,8 @@ class ChatActionCard extends ConsumerWidget {
   }
 
   Widget _error(BuildContext context, WidgetRef ref, AppColors colors) {
-    final stored = _decode(action.resultJson)['kind'];
+    final result = _decode(action.resultJson);
+    final stored = result['kind'];
     final toolFailed = stored == 'tool_failed';
     final kind =
         LlmErrorKind.values.asNameMap()[stored] ?? LlmErrorKind.badResponse;
@@ -295,6 +303,8 @@ class ChatActionCard extends ConsumerWidget {
             ],
           ],
         ),
+        if (result['detail'] case final String detail when detail.isNotEmpty)
+          _ProviderDetails(detail: detail, colors: colors),
         Wrap(
           spacing: 6,
           children: [
@@ -327,6 +337,33 @@ class ChatActionCard extends ConsumerWidget {
       ],
     );
   }
+}
+
+class _ProviderDetails extends StatefulWidget {
+  const _ProviderDetails({required this.detail, required this.colors});
+
+  final String detail;
+  final AppColors colors;
+
+  @override
+  State<_ProviderDetails> createState() => _ProviderDetailsState();
+}
+
+class _ProviderDetailsState extends State<_ProviderDetails> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _plain(
+        _expanded ? 'Hide details' : 'Details',
+        widget.colors,
+        () => setState(() => _expanded = !_expanded),
+      ),
+      if (_expanded) _muted(widget.detail, widget.colors),
+    ],
+  );
 }
 
 Widget _receiptHeader(_Receipt receipt, AppColors colors, bool dimmed) {

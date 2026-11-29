@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../../data/db/app_database.dart';
+import 'assistant_text_cleanup.dart';
 
 export '../../../data/db/app_database.dart'
     show ChatAction, ChatMessage, ChatMessageText;
@@ -105,7 +106,7 @@ class ChatRepository {
         ),
       );
 
-  Future<int> addAssistant(int turnId, String text) =>
+  Future<int> addAssistant(int turnId, String text, {bool? noChangesNotice}) =>
       _db.transaction(() async {
         await _requireUserTurn(turnId);
         return _db
@@ -113,7 +114,8 @@ class ChatRepository {
             .insert(
               ChatMessagesCompanion.insert(
                 role: 'assistant',
-                messageText: text,
+                messageText: cleanAssistantText(text),
+                noChangesNotice: Value(noChangesNotice),
                 turnId: Value(turnId),
                 createdAt: _clock(),
               ),

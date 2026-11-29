@@ -69,16 +69,20 @@ class AccountService {
 
   Future<void> setOpeningBalance(int id, Money opening) => _db.transaction(
     () async {
-      final account = await _account(id);
-      if (opening.currency != account.currency) {
-        throw const LedgerException(
-          'currency_mismatch',
-          'Use the account currency for the opening balance.',
-        );
-      }
+      await validateOpeningBalance(id, opening);
       await _update(id, AccountsCompanion(openingMinor: Value(opening.minor)));
     },
   );
+
+  Future<void> validateOpeningBalance(int id, Money opening) async {
+    final account = await _account(id);
+    if (opening.currency != account.currency) {
+      throw const LedgerException(
+        'currency_mismatch',
+        'Use the account currency for the opening balance.',
+      );
+    }
+  }
 
   Future<void> archiveAccount(int id) => _db.transaction(() async {
     await validateAccount(id);

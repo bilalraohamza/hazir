@@ -24,7 +24,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -34,6 +34,8 @@ class AppDatabase extends _$AppDatabase {
           await migrator.createTable(chatMessages);
           await migrator.createTable(chatActions);
         });
+      } else if (from < 3) {
+        await migrator.addColumn(chatMessages, chatMessages.noChangesNotice);
       }
     },
     beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),

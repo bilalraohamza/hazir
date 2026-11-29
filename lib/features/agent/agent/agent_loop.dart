@@ -15,6 +15,12 @@ import 'system_prompt.dart';
 
 const _newEntryTools = {'add_expense', 'add_income', 'add_transfer'};
 const _completed = {'saved', 'confirmed'};
+final _completionClaim = RegExp(
+  r'\b(saved|added|recorded|logged|deleted|removed|created|renamed|archived|updated|changed|moved|transferred|done)\b',
+  caseSensitive: false,
+);
+const _completionCheck =
+    'Check your last reply. No tool saved, changed or deleted anything in this message. If Rao asked for a change, call the tool now. If you were only describing earlier entries or asking a question, repeat your reply.';
 
 class AgentLoop {
   AgentLoop(
@@ -76,6 +82,7 @@ class AgentLoop {
       final messages = await _requestMessages(user, retrying: retrying);
       final schemas = _tools.schemas();
       (String, String)? lastFailedCall;
+      var checkedCompletion = false;
       for (var round = 0; round < 6; round++) {
         final response = await _llm.complete(
           messages: messages,
@@ -85,9 +92,22 @@ class AgentLoop {
           final text = response.text;
           if (text == null || text.trim().isEmpty) {
             await _recordError(user.id, LlmErrorKind.badResponse.name);
-          } else {
-            await _chat.addAssistant(user.id, text);
+            return;
           }
+          final unsupportedClaim =
+              _completionClaim.hasMatch(text) &&
+              (await _chat.actionsForTurn(user.id)).isEmpty;
+          if (unsupportedClaim && !checkedCompletion && round < 5) {
+            checkedCompletion = true;
+            messages.add(AssistantMessage(text, const []));
+            messages.add(const SystemMessage(_completionCheck));
+            continue;
+          }
+          await _chat.addAssistant(
+            user.id,
+            text,
+            noChangesNotice: unsupportedClaim ? true : null,
+          );
           return;
         }
 
@@ -111,7 +131,7 @@ class AgentLoop {
       }
       await _recordToolFailure(user.id);
     } on LlmException catch (error) {
-      await _recordError(user.id, error.kind.name);
+      await _recordError(user.id, error.kind.name, detail: error.detail);
     } catch (_) {
       await _recordError(user.id, LlmErrorKind.badResponse.name);
     }
@@ -156,8 +176,8 @@ class AgentLoop {
   List<String> _savedLines(List<ChatAction> actions) => [
     for (final action in actions)
       if (_completed.contains(action.status))
-        '[saved: ${_savedSummary(action)}'
-            '${action.transactionId == null ? '' : ', entry ${action.transactionId}'}]',
+        '[done: ${_savedSummary(action)}'
+            '${action.transactionId == null ? '' : '; internal entry id ${action.transactionId}'}]',
   ];
 
   String _savedSummary(ChatAction action) =>
@@ -257,12 +277,13 @@ class AgentLoop {
     'summary': preview['summary'],
   });
 
-  Future<int> _recordError(int turnId, String kind) => _chat.addAction(
-    turnId: turnId,
-    kind: 'error',
-    status: 'failed',
-    resultJson: jsonEncode({'kind': kind}),
-  );
+  Future<int> _recordError(int turnId, String kind, {String? detail}) =>
+      _chat.addAction(
+        turnId: turnId,
+        kind: 'error',
+        status: 'failed',
+        resultJson: jsonEncode({'kind': kind, 'detail': ?detail}),
+      );
 
   Future<void> _recordToolFailure(int turnId) => _chat.transaction(() async {
     await _chat.addAssistant(

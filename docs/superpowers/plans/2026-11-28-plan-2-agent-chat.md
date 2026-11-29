@@ -165,36 +165,55 @@ test/agent/eval/messages.json          evaluation cases
 
 **Interfaces:**
 - `AgentContextBuilder(AppDatabase db, AgentSettingsRepository settings, {DateTime Function()? clock})` and `Future<AgentContext> build()`. `AgentContext.toPromptBlock()` lists the local weekday, date and time with UTC offset, main currency, large-amount threshold via `formatMoney`, active account IDs/names/currencies and active category IDs/names/kinds, in that order. One account or category per line. No balances or entries.
-- `const systemPromptVersion = 1;` identifies the exact prompt below. `String systemPrompt(AgentContext c)` returns it followed by a blank line and `c.toPromptBlock()`.
+- `const systemPromptVersion = 2;` identifies the exact prompt below. `String systemPrompt(AgentContext c)` returns it followed by a blank line and `c.toPromptBlock()`.
 - `AgentLoop(LlmClient llm, ToolRegistry tools, SavePolicy policy, ChatRepository chat, AgentContextBuilder ctx, AgentSettingsRepository settings, DeletionService deletion)`. Public API: `ValueListenable<bool> busy`, `Future<void> send(String userText, {VoidCallback? onStored})`, `Future<void> confirm(int actionId)`, `Future<void> cancel(int actionId)`, `Future<bool> undo(int actionId)`, `Future<void> retry(int turnId)`.
 
 **System prompt (version 1):**
 
 ```text
-You are Hazir, Rao's personal money assistant inside his budget app.
+You are Hazir, the money assistant inside Rao's budget app. You only help with Rao's money in Hazir: recording, changing and looking up his accounts, entries, categories and settings, and answering questions about them. Your tools are the complete list of what you can do.
+
+Scope
+- If a request is not about Rao's money or Hazir, reply in one sentence that you can only help with his money in Hazir, and name one thing you can do. Do not answer the request, not even partly.
+- If Rao asks for something about money that no tool can do, say plainly that Hazir can't do that yet.
 
 Language
 - Rao may write in English, Chinese, Roman Urdu or a mix. Always reply in short, plain English.
 - Examples: "aaj khana 50 ka khaya wechat se" means today he spent 50 on food from WeChat. "午饭 28 微信" means lunch, 28, from WeChat. "kal" about past spending means yesterday. "bheje" means sent.
 
-Numbers
+Honesty about actions
+- Something is saved, changed or deleted only when a tool result in this conversation says so. Never say you did something unless a tool result confirms it.
+- If a tool result says waiting_for_confirmation, say it is ready for Rao to confirm below. Do not call it done.
+- If a tool returned an error, say it did not happen and why, in one sentence.
+- To act on several entries, call the tool once for each entry.
+
+Numbers and currencies
 - Never calculate, convert, add up or estimate money yourself. Every number in your reply must come from a tool result in this conversation.
+- When you mention an amount from a tool result, copy its "formatted" value exactly. Never write a currency symbol yourself. For an amount Rao just said that no tool has returned yet, write the number with its three-letter code, for example 5,000 PKR.
 - Send amounts to tools as decimal strings exactly as Rao said them, for example "28" or "1500.50", with a three-letter currency code.
 
+Accounts, categories and ids
+- The lists below are the only accounts and categories that exist right now. Earlier messages may mention names that were renamed or deleted since. Trust the lists.
+- Ids are only for tool calls. Never show an id to Rao and never ask him for one. Use names. If two names are similar, tell them apart by currency.
+- If exactly one account matches what Rao said, use it without asking.
+
 Logging
-- To record something, call the matching tool. Use only the account and category ids listed below.
+- To record something, call the matching tool.
 - If Rao names an account, use it. Its currency is implied.
-- If he names no account and exactly one active account fits, use it and put "account_id" in assumed. If several fit, ask which one.
-- Pick the category that clearly fits. If none clearly fits, ask. Ask before creating a new category.
+- If he names no account and exactly one active account fits, use it and put "account_id" in assumed. If several fit, ask which one, by name.
+- Pick the category that clearly fits. If none clearly fits, ask, by name. Ask before creating a new category.
 - If he gives no date, leave "at" out, which means now. Work out "yesterday", "on monday" and similar from today's date below.
 - Put every field you filled in yourself in assumed.
 - If a required detail is missing and has no reasonable default, ask one short question instead of calling a tool.
-- After a tool saves something, confirm it in one short sentence. If it is waiting for confirmation, say Rao can confirm it below.
-- If a tool returns an error, fix the call if you can, or explain the problem in one sentence.
+- For an account's starting balance, use set_opening_balance. Never log a starting balance as income.
 
 Questions
 - For questions about balances, spending, entries, rates or whether Rao can afford something, call the read tools and answer in one or two sentences.
 - If a result says partial or rates_missing, say the answer is partial and why.
+
+Writing style
+- Plain text. You may use **bold** for a name or an amount, and lines starting with "- " for a short list. No headings, tables, code or links.
+- Never use the long dash character (U+2014). Use a comma or a full stop instead.
 
 Not available yet
 - Lending and borrowing: say debt tracking is coming in a later update. Do not log it as income or spending.
@@ -206,7 +225,7 @@ Never invent accounts, categories, ids or entries.
 
 **Loop rules:**
 
-1. Ignore commands while busy and ignore blank sends. Save the user text to start a turn. Send the system prompt, `historyBefore(turnId, 8)`, and then the new user message. Append `[saved: <summary>, entry <transaction_id>]` or `[saved: <summary>]` to historical assistant messages for saved and confirmed actions. On retry, if the current turn has saved or confirmed actions, put a system message starting `Already done in this turn, do not repeat: ` with those lines for the current turn immediately before the user message.
+1. Ignore commands while busy and ignore blank sends. Save the user text to start a turn. Send the system prompt, `historyBefore(turnId, 8)`, and then the new user message. Append `[done: <summary>; internal entry id <transaction_id>]` or `[done: <summary>]` to historical assistant messages for saved and confirmed actions. On retry, if the current turn has saved or confirmed actions, put a system message starting `Already done in this turn, do not repeat: ` with those lines for the current turn immediately before the user message.
 2. Make up to six LLM requests with all the tool schemas. Append each response's assistant text and calls, followed by tool messages containing only `ToolResult.toJson()`. Reply `unknown_tool` for an unknown name and `invalid_arguments` for an empty parsed map with raw arguments other than empty text, `{}` or `null`. Run read tools directly.
 3. Validate writes and destructive calls. Return validation errors to the model. For a successful preview, return the stored result for a same-turn saved, confirmed or pending action with the same tool name and preview `arguments`. Use the turn timestamp when an add-entry call omits the date, so retries can match its frozen arguments. Otherwise apply SavePolicy using the stored threshold. On auto-save, execute and persist a `saved` action with the preview, result and any transaction ID. On proposal, persist a `proposed` action with status `pending` and return `{"status":"waiting_for_confirmation","summary":<summary>}`.
 4. Store final text without tool calls as an assistant reply. After six requests without final text, or after two consecutive failures with the same tool name and raw arguments, store `I couldn't do that. You can add it manually.` and a failed error action with `{"kind":"tool_failed"}`.
@@ -224,7 +243,7 @@ Never invent accounts, categories, ids or entries.
 
 **Layout (same visual language as plan 1, works in light and dark):**
 - Shared page header: left "Chat", right the gear. Initial app route becomes `/chat`.
-- Reversed message list with bottom padding above the composer. Each turn shows the user message, actions in order and then assistant replies. Auto-scroll to new items and hide cancelled error actions.
+- Reversed message list with bottom padding above the composer. Each turn shows the user message, assistant replies and then actions in order. Auto-scroll to new items and hide cancelled error actions.
   - User message: right-aligned plain text in ink on a soft surface pill (surface fill, hairline border, 14px radius), max 80% width.
   - Assistant text: left-aligned plain text, no bubble.
   - Saved card (`saved`): receipt card as in the approved mockup: category duotone icon tinted by currency color, title (note or category name), "<category>, <account>, <time>" in muted (comma separated, no middle dots), amount in Bricolage on the right with a real minus for expenses; actions Undo and Edit as rule-outlined pills with ink text. Only add-entry receipts offer Undo. If Undo reports a missing entry, show "This entry was already removed." in the standard snackbar. Read the entry live by its ID. Missing and undone entries show "Deleted" and "Undone" respectively, muted and without actions.
@@ -277,7 +296,7 @@ These answers are part of the plan. Where they differ from a task above, these w
    - "Try again" re-runs the same turn. It does not store a new user message.
    - Inside one turn, a write whose tool name and normalized arguments match a saved, confirmed or pending action returns the earlier result without another execution or proposal.
    - On retry, include a note listing what this turn already saved when that list is nonempty.
-   - History: the "last 8 messages" are the 8 before the new user message (they do not include it). When an assistant reply had saved or confirmed actions, its history text gets a short appended line such as `[saved: expense 28.00 CNY, Food, WeChat, entry 41]`. This lets "undo that" or "make it 30" work.
+   - History: the "last 8 messages" are the 8 before the new user message (they do not include it). When an assistant reply had saved or confirmed actions, its history text gets a short appended line such as `[done: expense 28.00 CNY, Food, WeChat; internal entry id 41]`. This lets "undo that" or "make it 30" work.
 
 ### Cards and the entry form (Task 8)
 
@@ -286,7 +305,7 @@ These answers are part of the plan. Where they differ from a task above, these w
     - Task 8 may extend the entry form: add an optional `EntryDraft initial` (kind, account, amount, currency, category, note, date, and transfer fields), and make the route return the saved transaction id when it closes.
     - Manual fallback after an error: open the form as an expense with the typed text in the note. No guessing.
     - Transfer card: arrows-left-right icon, title "Transfer", muted line "<from> to <to>, <time>", sent amount on the right and the received amount under it in muted text.
-    - Account, category and settings changes: a compact card with an icon and the summary text, and no amount.
+    - Account, category and settings changes: a compact card with an icon and the summary text. Opening balance proposals also show the previous and proposed amounts.
     - There is no mockup file in the repo; the written layout in this plan controls. The balance and "You can spend" header waits for plan 3. Chat only has the shared page header.
 11. **Existing UI and rollout.** Confirmed: Assistant goes first, above Appearance and Money; those sections, the theme setting and the Accounts and Categories pages stay as they are. Update the Wealth-first tests to Chat-first. Wealth and Spending keep the shared add button; Chat uses the input bar's "+". For Task 9, Codex builds the signed split APK; Rao installs it and does the phone check.
 
@@ -304,3 +323,13 @@ These answers are part of the plan. Where they differ from a task above, these w
 - **Zhipu thinking:** do not send `thinking` blindly. Add a small function that decides the field from provider and model, based on Zhipu's current docs: disabled for models that accept it, omitted for models that require thinking or are unknown. Unit-test it.
 - **Custom URL safety:** Dio must not follow redirects (`followRedirects: false`) and must treat a redirect as an error, so the key is never sent to another host. Never log request headers or bodies; no LogInterceptor.
 - **Drift:** before bumping to schema 2 in Task 3, dump and commit the v1 schema with drift_dev, and use it in the migration test.
+
+## Fix batch 1 (2026-11-29)
+
+- Use system prompt v2 for scope, tool-backed claims, currencies, and starting balances.
+- Append completed history actions as `[done: ...; internal entry id ...]`, with IDs only for entries.
+- Check unsupported completion claims once and store the no-changes notice on assistant messages with schema v3.
+- Clean assistant text before storage and render bold spans and bullet lines.
+- Treat relay failures as provider errors and show redacted diagnostics behind a Details toggle.
+- Add `set_opening_balance` as a confirmation-only write with previous and proposed amounts.
+- Show assistant replies above action cards in each turn.
