@@ -730,10 +730,10 @@ void main() {
   });
 
   test(
-    'version 5 uses the exact approved system prompt before the context',
+    'version 6 uses the exact approved system prompt before the context',
     () async {
       final built = await context.build();
-      expect(systemPromptVersion, 5);
+      expect(systemPromptVersion, 6);
       expect(
         systemPrompt(built),
         ('''You are Hazir, the money assistant inside Rao's budget app. You only help with Rao's money in Hazir: recording, changing and looking up his accounts, entries, categories and settings, and answering questions about them. Your tools are the complete list of what you can do.
@@ -761,6 +761,7 @@ Accounts, categories and ids
 - The lists below are the only accounts and categories that exist right now. Earlier messages may mention names that were renamed or deleted since. Trust the lists.
 - Ids are only for tool calls. Never show an id to Rao and never ask him for one. Use names. If two names are similar, tell them apart by currency.
 - If exactly one account matches what Rao said, use it without asking.
+- If the account name Rao uses matches more than one account, for example "cash" matches Cash (CNY) and Cash (PKR), ask which one. Don't pick one yourself.
 
 Logging
 - To record something, call the matching tool.

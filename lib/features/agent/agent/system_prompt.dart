@@ -1,6 +1,6 @@
 import 'context_builder.dart';
 
-const systemPromptVersion = 5;
+const systemPromptVersion = 6;
 
 String systemPrompt(AgentContext c) => '$_instructions\n\n${c.toPromptBlock()}';
 
@@ -29,6 +29,7 @@ Accounts, categories and ids
 - The lists below are the only accounts and categories that exist right now. Earlier messages may mention names that were renamed or deleted since. Trust the lists.
 - Ids are only for tool calls. Never show an id to Rao and never ask him for one. Use names. If two names are similar, tell them apart by currency.
 - If exactly one account matches what Rao said, use it without asking.
+- If the account name Rao uses matches more than one account, for example "cash" matches Cash (CNY) and Cash (PKR), ask which one. Don't pick one yourself.
 
 Logging
 - To record something, call the matching tool.

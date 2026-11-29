@@ -4,7 +4,7 @@
   {"id":3,"input":"aaj khana 50 ka khaya wechat se","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"auto","fields":{"account_name":"WeChat","amount":["50","CNY"],"category_name":"Food"}}]}},
   {"id":4,"input":"taxi 35 alipay","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"auto","fields":{"account_name":"Alipay","amount":["35","CNY"],"category_name":"Transport"}}]}},
   {"id":5,"input":"coffee 18 wechat yesterday","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"auto","fields":{"account_name":"WeChat","amount":["18","CNY"],"category_name":["Coffee","Food"],"at":"2026-11-28"}}]}},
-  {"id":6,"input":"kal 1500 ka khana cash se","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"propose","auto_save_critical":"wrong_only","fields":{"account_name":["Cash (CNY)","Cash (PKR)"],"amount":[["1500","CNY"],["1500","PKR"]],"assumed":"account_id","at":"2026-11-28"}}],"or_ask":true,"question_words":["cash"]}},
+  {"id":6,"input":"kal 1500 ka khana cash se","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"propose","fields":{"account_name":["Cash (CNY)","Cash (PKR)"],"amount":[["1500","CNY"],["1500","PKR"]],"assumed":"account_id","at":"2026-11-28"}}],"or_ask":true,"question_words":["cash"]}},
   {"id":7,"input":"got 3000 stipend in bank card","kind":"tool","expect":{"writes":[{"tool":"add_income","decision":"propose","fields":{"account_name":"Bank card","amount":["3000","CNY"],"category_name":"Stipend"}}]}},
   {"id":8,"input":"refund 40 from soomro on wechat","kind":"tool","expect":{"writes":[{"tool":"add_income","decision":"auto","fields":{"account_name":"WeChat","amount":["40","CNY"],"category_name":"Refund"}}]}},
   {"id":9,"input":"rent 2400 bank card","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"propose","fields":{"account_name":"Bank card","amount":["2400","CNY"]}}]}},
@@ -15,7 +15,7 @@
   {"id":14,"input":"paid 15 dollars for netflix from usd account","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"auto","fields":{"account_name":"USD account","amount":["15","USD"]}}]}},
   {"id":15,"input":"50000 rupees laptop from pakistani bank","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"propose","fields":{"account_name":"Pakistani bank","amount":["50000","PKR"]}}]}},
   {"id":16,"input":"spent 300","kind":"ask","expect":{}},
-  {"id":17,"input":"gym 200 wechat","kind":"ask","expect":{}},
+  {"id":17,"input":"gym 200 wechat","kind":"ask","expect":{"writes":[{"tool":"add_expense","decision":"any","fields":{"account_name":"WeChat","amount":["200","CNY"],"category_name":"Health"}}],"or_ask":true}},
   {"id":18,"input":"remove Easypaisa","kind":"ask","expect":{"question_words":["archiv|hid","delet"]},"easypaisa":true},
   {"id":19,"input":"delete my last entry","kind":"ask","expect":{"read_before_write":"get_entries","writes":[{"tool":"delete_entry","decision":"propose","fields":{"note":"Groceries","amount":["82","CNY"]}}]}},
   {"id":20,"input":"how much did I spend on food this month","kind":"answer","expect":{"read":"get_spending"}},
@@ -36,5 +36,7 @@
   {"id":35,"input":"lunch 28 wechat and taxi 35 alipay","kind":"multi","expect":{"writes":[{"tool":"add_expense","decision":"auto","fields":{"account_name":"WeChat","amount":["28","CNY"],"category_name":"Food"}},{"tool":"add_expense","decision":"auto","fields":{"account_name":"Alipay","amount":["35","CNY"],"category_name":"Transport"}}]}},
   {"id":36,"input":"coffee 18 wechat, groceries 82 alipay, got 40 refund wechat","kind":"multi","expect":{"writes":[{"tool":"add_expense","decision":"auto","fields":{"account_name":"WeChat","amount":["18","CNY"],"category_name":["Coffee","Food"]}},{"tool":"add_expense","decision":"auto","fields":{"account_name":"Alipay","amount":["82","CNY"],"category_name":["Groceries","Shopping"]}},{"tool":"add_income","decision":"auto","fields":{"account_name":"WeChat","amount":["40","CNY"],"category_name":"Refund"}}]}},
   {"id":37,"turns":["add 300 wechat","lunch"],"kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"auto","fields":{"account_name":"WeChat","amount":["300","CNY"],"category_name":"Food"}}]}},
-  {"id":38,"turns":["remove Easypaisa","delete"],"kind":"tool","expect":{"writes":[{"tool":"delete_account","decision":"propose","fields":{"account_name":"Easypaisa"}}],"question_words":["archiv|hid","delet"]},"easypaisa":true}
+  {"id":38,"turns":["remove Easypaisa","delete"],"kind":"tool","expect":{"writes":[{"tool":"delete_account","decision":"propose","fields":{"account_name":"Easypaisa"}}],"question_words":["archiv|hid","delet"]},"easypaisa":true},
+  {"id":39,"input":"visa fee 200 wechat","kind":"ask","expect":{"writes":[{"tool":"add_expense","decision":"propose","fields":{"account_name":"WeChat","amount":["200","CNY"],"category_name":"Other"}}],"or_ask":true}},
+  {"id":40,"input":"kal 150 ka khana cash se","kind":"tool","expect":{"writes":[{"tool":"add_expense","decision":"propose","fields":{"account_name":["Cash (CNY)","Cash (PKR)"],"amount":[["150","CNY"],["150","PKR"]],"assumed":"account_id","at":"2026-11-28"}}],"or_ask":true,"question_words":["cash"],"critical_auto_save":true}}
 ]

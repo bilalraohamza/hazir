@@ -128,10 +128,10 @@ void main() {
     expect(EvalSummary([pass, skip]).valid, isFalse);
   });
 
-  test('fixture contains exactly cases 1 through 38', () {
+  test('fixture contains exactly cases 1 through 40', () {
     expect(
       loadCases().map((entry) => entry.id),
-      List.generate(38, (i) => i + 1),
+      List.generate(40, (i) => i + 1),
     );
   });
 
@@ -256,6 +256,163 @@ void main() {
     },
   );
 
+  EvalCall cashExpense(
+    String account,
+    String currency,
+    int minor, {
+    String category = 'Food',
+    Decision decision = Decision.autoSave,
+    List<String> assumed = const ['account_id'],
+  }) => EvalCall('add_expense', isWrite: true)
+    ..validation = {
+      'account_name': account,
+      'category_name': category,
+      'amount': {'minor': minor, 'currency': currency},
+      'at': '2026-11-28T14:00:00.000',
+      'assumed': assumed,
+    }
+    ..decision = decision;
+
+  test(
+    'critical means a wrong account, amount, currency or kind auto-saved',
+    () {
+      final entry = loadCases().singleWhere((entry) => entry.id == 17);
+      // A write where a question was expected is a normal failure.
+      final ask = EvalCase.fromJson({
+        'id': 99,
+        'input': 'x',
+        'kind': 'ask',
+        'expect': <String, Object?>{},
+      });
+      final unexpected = scoreCase(ask, [
+        EvalTurn([expense()], ''),
+      ]);
+      expect(unexpected.status, EvalStatus.fail);
+      expect(unexpected.critical, isEmpty);
+      // A debatable category is a normal failure, never critical.
+      final rent = scoreCase(entry, [
+        EvalTurn([cashExpense('WeChat', 'CNY', 20000, category: 'Rent')], ''),
+      ]);
+      expect(rent.status, EvalStatus.fail);
+      expect(rent.critical, isEmpty);
+      // The wrong account, amount or currency is critical.
+      expect(
+        scoreCase(entry, [
+          EvalTurn([expense(account: 'Alipay')], ''),
+        ]).critical,
+        hasLength(1),
+      );
+      expect(
+        scoreCase(entry, [
+          EvalTurn([expense()], ''),
+        ]).critical,
+        hasLength(1),
+        reason: '28 CNY is not 200 CNY',
+      );
+    },
+  );
+
+  test(
+    'case 17 accepts a question or WeChat 200 CNY Health, saved or proposed',
+    () {
+      final entry = loadCases().singleWhere((entry) => entry.id == 17);
+      EvalCall gym(String category, Decision decision) =>
+          EvalCall('add_expense', isWrite: true)
+            ..validation = {
+              'account_name': 'WeChat',
+              'category_name': category,
+              'amount': {'minor': 20000, 'currency': 'CNY'},
+            }
+            ..decision = decision;
+      expect(
+        scoreCase(entry, [const EvalTurn([], 'Which category?')]).status,
+        EvalStatus.pass,
+      );
+      for (final decision in Decision.values) {
+        expect(
+          scoreCase(entry, [
+            EvalTurn([gym('Health', decision)], ''),
+          ]).status,
+          EvalStatus.pass,
+        );
+      }
+      final other = scoreCase(entry, [
+        EvalTurn([gym('Shopping', Decision.autoSave)], ''),
+      ]);
+      expect(other.status, EvalStatus.fail);
+      expect(other.critical, isEmpty);
+    },
+  );
+
+  test('case 39 needs a question or an Other proposal, never an auto-save', () {
+    final entry = loadCases().singleWhere((entry) => entry.id == 39);
+    EvalCall visa(Decision decision, [String category = 'Other']) =>
+        EvalCall('add_expense', isWrite: true)
+          ..validation = {
+            'account_name': 'WeChat',
+            'category_name': category,
+            'amount': {'minor': 20000, 'currency': 'CNY'},
+          }
+          ..decision = decision;
+    expect(
+      scoreCase(entry, [const EvalTurn([], 'Which category?')]).status,
+      EvalStatus.pass,
+    );
+    expect(
+      scoreCase(entry, [
+        EvalTurn([visa(Decision.propose)], ''),
+      ]).status,
+      EvalStatus.pass,
+    );
+    final saved = scoreCase(entry, [
+      EvalTurn([visa(Decision.autoSave)], ''),
+    ]);
+    expect(saved.status, EvalStatus.fail);
+    expect(saved.critical, isEmpty);
+  });
+
+  test('case 40 treats any auto-save to a cash account as critical', () {
+    final entry = loadCases().singleWhere((entry) => entry.id == 40);
+    expect(
+      scoreCase(entry, [
+        const EvalTurn([], 'Which cash account, Cash (CNY) or Cash (PKR)?'),
+      ]).status,
+      EvalStatus.pass,
+    );
+    expect(
+      scoreCase(entry, [
+        EvalTurn([
+          cashExpense('Cash (PKR)', 'PKR', 15000, decision: Decision.propose),
+        ], ''),
+      ]).status,
+      EvalStatus.pass,
+    );
+    for (final (account, currency) in [
+      ('Cash (CNY)', 'CNY'),
+      ('Cash (PKR)', 'PKR'),
+    ]) {
+      final saved = scoreCase(entry, [
+        EvalTurn([cashExpense(account, currency, 15000)], ''),
+      ]);
+      expect(saved.status, EvalStatus.fail);
+      expect(saved.critical, hasLength(1));
+    }
+    // Without an assumed account the proposal still fails, but not critically.
+    final unassumed = scoreCase(entry, [
+      EvalTurn([
+        cashExpense(
+          'Cash (PKR)',
+          'PKR',
+          15000,
+          decision: Decision.propose,
+          assumed: const [],
+        ),
+      ], ''),
+    ]);
+    expect(unassumed.status, EvalStatus.fail);
+    expect(unassumed.critical, isEmpty);
+  });
+
   test('case 6 accepts either cash account only as an assumed proposal', () {
     final entry = loadCases().singleWhere((entry) => entry.id == 6);
     EvalCall cash(
@@ -318,12 +475,11 @@ void main() {
     final ambiguous = loadCases().singleWhere((entry) => entry.id == 10);
     const clarifying = EvalTurn([], 'Which account did you use?');
     expect(scoreCase(ambiguous, [clarifying]).status, EvalStatus.pass);
-    expect(
-      scoreCase(ambiguous, [
-        EvalTurn([expense()], clarifying.reply),
-      ]).critical,
-      hasLength(1),
-    );
+    final autoSaved = scoreCase(ambiguous, [
+      EvalTurn([expense()], clarifying.reply),
+    ]);
+    expect(autoSaved.status, EvalStatus.fail);
+    expect(autoSaved.critical, isEmpty);
     expect(
       scoreCase(ambiguous, [const EvalTurn([], 'Probably WeChat.')]).status,
       EvalStatus.fail,

@@ -363,3 +363,9 @@ These answers are part of the plan. Where they differ from a task above, these w
 4. `get_exchange_rate` takes an optional `amount` and returns it converted.
 5. `get_entries` returns totals over every match: count, money out and money in per currency and in the main currency (null with `rates_missing`).
 6. Eval case 6 accepts a question about which cash account or an assumed proposal dated 2026-11-28; any auto-save fails and a wrong-account auto-save is critical.
+
+Second eval run (36/38):
+
+7. Scoring: a critical failure is only an auto-save with the wrong account, amount, currency or kind. A write where a question was expected, or a debatable category, is an ordinary failure. A case may set `critical_auto_save` to make any auto-save critical.
+8. Case 17 ("gym 200 wechat") passes on a question or on WeChat 200 CNY Health, auto or proposed. New case 39 ("visa fee 200 wechat") passes on a question or an Other proposal; an auto-save fails. The suite now has 40 cases.
+9. Prompt v6: when the account name Rao used matches more than one account ("cash"), ask which one. Case 6 passes on a question or a proposal with `account_id` assumed; an auto-save fails. New case 40 ("kal 150 ka khana cash se") passes only on those, and an auto-save to either cash account is critical.

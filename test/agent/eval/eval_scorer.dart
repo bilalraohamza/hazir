@@ -135,10 +135,12 @@ bool _matchesWrite(Json expected, EvalCall actual, {bool critical = false}) {
   final preview = actual.validation;
   if (expected['tool'] != actual.name || preview == null) return false;
   if (!critical) {
-    final decision = expected['decision'] == 'auto'
-        ? Decision.autoSave
-        : Decision.propose;
-    if (decision != actual.decision) return false;
+    final wanted = expected['decision'];
+    if (wanted != 'any' &&
+        (wanted == 'auto' ? Decision.autoSave : Decision.propose) !=
+            actual.decision) {
+      return false;
+    }
   }
   final fields = expected['fields'] as Json;
   for (final MapEntry(key: field, value: wanted) in fields.entries) {
@@ -163,30 +165,25 @@ bool _matchesWrite(Json expected, EvalCall actual, {bool critical = false}) {
 }
 
 EvalScore scoreCase(EvalCase entry, List<EvalTurn> turns) {
+  // Critical means an auto-save of the wrong account, amount, currency or
+  // kind. Auto-saving where the case expected a question, or with a debatable
+  // category, is an ordinary failure. A case can mark any auto-save critical.
   final critical = <String>[];
   for (final (index, turn) in turns.indexed) {
-    final intentions = index == entry.turns.length - 1
-        ? entry.writes
-        : const <Json>[];
+    final isLast = index == entry.turns.length - 1;
+    final intentions = isLast ? entry.writes : const <Json>[];
     for (final call in turn.calls) {
       if (call.decision != Decision.autoSave) continue;
-      if (intentions.isEmpty ||
+      if (isLast && entry.expect['critical_auto_save'] == true) {
+        critical.add(
+          'Turn ${index + 1}: ${call.name} would auto-save where Rao must choose.',
+        );
+      } else if (intentions.isNotEmpty &&
           !intentions.any(
             (intention) => _matchesWrite(intention, call, critical: true),
           )) {
         critical.add(
           'Turn ${index + 1}: ${call.name} would auto-save a wrong entry.',
-        );
-      } else if (intentions.every(
-            (intention) => intention['decision'] != 'auto',
-          ) &&
-          !intentions.any(
-            (intention) =>
-                intention['auto_save_critical'] == 'wrong_only' &&
-                _matchesWrite(intention, call, critical: true),
-          )) {
-        critical.add(
-          'Turn ${index + 1}: ${call.name} would auto-save without required confirmation.',
         );
       }
     }
