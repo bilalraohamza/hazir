@@ -148,6 +148,26 @@ void main() {
     registerSettingsTools(registry, db, settings);
   });
 
+  test('assumed accepts only argument names from the selected tool', () async {
+    for (final field in [
+      'Archive instead of delete, to keep history',
+      'to_account_id',
+    ]) {
+      expect(
+        await validate('add_expense', {
+          ...expense(),
+          'assumed': [field],
+        }),
+        error('invalid_assumed'),
+      );
+    }
+    final normalized = await preview('add_expense', {
+      ...expense(),
+      'assumed': ['account_id'],
+    });
+    expect(normalized['assumed'], ['account_id']);
+  });
+
   test('opening balance previews old and new money and always requires confirmation', () async {
     const name = 'set_opening_balance';
     final args = {'account_id': source, 'amount': '-28.50'};
@@ -454,7 +474,7 @@ void main() {
           ...expense(),
           'assumed': [12],
         },
-        'invalid_list',
+        'invalid_assumed',
       ),
       ('add_income', {'account_id': source}, 'missing_argument'),
       (

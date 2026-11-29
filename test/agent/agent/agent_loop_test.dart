@@ -136,6 +136,27 @@ void main() {
     },
   );
 
+  test('named WeChat and clear Food category auto-save lunch 28', () async {
+    final loop = loopWith([
+      () => calls([
+        toolCall('add_expense', {
+          'account_id': wechat,
+          'category_id': food,
+          'amount': '28',
+          'currency': 'CNY',
+          'assumed': <String>[],
+        }),
+      ]),
+      reply,
+    ]);
+    await loop.send('lunch 28 WeChat');
+    final saved = (await entries()).single;
+    expect(saved.accountId, wechat);
+    expect(saved.categoryId, food);
+    expect(saved.amountMinor, 2800);
+    expect((await latest()).actions.single.status, 'saved');
+  });
+
   test('large expense is pending and confirming twice writes once', () async {
     final loop = loopWith([
       () => calls([expense(amount: '500')]),
@@ -646,10 +667,10 @@ void main() {
   });
 
   test(
-    'version 2 uses the exact approved system prompt before the context',
+    'version 3 uses the exact approved system prompt before the context',
     () async {
       final built = await context.build();
-      expect(systemPromptVersion, 2);
+      expect(systemPromptVersion, 3);
       expect(
         systemPrompt(built),
         ('''You are Hazir, the money assistant inside Rao's budget app. You only help with Rao's money in Hazir: recording, changing and looking up his accounts, entries, categories and settings, and answering questions about them. Your tools are the complete list of what you can do.
@@ -684,9 +705,14 @@ Logging
 - If he names no account and exactly one active account fits, use it and put "account_id" in assumed. If several fit, ask which one, by name.
 - Pick the category that clearly fits. If none clearly fits, ask, by name. Ask before creating a new category.
 - If he gives no date, leave "at" out, which means now. Work out "yesterday", "on monday" and similar from today's date below.
-- Put every field you filled in yourself in assumed.
+- assumed lists only tool argument names you filled in yourself because Rao didn't say them, for example "account_id" when he named no account. A category that clearly fits what he said (lunch is Food) is not assumed. "at" is never assumed.
 - If a required detail is missing and has no reasonable default, ask one short question instead of calling a tool.
 - For an account's starting balance, use set_opening_balance. Never log a starting balance as income.
+
+Choosing the action
+- Do exactly the action Rao asked for. Never replace it with a different or "safer" action.
+- If his words could mean more than one action, ask which one before calling any tool. For example "remove" for an account or category could mean archive (hidden, history kept) or delete (removed together with its entries). Explain the difference in one short sentence.
+- "delete" means delete. "archive" or "hide" means archive.
 
 Questions
 - For questions about balances, spending, entries, rates or whether Rao can afford something, call the read tools and answer in one or two sentences.

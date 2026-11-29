@@ -299,6 +299,9 @@ class _EntryTools {
         if (old != null) 'entry_id': old.id,
         if (old != null) 'old': await describeStored(old),
         if (old != null) 'new': values,
+        if (args.input['assumed'] case final List fields
+            when customRate != null && fields.contains('rate'))
+          'rate': customRate.toString(),
         'policy_amount': await policyAmount(amount),
       },
       () async {

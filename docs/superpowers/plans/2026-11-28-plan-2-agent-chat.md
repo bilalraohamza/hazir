@@ -165,7 +165,7 @@ test/agent/eval/messages.json          evaluation cases
 
 **Interfaces:**
 - `AgentContextBuilder(AppDatabase db, AgentSettingsRepository settings, {DateTime Function()? clock})` and `Future<AgentContext> build()`. `AgentContext.toPromptBlock()` lists the local weekday, date and time with UTC offset, main currency, large-amount threshold via `formatMoney`, active account IDs/names/currencies and active category IDs/names/kinds, in that order. One account or category per line. No balances or entries.
-- `const systemPromptVersion = 2;` identifies the exact prompt below. `String systemPrompt(AgentContext c)` returns it followed by a blank line and `c.toPromptBlock()`.
+- `const systemPromptVersion = 3;` identifies the current prompt in `agent/system_prompt.dart`. The baseline prompt and the fix-batch notes document how it evolved. `String systemPrompt(AgentContext c)` returns it followed by a blank line and `c.toPromptBlock()`.
 - `AgentLoop(LlmClient llm, ToolRegistry tools, SavePolicy policy, ChatRepository chat, AgentContextBuilder ctx, AgentSettingsRepository settings, DeletionService deletion)`. Public API: `ValueListenable<bool> busy`, `Future<void> send(String userText, {VoidCallback? onStored})`, `Future<void> confirm(int actionId)`, `Future<void> cancel(int actionId)`, `Future<bool> undo(int actionId)`, `Future<void> retry(int turnId)`.
 
 **System prompt (version 1):**
@@ -335,3 +335,6 @@ These answers are part of the plan. Where they differ from a task above, these w
 - Show assistant replies above action cards in each turn.
 - Add the DeepSeek Flash preset, label Zhipu GLM clearly, and allow a Custom provider name in Settings.
 - Inset the Settings theme selector track by 10 px on both vertical sides.
+- Use system prompt v3 to honor explicit archive or delete requests and ask which action Rao meant when his wording is ambiguous.
+- Accept only argument names in `assumed` and show their preview values on proposal cards. Clear categories such as Food for lunch do not require confirmation on their own.
+- Blend the Settings theme selector track over the section surface so it remains visible in light and dark mode.

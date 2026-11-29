@@ -80,9 +80,22 @@ void registerWriteTool(
     for (final key in required) {
       if (input[key] == null) throw missingArgument(key);
     }
-    final assumed = input['assumed'] == null
-        ? <String>[]
-        : args.checked<List<String>>(stringList(input, 'assumed'));
+    final rawAssumed = input['assumed'] ?? const <String>[];
+    if (rawAssumed is! List) {
+      throw const ToolError(
+        'invalid_list',
+        'assumed must be a list of strings.',
+      );
+    }
+    if (rawAssumed.any(
+      (field) => field is! String || !fields.containsKey(field),
+    )) {
+      throw const ToolError(
+        'invalid_assumed',
+        'assumed may only contain argument names. To check a choice with Rao, ask him instead.',
+      );
+    }
+    final assumed = rawAssumed.cast<String>();
     final summary = args.optionalText('summary');
     final action = await prepare(args);
     return (
@@ -126,8 +139,7 @@ void registerWriteTool(
   registry.register(
     ToolSpec(
       name: name,
-      description:
-          '$description Send money amounts as decimal strings. List any field Rao did not say in assumed.',
+      description: '$description Send money amounts as decimal strings.',
       parameters: {
         'type': 'object',
         'properties': {
@@ -139,7 +151,7 @@ void registerWriteTool(
           'assumed': {
             'type': 'array',
             'items': {'type': 'string'},
-            'description': 'Fields you inferred.',
+            'description': 'Only names of arguments you filled in yourself. Omit at and categories that clearly fit.',
           },
           'summary': {
             'type': 'string',

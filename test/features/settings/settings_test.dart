@@ -308,6 +308,35 @@ void main() {
     }
   });
 
+  testWidgets(
+    'theme track blends with and differs from the card in both modes',
+    (tester) async {
+      await open(tester);
+      await tap(tester, find.byTooltip('Settings'));
+      for (final mode in ['Light', 'Dark']) {
+        await tap(tester, find.text(mode));
+        final control = find.byType(ThemeControl);
+        final track = tester.widget<DecoratedBox>(
+          find
+              .descendant(of: control, matching: find.byType(DecoratedBox))
+              .first,
+        );
+        final colors = Theme.of(tester.element(control))
+            .extension<AppColors>()!;
+        final card = tester.widget<Material>(
+          find.ancestor(of: control, matching: find.byType(Material)).first,
+        );
+        final trackColor = (track.decoration as BoxDecoration).color;
+        expect(card.color, colors.surface);
+        expect(trackColor, isNot(card.color));
+        expect(
+          trackColor,
+          Color.alphaBlend(colors.rule.withValues(alpha: .4), card.color!),
+        );
+      }
+    },
+  );
+
   testWidgets('theme control aligns with Settings values in both themes', (
     tester,
   ) async {

@@ -262,6 +262,41 @@ void main() {
     expect(find.text('All set.'), findsOneWidget);
   });
 
+  testWidgets('a proposal shows the preview name for an assumed account', (
+    tester,
+  ) async {
+    await open(tester, [
+      () => tool('add_expense', {
+        ...expense('28').toolCalls.single.arguments,
+        'assumed': ['account_id'],
+      }),
+      () => reply,
+    ]);
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Account assumed: WeChat'), findsOneWidget);
+    expect(await entries(), isEmpty);
+  });
+
+  testWidgets('a stored assumption sentence is hidden on a proposal', (
+    tester,
+  ) async {
+    final turnId = await chat.addUser('Remove WeChat');
+    await chat.addAction(
+      turnId: turnId,
+      kind: 'proposed',
+      status: 'pending',
+      toolName: 'archive_account',
+      argumentsJson: jsonEncode({
+        'summary': 'Archive WeChat',
+        'account_name': 'WeChat',
+        'assumed': ['Archive instead of delete, to keep history'],
+      }),
+    );
+    await open(tester, []);
+    expect(find.textContaining('keep history'), findsNothing);
+  });
+
   testWidgets('a receipt updates after deletion elsewhere', (tester) async {
     await open(tester, [() => expense('28'), () => reply]);
     await submit(tester);

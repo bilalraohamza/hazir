@@ -16,7 +16,7 @@ class ThemeControl extends ConsumerWidget {
       decoration: BoxDecoration(
         color: Color.alphaBlend(
           colors.rule.withValues(alpha: .4),
-          colors.ground,
+          colors.surface,
         ),
         borderRadius: BorderRadius.circular(12),
       ),

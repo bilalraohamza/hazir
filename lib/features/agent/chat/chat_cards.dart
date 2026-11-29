@@ -487,14 +487,26 @@ Iterable<String> _assumptionLines(Map<String, Object?> preview) sync* {
   final assumed = preview['assumed'];
   if (assumed is! List) return;
   for (final field in assumed.whereType<String>()) {
-    if (field.isEmpty) continue;
     final (label, value) = switch (field) {
-      'account' || 'account_id' => ('Account', preview['account_name']),
-      'category' || 'category_id' => ('Category', preview['category_name']),
-      'to_account' ||
+      'account_id' || 'from_account_id' => ('Account', preview['account_name']),
+      'category_id' => ('Category', preview['category_name']),
       'to_account_id' => ('Destination account', preview['to_account_name']),
-      'at' || 'date' => ('Date', _dateLabel(preview['at'])),
-      'amount' => ('Amount', _formatPreviewMoney(preview['amount'])),
+      'move_to_category_id' => (
+        'Move-to category',
+        preview['move_to_category_name'],
+      ),
+      'entry_id' => ('Entry', _formatPreviewMoney(preview['amount'])),
+      'at' => ('Date', _dateLabel(preview['at'])),
+      'amount' => (
+        'Amount',
+        _formatPreviewMoney(
+          preview['amount'] ?? preview['new_opening_balance'],
+        ),
+      ),
+      'opening_amount' => (
+        'Opening balance',
+        _formatPreviewMoney(preview['opening_amount']),
+      ),
       'received_amount' => (
         'Received amount',
         _formatPreviewMoney(preview['received']),
@@ -507,12 +519,21 @@ Iterable<String> _assumptionLines(Map<String, Object?> preview) sync* {
         'Received currency',
         _decodeMoney(preview['received'])?.currency,
       ),
-      _ => (
-        '${field[0].toUpperCase()}${field.substring(1).replaceAll('_', ' ')}',
-        null,
+      'name' => (
+        'Name',
+        preview['new_name'] ??
+            preview['account_name'] ??
+            preview['category_name'],
       ),
+      'kind' => ('Kind', preview['kind']),
+      'icon_key' => ('Icon', preview['icon_key']),
+      'note' => ('Note', preview['note']),
+      'rate' => ('Rate', preview['rate']),
+      _ => (null, null),
     };
-    yield value == null ? '$label assumed' : '$label assumed: $value';
+    if (label != null && value is String && value.isNotEmpty) {
+      yield '$label assumed: $value';
+    }
   }
 }
 
