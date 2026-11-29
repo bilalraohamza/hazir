@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:budget_app/app/providers.dart';
@@ -610,33 +611,89 @@ void main() {
     });
   }
 
-  testWidgets('thinking dots are static with reduced motion', (tester) async {
+  List<double> dotAlphas(WidgetTester tester) => [
+    for (var i = 0; i < 3; i++)
+      ((tester
+                      .widget<Container>(
+                        find.byKey(ValueKey('thinking-dot-$i')),
+                      )
+                      .decoration
+                  as BoxDecoration)
+              .color!)
+          .a,
+  ];
+
+  testWidgets('thinking dots pulse in sequence when animations are allowed', (
+    tester,
+  ) async {
+    final pending = Completer<LlmResponse>();
+    await open(tester, [() => pending.future]);
+    await submit(tester);
+    expect(find.byKey(const ValueKey('thinking-fade')), findsNothing);
+
+    // Dot 0 peaks at the start of the cycle, then dots 1 and 2 follow.
+    final start = dotAlphas(tester);
+    expect(start[0], greaterThan(start[1]));
+    expect(start[0], greaterThan(start[2]));
+    await tester.pump(const Duration(milliseconds: 300));
+    final second = dotAlphas(tester);
+    expect(second[1], greaterThan(second[0]));
+    expect(second[1], greaterThan(second[2]));
+    await tester.pump(const Duration(milliseconds: 300));
+    final third = dotAlphas(tester);
+    expect(third[2], greaterThan(third[0]));
+    expect(third[2], greaterThan(third[1]));
+    // The pulse is clearly visible, not a few percent.
+    final all = [...start, ...second, ...third];
+    expect(all.reduce(math.max) - all.reduce(math.min), greaterThan(.5));
+    // It repeats after a full cycle.
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(dotAlphas(tester)[0], closeTo(start[0], .02));
+    expect(find.bySemanticsLabel('Thinking'), findsOneWidget);
+    expect(find.textContaining('Thinking'), findsNothing);
+    pending.complete(reply);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('with animations off the whole row fades slowly and stays put', (
+    tester,
+  ) async {
     final pending = Completer<LlmResponse>();
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await open(tester, [() => pending.future]);
     await submit(tester);
-    List<Color> dotColors() => [
-      for (var i = 0; i < 3; i++)
-        (tester
-                    .widget<Container>(find.byKey(ValueKey('thinking-dot-$i')))
-                    .decoration
-                as BoxDecoration)
-            .color!,
-    ];
-    final expected = [
-      for (final alpha in [1.0, .55, .25])
-        AppColors.light.brass.withValues(alpha: alpha),
-    ];
-    expect(dotColors(), expected);
-    await tester.pump(const Duration(milliseconds: 450));
-    expect(dotColors(), expected);
+    double rowOpacity() => tester
+        .widget<Opacity>(find.byKey(const ValueKey('thinking-fade')))
+        .opacity;
+    final position = tester.getTopLeft(
+      find.byKey(const ValueKey('thinking-dot-1')),
+    );
+    final samples = <double>[rowOpacity()];
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+      samples.add(rowOpacity());
+      // No movement and no per-dot change: all dots stay at full brass.
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('thinking-dot-1'))),
+        position,
+      );
+      expect(dotAlphas(tester), everyElement(1.0));
+    }
+    // One 1.2 s cycle: starts dim, brightens to full at 0.6 s, dims again.
+    expect(samples.first, closeTo(.35, .02));
+    expect(samples[3], closeTo(1, .02));
+    expect(samples.last, closeTo(.35, .02));
+    expect(
+      samples.reduce(math.max) - samples.reduce(math.min),
+      greaterThan(.5),
+    );
     expect(find.bySemanticsLabel('Thinking'), findsOneWidget);
-    expect(find.textContaining('Thinking'), findsNothing);
     pending.complete(reply);
     await tester.pumpAndSettle();
   });
+
   testWidgets('copies plain assistant text and dismisses the Copied pill', (
     tester,
   ) async {
@@ -703,31 +760,23 @@ void main() {
     expect(await chat.actionsForTurn(turn.user.id), turn.actions);
   });
 
-  testWidgets(
-    'shows the hint once and reveals only the tapped older message actions',
-    (tester) async {
-      await chat.addUser('Older one');
-      await chat.addUser('Older two');
-      await chat.addUser('Newest message');
-      await open(tester, []);
-      const hint = 'Tap a message to copy or delete it.';
-      expect(find.text(hint), findsOneWidget);
-      expect(find.byTooltip('Copy'), findsOneWidget);
-      await tester.tap(find.text('Older one'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Copy'), findsNWidgets(2));
-      await tester.tap(find.text('Older two'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Copy'), findsNWidgets(2));
-      await tester.tap(find.text('Today'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Copy'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-      await open(tester, []);
-      expect(find.text(hint), findsNothing);
-    },
-  );
+  testWidgets('reveals only the tapped older message actions', (tester) async {
+    await chat.addUser('Older one');
+    await chat.addUser('Older two');
+    await chat.addUser('Newest message');
+    await open(tester, []);
+    expect(find.text('Tap a message to copy or delete it.'), findsNothing);
+    expect(find.byTooltip('Copy'), findsOneWidget);
+    await tester.tap(find.text('Older one'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Copy'), findsNWidgets(2));
+    await tester.tap(find.text('Older two'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Copy'), findsNWidgets(2));
+    await tester.tap(find.text('Today'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Copy'), findsOneWidget);
+  });
 
   testWidgets('composer Enter inserts a newline and only Send submits', (
     tester,

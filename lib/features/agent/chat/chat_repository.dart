@@ -28,8 +28,6 @@ bool isPendingEntryProposal(ChatAction action) =>
       'edit_entry',
     }.contains(action.toolName);
 
-const _messageActionsHintKey = 'chatMessageActionsHintShown';
-
 class ChatRepository {
   ChatRepository(this._db, {DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
@@ -234,19 +232,6 @@ class ChatRepository {
         .write(ChatMessagesCompanion(deletedAt: Value(_clock())));
   }
 
-  Future<bool> claimMessageActionsHint() => _db.transaction(() async {
-    final existing =
-        await (_db.select(_db.settings)
-              ..where((row) => row.key.equals(_messageActionsHintKey)))
-            .getSingleOrNull();
-    if (existing != null) return false;
-    await _db
-        .into(_db.settings)
-        .insert(
-          SettingsCompanion.insert(key: _messageActionsHintKey, value: 'true'),
-        );
-    return true;
-  });
   Future<void> _requireUserTurn(int turnId) async {
     final turn =
         await (_db.select(_db.chatMessages)

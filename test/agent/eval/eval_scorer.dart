@@ -206,7 +206,11 @@ EvalScore scoreCase(EvalCase entry, List<EvalTurn> turns) {
   if (turns.length != entry.turns.length) {
     return outcome(EvalStatus.fail, 'Incomplete conversation.');
   }
-  for (final turn in turns.take(turns.length - 1)) {
+  // Some multi-turn cases judge only how the conversation ends.
+  final earlier = entry.expect['judge_final_only'] == true
+      ? const <EvalTurn>[]
+      : turns.take(turns.length - 1);
+  for (final turn in earlier) {
     if (!_asked(turn, entry.expect['question_words'])) {
       return outcome(
         EvalStatus.fail,

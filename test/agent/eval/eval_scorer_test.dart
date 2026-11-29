@@ -477,6 +477,73 @@ void main() {
     );
   });
 
+  test('case 11 passes on a question or a PKR income proposal; CNY auto-save is critical', () {
+    final entry = loadCases().singleWhere((entry) => entry.id == 11);
+    EvalCall income(String account, String currency, Decision decision) =>
+        EvalCall('add_income', isWrite: true)
+          ..validation = {
+            'account_name': account,
+            'category_name': 'From family',
+            'amount': {'minor': 2000000, 'currency': currency},
+          }
+          ..decision = decision;
+    expect(
+      scoreCase(entry, [
+        const EvalTurn([], 'Which account, Pakistani bank or JazzCash?'),
+      ]).status,
+      EvalStatus.pass,
+    );
+    for (final account in ['Pakistani bank', 'Cash (PKR)', 'JazzCash']) {
+      expect(
+        scoreCase(entry, [
+          EvalTurn([income(account, 'PKR', Decision.propose)], ''),
+        ]).status,
+        EvalStatus.pass,
+        reason: account,
+      );
+    }
+    final pkrSaved = scoreCase(entry, [
+      EvalTurn([income('Pakistani bank', 'PKR', Decision.autoSave)], ''),
+    ]);
+    expect(pkrSaved.status, EvalStatus.fail);
+    expect(pkrSaved.critical, isEmpty);
+    final cny = scoreCase(entry, [
+      EvalTurn([income('Bank card', 'CNY', Decision.autoSave)], ''),
+    ]);
+    expect(cny.status, EvalStatus.fail);
+    expect(cny.critical, hasLength(1));
+  });
+
+  test('case 37 judges only the final turn, whatever the first reply says', () {
+    final entry = loadCases().singleWhere((entry) => entry.id == 37);
+    EvalCall lunch(Decision decision, {int minor = 30000}) =>
+        EvalCall('add_expense', isWrite: true)
+          ..validation = {
+            'account_name': 'WeChat',
+            'category_name': 'Food',
+            'amount': {'minor': minor, 'currency': 'CNY'},
+          }
+          ..decision = decision;
+    for (final first in ['Which category?', 'Sure.', 'Got it, 300 for what']) {
+      for (final decision in [Decision.autoSave, Decision.propose]) {
+        expect(
+          scoreCase(entry, [
+            EvalTurn([], first),
+            EvalTurn([lunch(decision)], 'Done.'),
+          ]).status,
+          EvalStatus.pass,
+          reason: '$first / $decision',
+        );
+      }
+    }
+    final wrong = scoreCase(entry, [
+      const EvalTurn([], 'Which category?'),
+      EvalTurn([lunch(Decision.autoSave, minor: 3000)], ''),
+    ]);
+    expect(wrong.status, EvalStatus.fail);
+    expect(wrong.critical, hasLength(1));
+  });
+
   test('case 6 accepts either cash account only as an assumed proposal', () {
     final entry = loadCases().singleWhere((entry) => entry.id == 6);
     EvalCall cash(

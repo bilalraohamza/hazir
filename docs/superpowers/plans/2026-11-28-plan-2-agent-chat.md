@@ -265,7 +265,7 @@ Never invent accounts, categories, ids or entries.
 - [x] **Step 2:** Use the current prompt, real agent loop, tool validators and save policy with a fresh in-memory database per case. Use the approved synthetic fixtures and fake rates (1 CNY = 39.20 PKR, 1 USD = 7.10 CNY). Run in UTC+08:00 so the fixed clock is Sunday 2026-11-29 14:00 and local-day tools see the same calendar. Record each call, validation and policy decision without executing any write tool. Send follow-up turns through the app's chat history path.
 - [x] **Step 3:** Tag the runner `eval` and skip that tag by default. Opt in with `flutter test --tags eval --run-skipped test/agent/eval/agent_eval_test.dart`. Use `HAZIR_EVAL_KEY` from the environment, `HAZIR_EVAL_PROVIDER` (default `deepSeek`), optional `HAZIR_EVAL_MODEL` and `HAZIR_EVAL_BASE_URL` for Custom. Custom also requires a model. With no key, show usage and skip. Retry only rate limits, timeouts and network errors, with 2, 4 and 8 seconds of backoff. Report case results, critical failures, accuracies, provider, model and elapsed time to the console and `build/agent_eval_report.md`.
 - [x] **Step 4:** Test scoring and the dry-run loop with scripted responses offline. Run the full normal suite and analysis, then commit `test: agent evaluation set and runner` and push.
-- [ ] **Manual follow-up:** Rao runs the live evaluation with his DeepSeek key. Target at least 90% on logging cases and zero critical failures. The handset check is separate from this runner.
+- [x] **Manual follow-up:** Rao ran the live evaluation with his DeepSeek key and the handset check. Final numbers are in "Plan 2 complete" below.
 
 ## Decisions from the understanding check (2026-11-28)
 
@@ -374,3 +374,14 @@ Third eval run (case 40 auto-saved to Cash (PKR)):
 
 10. The agent loop enforces ambiguous account names before the save policy. For add_expense, add_income, add_transfer and edit_entry, if Rao's message uses a base name (lowercased, bracketed part removed, whole words) shared by more than one active account, and the call's account_id, from_account_id or to_account_id is one of those accounts, that field is added to `assumed` unless the message names the account's currency (code, symbol or word such as rupees or yuan) or its full, more specific name. The entry is then proposed and the card shows "Account assumed: <name>". This is generic, not specific to Cash.
 11. Case 10 ("lunch 28") passes on a question that mentions an account or on a proposal with `account_id` assumed. Case 12 ("sent 5000 rupees to alipay and got 122") passes on a question about the source account or on a transfer to Alipay of 5000 PKR, 122 CNY received, from any PKR account.
+
+Wrap-up after the phone test:
+
+12. Thinking dots: the pulse ran but varied opacity by only 13%, so it looked static, and with animations off there was no motion at all. Now the three brass dots pulse clearly in sequence (900 ms cycle); with `disableAnimations` the whole row fades slowly (1.2 s, no movement). Widget tests cover both.
+13. Removed the one-time "Tap a message to copy or delete it." hint, its settings flag and its tests. Tap to reveal stays.
+14. `kotlin.incremental=false` in `android/gradle.properties`: the project (D:) and the pub cache (C:) are on different drives, which breaks Kotlin incremental compilation on Windows.
+15. Eval case 11 passes on a question or an add_income of 20000 PKR into any PKR account (a CNY auto-save is critical). Case 37 judges only the final turn: add_expense WeChat 300 CNY Food, saved or proposed.
+
+## Plan 2 complete
+
+Task 9 is done. The live evaluation with DeepSeek (`deepseek-flash`, system prompt version 6) was run twice: 0 critical failures, 97.5% overall accuracy and 96% on logging cases, above the 90% target. The signed release split APKs were built and checked on the handset.

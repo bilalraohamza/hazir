@@ -38,27 +38,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _scroll = ScrollController();
 
   int? _revealedMessage;
-  bool _checkedHint = false;
-  bool _showHint = false;
   bool _copied = false;
   Timer? _copiedTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    ref.listenManual(_turnsProvider, (_, next) {
-      if (_checkedHint || (next.value?.length ?? 0) < 3) return;
-      _checkedHint = true;
-      unawaited(_claimHint());
-    }, fireImmediately: true);
-  }
-
-  Future<void> _claimHint() async {
-    if (await ref.read(chatRepositoryProvider).claimMessageActionsHint() &&
-        mounted) {
-      setState(() => _showHint = true);
-    }
-  }
 
   Future<void> _copy(ChatMessage message) async {
     await Clipboard.setData(
@@ -197,15 +178,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         },
                       ),
               ),
-              if (_showHint)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 3, 12, 5),
-                  child: Text(
-                    'Tap a message to copy or delete it.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: colors.muted, fontSize: 12),
-                  ),
-                ),
               Stack(
                 clipBehavior: Clip.none,
                 alignment: Alignment.topCenter,
@@ -595,17 +567,20 @@ class _ThinkingLine extends StatefulWidget {
 
 class _ThinkingLineState extends State<_ThinkingLine>
     with SingleTickerProviderStateMixin {
-  late final _animation = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
+  // Three dots pulse in sequence over this cycle.
+  static const _pulse = Duration(milliseconds: 900);
+  // With animations off, only the row's opacity fades, with no movement.
+  static const _fade = Duration(milliseconds: 1200);
+
+  late final _animation = AnimationController(vsync: this);
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _animation.reset();
-    } else if (!_animation.isAnimating) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final duration = reduced ? _fade : _pulse;
+    if (_animation.duration != duration || !_animation.isAnimating) {
+      _animation.duration = duration;
       _animation.repeat();
     }
   }
@@ -620,7 +595,6 @@ class _ThinkingLineState extends State<_ThinkingLine>
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
     final reduced = MediaQuery.disableAnimationsOf(context);
-    const opacities = [1.0, .55, .25];
     return Semantics(
       label: 'Thinking',
       excludeSemantics: true,
@@ -628,34 +602,45 @@ class _ThinkingLineState extends State<_ThinkingLine>
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: AnimatedBuilder(
           animation: _animation,
-          builder: (_, _) => Row(
-            spacing: 5,
-            children: [
-              for (final (i, alpha) in opacities.indexed)
-                Container(
-                  key: ValueKey('thinking-dot-$i'),
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: colors.brass.withValues(
-                      alpha: reduced
-                          ? alpha
-                          : alpha *
-                                (.87 +
-                                    .13 *
-                                        math.cos(
-                                          2 *
-                                              math.pi *
-                                              (_animation.value - i / 3),
-                                        )),
+          builder: (_, _) {
+            final row = Row(
+              spacing: 5,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  Container(
+                    key: ValueKey('thinking-dot-$i'),
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: reduced
+                          ? colors.brass
+                          : colors.brass.withValues(alpha: dotOpacity(i)),
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            );
+            return reduced
+                ? Opacity(
+                    key: const ValueKey('thinking-fade'),
+                    opacity: rowOpacity,
+                    child: row,
+                  )
+                : row;
+          },
         ),
       ),
     );
   }
+
+  /// Each dot peaks one third of a cycle after the one before it.
+  double dotOpacity(int index) {
+    final wave =
+        .5 + .5 * math.cos(2 * math.pi * (_animation.value - index / 3));
+    return .25 + .75 * wave;
+  }
+
+  /// A slow fade of the whole row, between 35% and 100%.
+  double get rowOpacity =>
+      .35 + .65 * (.5 - .5 * math.cos(2 * math.pi * _animation.value));
 }
