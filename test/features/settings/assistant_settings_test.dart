@@ -138,6 +138,44 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Custom name saves, survives a provider switch and can be cleared',
+    (tester) async {
+      await openAssistant(tester);
+      expect(find.text('Name'), findsNothing);
+      await tap(tester, find.text('Provider'));
+      await tap(tester, find.text('Custom'));
+      await tap(tester, find.text('Name'));
+      final field = find.byKey(const Key('assistant-custom-name'));
+      await tester.enterText(field, 'My relay');
+      await tap(tester, find.text('Save'));
+      expect(find.text('My relay'), findsOneWidget);
+      await tap(tester, find.text('Provider'));
+      await tap(tester, find.text('DeepSeek'));
+      expect(find.text('deepseek-flash'), findsOneWidget);
+      expect(find.text('Name'), findsNothing);
+      await tap(tester, find.text('Provider'));
+      await tap(tester, find.text('Custom'));
+      expect(find.text('My relay'), findsOneWidget);
+      await tap(tester, find.byTooltip('Back'));
+      expect(find.text('My relay'), findsOneWidget);
+      expect(
+        (await tester.runAsync(
+          () => fixture.db.select(fixture.db.settings).get(),
+        ))!.singleWhere((row) => row.key == 'agentCustomName').value,
+        'My relay',
+      );
+      await tap(tester, find.text('AI assistant'));
+      await tap(tester, find.text('Name'));
+      await tester.enterText(field, '123456789012345678901234567890extra');
+      expect(tester.widget<TextField>(field).controller!.text.length, 30);
+      await tester.enterText(field, '');
+      await tap(tester, find.text('Save'));
+      await tap(tester, find.byTooltip('Back'));
+      expect(find.text('Custom'), findsOneWidget);
+    },
+  );
+
   testWidgets('threshold editor saves the amount in the selected currency', (
     tester,
   ) async {

@@ -19,7 +19,12 @@ final llmClientProvider = Provider<LlmClient>((ref) {
 
 // https://docs.bigmodel.cn/cn/guide/capabilities/thinking-mode
 // https://docs.bigmodel.cn/cn/guide/capabilities/thinking
+// https://api-docs.deepseek.com/api/create-chat-completion/
 Map<String, Object?>? thinkingField(AgentProvider provider, String model) {
+  final modelName = model.toLowerCase();
+  if (provider == AgentProvider.deepSeek && modelName == 'deepseek-flash') {
+    return const {'type': 'disabled'};
+  }
   const supported = {
     'glm-4.5',
     'glm-4.5-air',
@@ -35,8 +40,7 @@ Map<String, Object?>? thinkingField(AgentProvider provider, String model) {
     'glm-5.1',
     'glm-5.2',
   };
-  return provider == AgentProvider.zhipu &&
-          supported.contains(model.toLowerCase())
+  return provider == AgentProvider.zhipu && supported.contains(modelName)
       ? const {'type': 'disabled'}
       : null;
 }

@@ -112,8 +112,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 leading: glyph(PhosphorIconsDuotone.sparkle),
                 title: const Text('AI assistant'),
                 trailing: value(
-                  (assistant?.provider ?? AgentProvider.zhipu).label,
+                  assistant?.providerLabel ?? AgentProvider.zhipu.label,
                   detail: assistant?.hasApiKey == true ? null : 'Not set up',
+                  maxLabelWidth: 150,
                 ),
                 onTap: () => open(const AssistantSettingsScreen()),
               ),
@@ -125,6 +126,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 trailing: const Padding(
                   padding: EdgeInsets.only(
                     right: _valueCaretGap + _valueCaretSize,
+                    top: 10,
+                    bottom: 10,
                   ),
                   child: ThemeControl(),
                 ),
@@ -216,13 +219,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     duotoneSecondaryOpacity: .2,
   );
 
-  Widget value(String label, {String? detail}) => Row(
+  Widget value(String label, {String? detail, double? maxLabelWidth}) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Text(label, style: muted),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: maxLabelWidth ?? double.infinity,
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: muted,
+            ),
+          ),
           if (detail != null)
             Text(detail, style: text.bodySmall!.copyWith(color: colors.muted)),
         ],

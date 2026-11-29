@@ -315,6 +315,18 @@ void main() {
     await tap(tester, find.byTooltip('Settings'));
     for (final mode in ['Light', 'Dark']) {
       await tap(tester, find.text(mode));
+      final track = find.byType(ThemeControl);
+      final row = tester.getRect(
+        find.ancestor(of: track, matching: find.byType(InkWell)).first,
+      );
+      final control = tester.getRect(track);
+      expect(control.top - row.top, greaterThanOrEqualTo(10));
+      expect(row.bottom - control.bottom, greaterThanOrEqualTo(10));
+      expect(control.center.dy, closeTo(row.center.dy, .01));
+      expect(
+        control.center.dy,
+        closeTo(tester.getCenter(find.text('Theme')).dy, .01),
+      );
       expect(
         tester.getRect(find.byType(ThemeControl)).right,
         tester.getRect(find.text('Yuan CNY')).right,

@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -9,7 +10,8 @@ import '../../../data/db/app_database.dart';
 import '../../../data/db/tables.dart' show Settings;
 
 enum AgentProvider {
-  zhipu('Zhipu', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4.7-flash'),
+  zhipu('Zhipu GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4.7-flash'),
+  deepSeek('DeepSeek', 'https://api.deepseek.com', 'deepseek-flash'),
   openRouter(
     'OpenRouter',
     'https://openrouter.ai/api/v1',
@@ -31,6 +33,7 @@ class AgentSettings {
     required this.model,
     required this.hasApiKey,
     required this.largeAmountThreshold,
+    this.customName = '',
   });
 
   final AgentProvider provider;
@@ -38,18 +41,26 @@ class AgentSettings {
   final String model;
   final bool hasApiKey;
   final Money largeAmountThreshold;
+  final String customName;
+
+  String get providerLabel =>
+      provider == AgentProvider.custom && customName.isNotEmpty
+      ? customName
+      : provider.label;
 
   AgentSettings copyWith({
     AgentProvider? provider,
     String? baseUrl,
     String? model,
     Money? largeAmountThreshold,
+    String? customName,
   }) => AgentSettings(
     provider: provider ?? this.provider,
     baseUrl: baseUrl ?? this.baseUrl,
     model: model ?? this.model,
     hasApiKey: hasApiKey,
     largeAmountThreshold: largeAmountThreshold ?? this.largeAmountThreshold,
+    customName: customName ?? this.customName,
   );
 }
 
@@ -98,6 +109,7 @@ class AgentSettingsRepository {
   static const _thresholdKey = 'largeAmountThreshold';
   static const _customUrlKey = 'agentCustomBaseUrl';
   static const _customModelKey = 'agentCustomModel';
+  static const _customNameKey = 'agentCustomName';
   static const _defaultThreshold = Money(50000, 'CNY');
 
   SimpleSelectStatement<Settings, Setting> _query() =>
@@ -109,6 +121,7 @@ class AgentSettingsRepository {
           _thresholdKey,
           _customUrlKey,
           _customModelKey,
+          _customNameKey,
         ]),
       );
 
@@ -147,6 +160,7 @@ class AgentSettingsRepository {
       model: values[_modelKey] ?? provider.presetModel,
       hasApiKey: hasApiKey,
       largeAmountThreshold: _threshold(values[_thresholdKey]),
+      customName: values[_customNameKey] ?? '',
     );
   }
 
@@ -187,6 +201,13 @@ class AgentSettingsRepository {
     return current.copyWith(baseUrl: baseUrl);
   });
 
+  Future<void> saveCustomName(String name) => _update((current) {
+    if (current.provider != AgentProvider.custom) {
+      throw const FormatException('Select Custom to edit its name.');
+    }
+    return current.copyWith(customName: name);
+  });
+
   Future<void> saveLargeAmountThreshold(Money threshold) async {
     final value = _validatedThresholdValue(threshold);
     await _db
@@ -215,7 +236,11 @@ class AgentSettingsRepository {
         );
         var baseUrl = provider.presetBaseUrl;
         var model = switched ? provider.presetModel : settings.model.trim();
+        final customName = settings.customName.trim();
         if (provider == AgentProvider.custom) {
+          if (customName.characters.length > 30) {
+            throw const FormatException('Use 30 characters or fewer.');
+          }
           final previous = values[_customUrlKey] ?? '';
           baseUrl = switched ? previous : settings.baseUrl.trim();
           model = switched ? values[_customModelKey] ?? '' : model;
@@ -245,6 +270,7 @@ class AgentSettingsRepository {
           _thresholdKey: thresholdValue,
           if (provider == AgentProvider.custom) _customUrlKey: baseUrl,
           if (provider == AgentProvider.custom) _customModelKey: model,
+          if (provider == AgentProvider.custom) _customNameKey: customName,
         };
         await _db.batch((batch) {
           batch.insertAllOnConflictUpdate(_db.settings, [

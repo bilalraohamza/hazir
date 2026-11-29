@@ -165,6 +165,22 @@ class _AssistantSettingsScreenState
         value: settings.provider.label,
         onTap: () => _pickProvider(settings),
       ),
+      if (settings.provider == AgentProvider.custom)
+        _AssistantRow(
+          label: 'Name',
+          value: settings.customName.isEmpty ? 'Add name' : settings.customName,
+          onTap: () => _showSheet<void>(
+            context,
+            _AssistantEditor(
+              title: 'Name',
+              inputKey: const Key('assistant-custom-name'),
+              initial: settings.customName,
+              maxLength: 30,
+              allowEmpty: true,
+              save: (text, _) => repository.saveCustomName(text),
+            ),
+          ),
+        ),
       _AssistantRow(
         label: 'API key',
         value: keyLabel,
@@ -323,6 +339,8 @@ class _AssistantEditor extends StatefulWidget {
     this.secret = false,
     this.currency,
     this.keyboardType,
+    this.maxLength,
+    this.allowEmpty = false,
     this.remove,
   });
 
@@ -331,6 +349,8 @@ class _AssistantEditor extends StatefulWidget {
   final bool secret;
   final String? currency;
   final TextInputType? keyboardType;
+  final int? maxLength;
+  final bool allowEmpty;
   final Future<void> Function(String, String?) save;
   final Future<void> Function()? remove;
 
@@ -405,6 +425,10 @@ class _AssistantEditorState extends State<_AssistantEditor> {
                         controller: _controller,
                         enabled: !_busy,
                         obscureText: widget.secret,
+                        inputFormatters: [
+                          if (widget.maxLength case final limit?)
+                            LengthLimitingTextInputFormatter(limit),
+                        ],
                         autocorrect: false,
                         enableSuggestions: false,
                         enableIMEPersonalizedLearning: false,
@@ -468,7 +492,7 @@ class _AssistantEditorState extends State<_AssistantEditor> {
               ? null
               : () => _submit(() {
                   final text = _controller.text.trim();
-                  if (text.isEmpty) {
+                  if (text.isEmpty && !widget.allowEmpty) {
                     final message = switch (widget.title) {
                       'Base URL' => 'Enter an HTTPS URL.',
                       'API key' => 'Enter an API key.',

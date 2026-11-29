@@ -71,8 +71,8 @@ test/agent/eval/messages.json          evaluation cases
 
 **Interfaces:**
 - Produces:
-  - `enum AgentProvider { zhipu, openRouter, custom }`
-  - `class AgentSettings { final AgentProvider provider; final String baseUrl; final String model; final bool hasApiKey; final Money largeAmountThreshold; }` with defaults: zhipu, `https://open.bigmodel.cn/api/paas/v4`, model `glm-4.7-flash`, threshold `Money(50000, 'CNY')`.
+  - `enum AgentProvider { zhipu, deepSeek, openRouter, custom }`
+  - `class AgentSettings { final AgentProvider provider; final String baseUrl; final String model; final bool hasApiKey; final Money largeAmountThreshold; final String customName; }` with defaults: zhipu, `https://open.bigmodel.cn/api/paas/v4`, model `glm-4.7-flash`, threshold `Money(50000, 'CNY')`.
   - Provider presets: openRouter base `https://openrouter.ai/api/v1`, default model `z-ai/glm-5.3-flash:free`; custom has no preset.
   - `class AgentSettingsRepository { Stream<AgentSettings> watch(); Future<void> save(AgentSettings s); Future<void> setApiKey(AgentProvider p, String key); Future<String?> apiKey(AgentProvider p); Future<void> clearApiKey(AgentProvider p); }` storing non-secret values in the Settings table (keys `agentProvider`, `agentBaseUrl`, `agentModel`, `largeAmountThreshold` as "50000:CNY") and keys per provider in flutter_secure_storage (`apiKey.zhipu` etc.).
 - [x] **Step 1:** add `flutter_secure_storage`. Write failing tests for the repository with an in-memory DB and a fake secure store: defaults, save and reload, keys stored per provider and never in the DB, threshold parsing.
@@ -273,7 +273,7 @@ These answers are part of the plan. Where they differ from a task above, these w
 
 ### Settings (Task 1)
 
-1. **Provider switching.** Zhipu and OpenRouter reapply their preset model and base URL each time Rao switches to them. Custom remembers its own last URL and model in the Settings keys `agentCustomBaseUrl` and `agentCustomModel`. Each provider keeps its own key (`apiKey.zhipu`, `apiKey.openRouter`, `apiKey.custom`). If the Custom URL's host changes, the Custom key is cleared and must be entered again. A Custom URL must use https; reject anything else with an inline error.
+1. **Provider switching.** Zhipu GLM, DeepSeek and OpenRouter reapply their preset model and base URL each time Rao switches to them. Custom remembers its URL, model and optional display name in `agentCustomBaseUrl`, `agentCustomModel` and `agentCustomName`. Each provider keeps its own key (`apiKey.zhipu`, `apiKey.deepSeek`, `apiKey.openRouter`, `apiKey.custom`). If the Custom URL's host changes, the Custom key is cleared and must be entered again. A Custom URL must use https; reject anything else with an inline error.
 2. **Threshold currency.** The threshold is stored with its own currency ("50000:CNY") and is never rewritten when the main currency changes. Settings shows and edits it in its own currency (money input with a currency picker). Write-tool validation converts the entry amount into the threshold's currency using the latest available rate (today's snapshot or the most recent fallback), not the entry's `fxDay`, because this is a safety check and not accounting. Same currency needs no rate. No rate available means the entry requires confirmation. The save policy consumes the converted `policy_amount` from the preview.
 3. **Test connection and masking.** Task 1 does not show the Test connection button at all; Task 2 adds it. It tests the saved settings (every field saves when it is changed). The key row shows "••••" plus the last 4 characters, derived from secure storage when the screen opens and never stored anywhere else. Keys shorter than 8 characters show only "••••".
 4. **Android backup.** Disable platform backup and device transfer for all Hazir data in Task 1: `android:allowBackup="false"`, plus `android:dataExtractionRules` (Android 12+) and `android:fullBackupContent` (older) files that exclude every domain. Hazir's own encrypted backup comes in plan 5. Until then, data does not move to a new phone automatically.
@@ -333,3 +333,5 @@ These answers are part of the plan. Where they differ from a task above, these w
 - Treat relay failures as provider errors and show redacted diagnostics behind a Details toggle.
 - Add `set_opening_balance` as a confirmation-only write with previous and proposed amounts.
 - Show assistant replies above action cards in each turn.
+- Add the DeepSeek Flash preset, label Zhipu GLM clearly, and allow a Custom provider name in Settings.
+- Inset the Settings theme selector track by 10 px on both vertical sides.

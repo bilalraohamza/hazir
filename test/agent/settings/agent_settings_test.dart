@@ -59,6 +59,45 @@ void main() {
     },
   );
 
+  test('DeepSeek uses its preset and its own secure key', () async {
+    final provider = AgentProvider.values.byName('deepSeek');
+    await repository.setApiKey(AgentProvider.zhipu, 'zhipu-test-key');
+    await repository.selectProvider(provider);
+    await repository.setApiKey(provider, 'deepseek-test-key');
+    final connection = await repository.readConnection();
+    expect(connection.settings.provider.label, 'DeepSeek');
+    expect(connection.settings.model, 'deepseek-flash');
+    expect(connection.settings.baseUrl, 'https://api.deepseek.com');
+    expect(connection.key, 'deepseek-test-key');
+    expect(keys.keys['apiKey.deepSeek'], 'deepseek-test-key');
+    expect(keys.keys['apiKey.zhipu'], 'zhipu-test-key');
+  });
+
+  test(
+    'stored provider names and keys from older versions still load',
+    () async {
+      for (final (provider, label) in [
+        (AgentProvider.zhipu, 'Zhipu GLM'),
+        (AgentProvider.openRouter, 'OpenRouter'),
+        (AgentProvider.custom, 'Custom'),
+      ]) {
+        await db
+            .into(db.settings)
+            .insertOnConflictUpdate(
+              SettingsCompanion.insert(
+                key: 'agentProvider',
+                value: provider.name,
+              ),
+            );
+        await keys.write('apiKey.${provider.name}', 'stored-key');
+        final connection = await repository.readConnection();
+        expect(connection.settings.provider, provider);
+        expect(connection.settings.provider.label, label);
+        expect(connection.key, 'stored-key');
+      }
+    },
+  );
+
   test('an invalid stored threshold falls back to 500 CNY', () async {
     for (final value in ['12.3:CNY', '-1:CNY', '50000:EUR', 'invalid']) {
       await db

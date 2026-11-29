@@ -387,6 +387,26 @@ void main() {
     });
   }
 
+  test(
+    'DeepSeek Flash supports disabling thinking for the DeepSeek preset',
+    () {
+      final provider = AgentProvider.values.byName('deepSeek');
+      expect(thinkingField(provider, 'deepseek-flash'), {'type': 'disabled'});
+      expect(thinkingField(provider, 'unknown'), isNull);
+      expect(thinkingField(AgentProvider.custom, 'deepseek-flash'), isNull);
+    },
+  );
+
+  test('DeepSeek requests send the documented thinking field', () async {
+    await settings.selectProvider(AgentProvider.deepSeek);
+    await settings.setApiKey(AgentProvider.deepSeek, key);
+    await complete();
+    final request = adapter.requests.single;
+    expect(request.uri.toString(), 'https://api.deepseek.com/chat/completions');
+    expect(request.data['model'], 'deepseek-flash');
+    expect(request.data['thinking'], {'type': 'disabled'});
+  });
+
   test('thinking is sent only for supported Zhipu models', () {
     expect(thinkingField(AgentProvider.zhipu, 'glm-4.7-flash'), {
       'type': 'disabled',
