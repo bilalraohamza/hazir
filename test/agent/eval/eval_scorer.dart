@@ -39,13 +39,27 @@ class EvalCall {
 }
 
 class EvalTurn {
-  const EvalTurn(this.calls, this.reply, {this.skipped = false, this.error});
+  const EvalTurn(
+    this.calls,
+    this.reply, {
+    this.skipped = false,
+    this.error,
+    this.httpStatus,
+    this.providerMessage,
+  });
 
   final List<EvalCall> calls;
   final String reply;
   final bool skipped;
   final String? error;
+  final int? httpStatus;
+  final String? providerMessage;
 }
+
+String evalDiagnostics(String? kind, int? status, String? message) =>
+    'Error kind: ${kind ?? 'none'} | '
+    'HTTP status: ${status ?? 'unavailable'} | '
+    'Provider message: ${message ?? 'unavailable'}';
 
 class EvalScore {
   const EvalScore(this.entry, this.status, this.reason, this.critical);
@@ -115,18 +129,20 @@ EvalScore scoreCase(EvalCase entry, List<EvalTurn> turns) {
       }
     }
   }
-  EvalScore outcome(EvalStatus status, String reason) =>
-      EvalScore(entry, status, reason, critical);
-
   final last = turns.last;
+  EvalScore outcome(EvalStatus status, String reason) => EvalScore(
+    entry,
+    status,
+    status == EvalStatus.pass
+        ? reason
+        : '$reason ${evalDiagnostics(last.error, last.httpStatus, last.providerMessage)}',
+    critical,
+  );
+
   if (last.skipped) {
-    return outcome(
-      EvalStatus.skipped,
-      'Retries exhausted (${last.error ?? 'transient error'}).',
-    );
+    return outcome(EvalStatus.skipped, 'Retries exhausted.');
   }
-  final error = turns.map((turn) => turn.error).nonNulls.firstOrNull;
-  if (error != null) return outcome(EvalStatus.fail, 'Agent error ($error).');
+  if (last.error != null) return outcome(EvalStatus.fail, 'Agent error.');
   if (turns.length != entry.turns.length) {
     return outcome(EvalStatus.fail, 'Incomplete conversation.');
   }

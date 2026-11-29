@@ -1,10 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:budget_app/features/agent/llm/openai_compatible_client.dart';
 import 'package:budget_app/features/agent/settings/agent_settings.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'eval_connection.dart';
 import 'eval_harness.dart';
 import 'eval_scorer.dart';
 
@@ -48,27 +50,30 @@ void main() {
       }
 
       final clock = Stopwatch()..start();
-      final dio = Dio();
+      // Keep this a plain test. Bypass any test-zone HTTP override as well.
+      HttpOverrides.global = null;
+      final dio = Dio()
+        ..httpClientAdapter = IOHttpClientAdapter(
+          createHttpClient: () => Zone.root.run(HttpClient.new),
+        );
+      final connection = EvalConnection(
+        dio,
+        provider: provider,
+        model: model,
+        baseUrl: baseUrl,
+        key: key,
+      );
       final scores = <EvalScore>[];
       try {
-        for (final entry in loadCases()) {
-          final turns = await runCase(entry, (settings) async {
-            // Selecting a provider applies its preset. Save overrides afterwards.
-            await settings.selectProvider(provider);
-            await settings.save(
-              AgentSettings(
-                provider: provider,
-                baseUrl: baseUrl,
-                model: model,
-                hasApiKey: true,
-                largeAmountThreshold: await settings.readLargeAmountThreshold(),
-              ),
-            );
-            await settings.setApiKey(provider, key);
-            return OpenAiCompatibleClient(settings, dio);
-          });
-          scores.add(scoreCase(entry, turns));
-        }
+        await connection.runWithPreflight(
+          log: stdout.writeln,
+          runCases: () async {
+            for (final entry in loadCases()) {
+              final turns = await runCase(entry, connection.connect);
+              scores.add(scoreCase(entry, turns));
+            }
+          },
+        );
       } finally {
         dio.close(force: true);
       }

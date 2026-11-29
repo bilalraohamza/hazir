@@ -24,6 +24,7 @@ import 'package:decimal/decimal.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 
+import 'eval_connection.dart';
 import 'eval_scorer.dart';
 
 DateTime evalClock() => DateTime(2026, 11, 29, 14);
@@ -31,19 +32,6 @@ DateTime evalClock() => DateTime(2026, 11, 29, 14);
 List<EvalCase> loadCases() => (jsonDecode(
   File('test/agent/eval/messages.json').readAsStringSync(),
 ) as List).cast<Json>().map(EvalCase.fromJson).toList();
-
-class EvalKeyStore implements AgentKeyStore {
-  String? _key;
-
-  @override
-  Future<String?> read(String key) async => _key;
-
-  @override
-  Future<void> write(String key, String value) async => _key = value;
-
-  @override
-  Future<void> delete(String key) async => _key = null;
-}
 
 class _FixedRates implements RatesApi {
   @override
@@ -155,7 +143,8 @@ class _RecordingClient implements LlmClient {
   final ToolRegistry _registry;
   final Future<void> Function(Duration) _delay;
   final calls = Map<ToolCall, EvalCall>.identity();
-  LlmErrorKind? exhausted;
+  bool exhausted = false;
+  LlmException? failure;
 
   @override
   Future<LlmResponse> complete({
@@ -178,9 +167,10 @@ class _RecordingClient implements LlmClient {
         }
         return response;
       } on LlmException catch (error) {
-        if (!_retryable.contains(error.kind)) rethrow;
-        if (attempt == 3) {
-          exhausted = error.kind;
+        final retryable = _retryable.contains(error.kind);
+        if (!retryable || attempt == 3) {
+          exhausted = retryable;
+          failure = error;
           rethrow;
         }
         await _delay(Duration(seconds: 2 << attempt));
@@ -207,7 +197,8 @@ Future<List<EvalTurn>> runCase(
     registerCategoryTools(registry, db);
     registerSettingsTools(registry, db, settings);
     final chat = ChatRepository(db, clock: evalClock);
-    final client = _RecordingClient(await connect(settings), registry, delay);
+    final connected = await connect(settings);
+    final client = _RecordingClient(connected, registry, delay);
     final loop = AgentLoop(
       client,
       registry,
@@ -230,6 +221,7 @@ Future<List<EvalTurn>> runCase(
     for (final text in entry.turns) {
       client.calls.clear();
       await loop.send(text);
+      final failure = client.failure;
       final turn = (await chat.watchTurns(limit: 1).first).single;
       final errorAction = turn.actions
           .where((action) => action.kind == 'error')
@@ -241,11 +233,15 @@ Future<List<EvalTurn>> runCase(
         EvalTurn(
           client.calls.values.toList(),
           turn.replies.map((reply) => reply.text).join('\n'),
-          skipped: client.exhausted != null,
-          error: client.exhausted?.name ?? error,
+          skipped: client.exhausted,
+          error: failure?.kind.name ?? error,
+          httpStatus: connected is EvalHttpClient ? connected.httpStatus : null,
+          providerMessage: failure is EvalRequestException
+              ? failure.detail
+              : null,
         ),
       );
-      if (error != null || client.exhausted != null) break;
+      if (error != null || failure != null) break;
     }
     return turns;
   } finally {
