@@ -8,7 +8,7 @@ import '../../core/money/money.dart';
 import '../../ui/theme/app_colors.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/add_entry_button.dart';
-import '../../ui/widgets/page_header.dart';
+import '../../ui/widgets/tab_header.dart';
 import '../../ui/widgets/category_icons.dart';
 import '../entry/entry_form_screen.dart';
 import '../ledger/ledger_service.dart';
@@ -64,40 +64,46 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
     final main = currency.value;
 
     return AddEntryScaffold(
-      appBar: PageHeader(
-        titleSpacing: 0,
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: 'Previous month',
-              onPressed: () => switchMonth(-1),
-              icon: PhosphorIcon(
-                PhosphorIconsRegular.caretLeft,
-                color: colors.ink,
-                size: 18,
-              ),
+      header: TabHeader(
+        title: 'Spending',
+        pinnedBottom: PreferredSize(
+          preferredSize: const Size.fromHeight(48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Previous month',
+                  onPressed: () => switchMonth(-1),
+                  icon: PhosphorIcon(
+                    PhosphorIconsRegular.caretLeft,
+                    color: colors.ink,
+                    size: 18,
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    monthLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: text.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Next month',
+                  onPressed: nextAllowed ? () => switchMonth(1) : null,
+                  icon: PhosphorIcon(
+                    PhosphorIconsRegular.caretRight,
+                    color: nextAllowed
+                        ? colors.ink
+                        : colors.muted.withValues(alpha: .45),
+                    size: 18,
+                  ),
+                ),
+              ],
             ),
-            Flexible(
-              child: Text(
-                monthLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: text.titleMedium,
-              ),
-            ),
-            IconButton(
-              tooltip: 'Next month',
-              onPressed: nextAllowed ? () => switchMonth(1) : null,
-              icon: PhosphorIcon(
-                PhosphorIconsRegular.caretRight,
-                color: nextAllowed
-                    ? colors.ink
-                    : colors.muted.withValues(alpha: .45),
-                size: 18,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
       onAdd: addExpense,

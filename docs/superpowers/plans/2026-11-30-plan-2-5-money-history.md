@@ -42,8 +42,8 @@
   - Goals: "Save toward things like a laptop or a trip home. Coming in a later update."
   - Upcoming: "See bills and income before they arrive, with reminders. Coming in a later update."
 - Chat keeps its small fixed title (it scrolls from the bottom).
-- [ ] Tests: each tab shows its name at the top; scrolling collapses it; the pinned switch stays visible after scrolling on Cash flow; placeholders show the new text; light and dark build.
-- [ ] Commit `feat: shared tab header`.
+- [x] Tests: each tab shows its name at the top; scrolling collapses the shared header; the Spending month row stays pinned; placeholders show the new text; light and dark build.
+- [x] Commit `feat: shared tab header`.
 
 ### Task 2: Ledger queries for history
 

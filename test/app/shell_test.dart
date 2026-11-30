@@ -30,10 +30,21 @@ void main() {
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         await start(tester);
         expect(find.byType(ChatScreen), findsOneWidget);
-        await tester.tap(find.text('Wealth'));
+        await tester.tap(find.text('Wealth').last);
         await tester.pumpAndSettle();
         final wealth = find.byType(WealthScreen);
         expect(wealth, findsOneWidget);
+        final wealthTitle = find.descendant(
+          of: wealth,
+          matching: find.text('Wealth'),
+        );
+        expect(wealthTitle, findsOneWidget);
+        expect(
+          tester.getBottomLeft(wealthTitle).dy,
+          lessThan(
+            tester.getTopLeft(find.text('Everything you have, in yuan')).dy,
+          ),
+        );
         final original = tester.element(wealth);
         final theme = Theme.of(original);
         expect(theme.brightness, brightness);
@@ -50,15 +61,20 @@ void main() {
         expect(find.byType(SettingsScreen), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Spending'));
+        await tester.tap(find.text('Spending').last);
         await tester.pumpAndSettle();
-        expect(find.byType(SpendingScreen), findsOneWidget);
+        final spending = find.byType(SpendingScreen);
+        expect(spending, findsOneWidget);
+        expect(
+          find.descendant(of: spending, matching: find.text('Spending')),
+          findsOneWidget,
+        );
         await tester.tap(find.byTooltip('Settings'));
         await tester.pumpAndSettle();
         expect(find.byType(SettingsScreen), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Wealth'));
+        await tester.tap(find.text('Wealth').last);
         await tester.pumpAndSettle();
         expect(tester.element(wealth), same(original));
       },
@@ -103,19 +119,54 @@ void main() {
     expect(fixture.api.calls, 2);
   });
 
-  testWidgets('all five tabs align their 48-pixel settings button', (
-    tester,
-  ) async {
-    await start(tester);
-    final gear = find.byTooltip('Settings');
-    final center = tester.getCenter(gear);
-    expect(tester.getSize(gear), const Size(48, 48));
-    for (final tab in ['Chat', 'Spending', 'Goals', 'Upcoming', 'Wealth']) {
+  testWidgets(
+    'expanded tabs align their gear and Chat keeps its fixed header',
+    (tester) async {
+      await start(tester);
+      final gear = find.byTooltip('Settings');
+      final chatCenter = tester.getCenter(gear);
+      expect(
+        find.descendant(
+          of: find.byType(ChatScreen),
+          matching: find.text('Chat'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.getSize(gear), const Size(48, 48));
+      await tester.tap(find.text('Wealth').last);
+      await tester.pumpAndSettle();
+      final expandedCenter = tester.getCenter(gear);
+      expect(expandedCenter.dx, chatCenter.dx);
+      expect(expandedCenter.dy, greaterThan(chatCenter.dy));
+      for (final tab in ['Spending', 'Goals', 'Upcoming']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(gear), expandedCenter, reason: tab);
+        expect(tester.getSize(gear), const Size(48, 48));
+      }
+    },
+  );
+
+  for (final (tab, copy) in [
+    (
+      'Goals',
+      'Save toward things like a laptop or a trip home. Coming in a later update.',
+    ),
+    (
+      'Upcoming',
+      'See bills and income before they arrive, with reminders. Coming in a later update.',
+    ),
+  ]) {
+    testWidgets('$tab has its own title and new placeholder copy', (
+      tester,
+    ) async {
+      await start(tester);
       await tester.tap(find.text(tab).last);
       await tester.pumpAndSettle();
-      expect(tester.getCenter(gear), center, reason: tab);
-    }
-  });
+      expect(find.text(tab), findsNWidgets(2));
+      expect(find.text(copy), findsOneWidget);
+    });
+  }
 
   testWidgets(
     'Wealth and Spending align their add buttons and open preset kinds',
@@ -164,6 +215,26 @@ void main() {
     matching: find.byType(Scrollable),
   );
   final addButton = find.byTooltip('Add entry');
+
+  testWidgets('Wealth title collapses and keeps the settings gear pinned', (
+    tester,
+  ) async {
+    await openScrollableWealth(tester);
+    final title = find.descendant(
+      of: find.byType(WealthScreen),
+      matching: find.text('Wealth'),
+    );
+    expect(tester.widget<Text>(title).style!.fontSize, 30);
+    final expandedGear = tester.getCenter(find.byTooltip('Settings'));
+    final position = tester.state<ScrollableState>(wealthScroll).position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(title).style!.fontSize, 19);
+    final collapsedGear = tester.getCenter(find.byTooltip('Settings'));
+    expect(collapsedGear.dy, lessThan(expandedGear.dy));
+    expect(collapsedGear.dx, expandedGear.dx);
+    expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+  });
 
   testWidgets(
     'Wealth last row clears the visible add button after scrolling to the bottom',

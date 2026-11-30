@@ -26,12 +26,18 @@ const _tabs = [
   (
     label: 'Goals',
     icon: PhosphorIconsDuotone.flagBanner,
-    screen: PlaceholderTab('Goals'),
+    screen: PlaceholderTab(
+      'Goals',
+      message: 'Save toward things like a laptop or a trip home. Coming in a later update.',
+    ),
   ),
   (
     label: 'Upcoming',
     icon: PhosphorIconsDuotone.calendarDots,
-    screen: PlaceholderTab('Upcoming'),
+    screen: PlaceholderTab(
+      'Upcoming',
+      message: 'See bills and income before they arrive, with reminders. Coming in a later update.',
+    ),
   ),
 ];
 

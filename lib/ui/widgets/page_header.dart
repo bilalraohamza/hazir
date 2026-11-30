@@ -40,22 +40,32 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
       title: title,
       actions: [
         if (onBack == null) ...[
-          SizedBox.square(
-            dimension: 48,
-            child: IconButton(
-              tooltip: 'Settings',
-              onPressed: () => context.push('/settings'),
-              icon: PhosphorIcon(
-                PhosphorIconsDuotone.gearSix,
-                color: colors.muted,
-                duotoneSecondaryColor: colors.muted,
-                duotoneSecondaryOpacity: .2,
-              ),
-            ),
-          ),
+          const HeaderSettingsButton(),
           const SizedBox(width: 6),
         ],
       ],
+    );
+  }
+}
+
+class HeaderSettingsButton extends StatelessWidget {
+  const HeaderSettingsButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    return SizedBox.square(
+      dimension: 48,
+      child: IconButton(
+        tooltip: 'Settings',
+        onPressed: () => context.push('/settings'),
+        icon: PhosphorIcon(
+          PhosphorIconsDuotone.gearSix,
+          color: colors.muted,
+          duotoneSecondaryColor: colors.muted,
+          duotoneSecondaryOpacity: .2,
+        ),
+      ),
     );
   }
 }

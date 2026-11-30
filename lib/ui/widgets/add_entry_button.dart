@@ -35,14 +35,14 @@ class AddEntryButton extends StatelessWidget {
 class AddEntryScaffold extends StatefulWidget {
   const AddEntryScaffold({
     super.key,
-    required this.appBar,
+    required this.header,
     required this.onAdd,
     this.scrollKey,
     this.slivers = const [],
     this.fillRemaining,
   });
 
-  final PreferredSizeWidget appBar;
+  final Widget header;
   final VoidCallback onAdd;
   final Key? scrollKey;
   final List<Widget> slivers;
@@ -97,7 +97,6 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
     final target = _visible ? 0.0 : 1.0;
     return ClipRect(
       child: Scaffold(
-        appBar: widget.appBar,
         floatingActionButton: ExcludeSemantics(
           excluding: !_visible,
           child: IgnorePointer(
@@ -127,6 +126,7 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
             child: CustomScrollView(
               key: widget.scrollKey,
               slivers: [
+                widget.header,
                 ...widget.slivers,
                 SliverFillRemaining(
                   hasScrollBody: false,

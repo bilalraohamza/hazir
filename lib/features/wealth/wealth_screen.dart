@@ -12,7 +12,7 @@ import '../../core/money/money.dart';
 import '../../ui/theme/app_colors.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/add_entry_button.dart';
-import '../../ui/widgets/page_header.dart';
+import '../../ui/widgets/tab_header.dart';
 import '../ledger/ledger_errors.dart';
 import '../ledger/ledger_service.dart';
 import 'account_edit_sheet.dart';
@@ -57,18 +57,23 @@ class _WealthScreenState extends ConsumerState<WealthScreen> {
         : null;
 
     return AddEntryScaffold(
-      appBar: PageHeader(
-        title: currency == null
-            ? const SizedBox.shrink()
-            : Text(
+      header: const TabHeader(title: 'Wealth'),
+      onAdd: () => context.push('/entry?kind=transfer'),
+      slivers: [
+        if (currency != null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
+              child: Text(
                 combined
                     ? 'Everything you have, in ${currencyName(currency, lowercase: true)}'
                     : 'Everything you have',
                 style: muted,
               ),
-      ),
-      onAdd: () => context.push('/entry?kind=transfer'),
-      slivers: [?accountList],
+            ),
+          ),
+        ?accountList,
+      ],
       fillRemaining: accountList == null
           ? Center(
               child: main.hasError || worth.hasError || balances.hasError

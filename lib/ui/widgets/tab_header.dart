@@ -1,0 +1,78 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/app_colors.dart';
+import 'page_header.dart';
+
+class TabHeader extends StatelessWidget {
+  const TabHeader({super.key, required this.title, this.pinnedBottom});
+
+  final String title;
+  final PreferredSizeWidget? pinnedBottom;
+
+  static const _compactHeight = 56.0;
+  static const _expandedHeight = 80.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.extension<AppColors>()!;
+    final bottomHeight = pinnedBottom?.preferredSize.height ?? 0;
+
+    return SliverAppBar(
+      automaticallyImplyLeading: false,
+      pinned: true,
+      toolbarHeight: _compactHeight,
+      expandedHeight: _expandedHeight + bottomHeight,
+      backgroundColor: colors.ground,
+      bottom: pinnedBottom,
+      flexibleSpace: Padding(
+        padding: EdgeInsets.only(
+          top: MediaQuery.paddingOf(context).top,
+          bottom: bottomHeight,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final expansion =
+                ((constraints.maxHeight - _compactHeight) /
+                        (_expandedHeight - _compactHeight))
+                    .clamp(0.0, 1.0);
+            return Container(
+              height: constraints.maxHeight,
+              padding: const EdgeInsetsDirectional.only(start: 18, end: 6),
+              foregroundDecoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    width: .7,
+                    color: colors.rule.withValues(alpha: 1 - expansion),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleLarge!.copyWith(
+                          fontSize: 19 + 11 * expansion,
+                          fontWeight: FontWeight.w500,
+                          fontVariations: [
+                            FontVariation('wght', 600 - 100 * expansion),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const HeaderSettingsButton(),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

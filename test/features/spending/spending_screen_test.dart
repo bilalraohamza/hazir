@@ -66,6 +66,41 @@ void main() {
   Money total(WidgetTester tester) =>
       tester.widget<AmountText>(find.byKey(const Key('spending-total'))).m;
 
+  for (final brightness in Brightness.values) {
+    testWidgets('Spending keeps the month pinned in ${brightness.name}', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 440));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.runAsync(() async {
+        for (var category = 1; category <= 12; category++) {
+          await expense(2800, category: category);
+        }
+      });
+      await show(tester, brightness: brightness);
+      final title = find.text('Spending');
+      final month = find.text('November 2026');
+      expect(tester.widget<Text>(title).style!.fontSize, 30);
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      position.jumpTo(160);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(title).style!.fontSize, 19);
+      expect(
+        tester.getTopLeft(month).dy,
+        greaterThan(tester.getBottomLeft(title).dy),
+      );
+      final pinnedMonth = tester.getRect(month);
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(month), pinnedMonth);
+      expect(find.byTooltip('Previous month').hitTestable(), findsOneWidget);
+      await tap(tester, find.byTooltip('Previous month'));
+      expect(find.text('October 2026'), findsOneWidget);
+    });
+  }
+
   testWidgets('November categories sort by amount with counts and share bars', (
     tester,
   ) async {
