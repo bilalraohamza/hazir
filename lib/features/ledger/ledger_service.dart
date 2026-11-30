@@ -2,13 +2,14 @@ import 'dart:convert';
 
 import 'package:decimal/decimal.dart';
 import 'package:drift/drift.dart';
-import 'package:drift/extensions/native.dart';
 
 import '../../core/money/convert.dart';
 import '../../core/money/money.dart';
 import '../../data/db/app_database.dart';
 import '../fx/fx_service.dart';
 import 'ledger_errors.dart';
+
+part 'ledger_queries.dart';
 
 class TransactionDraft {
   const TransactionDraft({
@@ -159,7 +160,7 @@ class LedgerService {
     await (_db.delete(_db.transactions)..where((t) => t.id.equals(id))).go();
   }
 
-  Future<Account> _activeAccount(int? id) async {
+  Future<Account> _account(int? id) async {
     final account = id == null
         ? null
         : await (_db.select(
@@ -171,6 +172,11 @@ class LedgerService {
         'Choose an existing account.',
       );
     }
+    return account;
+  }
+
+  Future<Account> _activeAccount(int? id) async {
+    final account = await _account(id);
     if (account.archived) {
       throw const LedgerException(
         'archived_account',
@@ -444,41 +450,251 @@ class LedgerService {
     DateTime? to,
     String? noteContains,
     int? limit,
-  }) {
-    final query = _db.select(_db.transactions);
-    if (categoryId != null) {
-      query.where((t) => t.categoryId.equals(categoryId));
-    }
-    if (accountId != null) {
-      query.where(
-        (t) =>
-            t.accountId.equals(accountId) |
-            (t.kind.equals('transfer') & t.toAccountId.equals(accountId)),
-      );
-    }
-    if (kind != null) {
-      query.where((t) => t.kind.equals(kind));
-    }
-    if (from != null) {
-      query.where((t) => t.occurredAt.isBiggerOrEqualValue(from));
-    }
-    if (to != null) {
-      query.where((t) => t.occurredAt.isSmallerThanValue(to));
-    }
-    if (noteContains != null && noteContains.isNotEmpty) {
-      query.where((t) => t.note.containsCase(noteContains));
-    }
-    query.orderBy([
-      (t) => OrderingTerm.desc(t.occurredAt),
-      (t) => OrderingTerm.desc(t.id),
-    ]);
-    if (limit != null) query.limit(limit);
-    return query.get();
+  }) async {
+    final entryKind = EntryKind.values.asNameMap()[kind];
+    if (kind != null && entryKind == null) return const [];
+    final scope = _entryScope(
+      EntryFilter(
+        accountId: accountId,
+        categoryId: categoryId,
+        kind: entryKind,
+        from: from,
+        to: to,
+        noteContains: noteContains,
+      ),
+    );
+    final rows = await _db
+        .customSelect(
+          '''
+      SELECT t.* FROM transactions t
+      WHERE ${scope.predicate}
+      ORDER BY t.occurred_at DESC, t.id DESC
+      ${limit == null ? '' : 'LIMIT ?'}
+      ''',
+          variables: [
+            ...scope.variables,
+            if (limit != null) Variable.withInt(limit),
+          ],
+        )
+        .get();
+    return [for (final row in rows) _db.transactions.map(row.data)];
   }
+
+  Future<List<EntryRow>> entryRows(
+    EntryFilter f, {
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    RangeError.checkNotNegative(limit, 'limit');
+    RangeError.checkNotNegative(offset, 'offset');
+    final scope = _entryScope(f);
+    final rows = await _db
+        .customSelect(
+          '''
+      SELECT t.*, a.name AS account_name, a.archived AS account_archived,
+             dest.name AS destination_name, dest.archived AS destination_archived,
+             c.name AS category_name
+      FROM transactions t
+      JOIN accounts a ON a.id = t.account_id
+      LEFT JOIN accounts dest ON dest.id = t.to_account_id
+      LEFT JOIN categories c ON c.id = t.category_id
+      WHERE ${scope.predicate}
+      ORDER BY t.occurred_at DESC, t.id DESC
+      LIMIT ? OFFSET ?
+      ''',
+          variables: [
+            ...scope.variables,
+            Variable.withInt(limit),
+            Variable.withInt(offset),
+          ],
+        )
+        .get();
+    return rows.map((row) {
+      final transaction = _db.transactions.map(row.data);
+      final sent = Money(transaction.amountMinor, transaction.currency);
+      final receivedMinor = transaction.toAmountMinor;
+      final receivedCurrency = transaction.toCurrency;
+      final received = receivedMinor == null || receivedCurrency == null
+          ? null
+          : Money(receivedMinor, receivedCurrency);
+      final source = row.read<String>('account_name');
+      final destination = row.readNullable<String>('destination_name');
+      final transfer = transaction.kind == 'transfer';
+      final direction = switch (transaction.kind) {
+        'expense' => EntryDirection.out,
+        'income' => EntryDirection.incoming,
+        _ when f.accountId == null => EntryDirection.none,
+        _ when transaction.accountId == f.accountId => EntryDirection.out,
+        _ => EntryDirection.incoming,
+      };
+      final receiving = transfer && direction == EntryDirection.incoming;
+      return EntryRow(
+        transaction: transaction,
+        accountName: source,
+        toAccountName: transfer ? destination : null,
+        categoryName: transfer
+            ? null
+            : row.readNullable<String>('category_name'),
+        otherAccountName: transfer ? (receiving ? source : destination) : null,
+        direction: direction,
+        amount: receiving ? received ?? sent : sent,
+        received:
+            transfer &&
+                f.accountId == null &&
+                received?.currency != sent.currency
+            ? received
+            : null,
+        locked:
+            row.read<bool>('account_archived') ||
+            (transfer &&
+                (row.readNullable<bool>('destination_archived') ?? false)),
+      );
+    }).toList();
+  }
+
+  Stream<List<EntryRow>> watchEntryRows(EntryFilter f, {int limit = 50}) =>
+      _watch(() => entryRows(f, limit: limit));
+
+  Future<EntryTotals> entryTotals(EntryFilter f) => _entryTotals(f);
+
+  /// When an account is supplied, intersect the selected IDs with its history.
+  Future<EntryTotals> entryTotalsForIds(List<int> ids, {int? accountId}) =>
+      _entryTotals(EntryFilter(accountId: accountId), ids: ids);
+
+  Future<EntryTotals> _entryTotals(EntryFilter f, {List<int>? ids}) =>
+      _db.transaction(() async {
+        final main = await mainCurrency();
+        final scope = _entryScope(f, ids: ids);
+        final accountId = f.accountId;
+        final rows = await _db
+            .customSelect(
+              '''
+          WITH matching AS MATERIALIZED (
+            SELECT t.* FROM transactions t WHERE ${scope.predicate}
+          ), legs AS (
+            ${_entryLegs(accountId)}
+          ), grouped AS (
+            SELECT side, currency, fx_day, amount_minor, COUNT(*) AS copies
+            FROM legs GROUP BY side, currency, fx_day, amount_minor
+          )
+          SELECT total.matches, grouped.*
+          FROM (SELECT COUNT(*) AS matches FROM matching) total
+          LEFT JOIN grouped ON TRUE
+          ''',
+              variables: [
+                ...scope.variables,
+                if (accountId != null) ...[
+                  Variable.withInt(accountId),
+                  Variable.withInt(accountId),
+                ],
+              ],
+            )
+            .get();
+        final into = _SideAccumulator(main);
+        final out = _SideAccumulator(main);
+        final rates = <(String, String), Decimal?>{};
+        for (final row in rows) {
+          final side = row.readNullable<String>('side');
+          if (side == null) continue;
+          final currency = row.read<String>('currency');
+          final amount = Money(row.read<int>('amount_minor'), currency);
+          final day = row.readNullable<String>('fx_day');
+          Money? converted;
+          if (currency == main) {
+            converted = amount;
+          } else if (day != null) {
+            final key = (currency, day);
+            if (!rates.containsKey(key)) {
+              rates[key] = await _fx.rateForDay(currency, main, day);
+            }
+            final rate = rates[key];
+            if (rate != null) converted = convert(amount, rate, main);
+          }
+          (side == 'in' ? into : out).add(
+            amount,
+            converted,
+            row.read<int>('copies'),
+          );
+        }
+        return EntryTotals(
+          count: rows.first.read<int>('matches'),
+          moneyIn: into.finish(),
+          moneyOut: out.finish(),
+        );
+      });
+
+  Stream<EntryTotals> watchEntryTotals(EntryFilter f) =>
+      _watch(() => entryTotals(f));
+
+  Future<({int accounts, int categories})> entryDistinct(EntryFilter f) async {
+    final scope = _entryScope(f);
+    final row = await _db.customSelect('''
+      WITH matching AS MATERIALIZED (
+        SELECT t.account_id, t.to_account_id, t.kind, t.category_id
+        FROM transactions t WHERE ${scope.predicate}
+      ), matching_accounts AS (
+        SELECT account_id FROM matching
+        UNION
+        SELECT to_account_id FROM matching
+        WHERE kind = 'transfer' AND to_account_id IS NOT NULL
+      )
+      SELECT (SELECT COUNT(*) FROM matching_accounts) AS accounts,
+             COUNT(DISTINCT category_id) AS categories
+      FROM matching
+      ''', variables: scope.variables).getSingle();
+    return (
+      accounts: row.read<int>('accounts'),
+      categories: row.read<int>('categories'),
+    );
+  }
+
+  Stream<({int accounts, int categories})> watchEntryDistinct(EntryFilter f) =>
+      _watch(() => entryDistinct(f));
+
+  Future<AccountMonth> accountMonth(int accountId, DateTime month) =>
+      _db.transaction(() async {
+        final account = await _account(accountId);
+        final (from, to) = _monthBounds(month);
+        final scope = _entryScope(
+          EntryFilter(accountId: accountId, from: from, to: to),
+        );
+        final row = await _db
+            .customSelect(
+              '''
+          WITH matching AS (
+            SELECT t.* FROM transactions t WHERE ${scope.predicate}
+          ), legs AS (
+            ${_entryLegs(accountId)}
+          )
+          SELECT COALESCE(SUM(CASE WHEN side = 'in' THEN amount_minor END), 0) AS money_in,
+                 COALESCE(SUM(CASE WHEN side = 'out' THEN amount_minor END), 0) AS money_out
+          FROM legs WHERE currency = ?
+          ''',
+              variables: [
+                ...scope.variables,
+                Variable.withInt(accountId),
+                Variable.withInt(accountId),
+                Variable.withString(account.currency),
+              ],
+            )
+            .getSingle();
+        return AccountMonth(
+          moneyIn: Money(row.read<int>('money_in'), account.currency),
+          moneyOut: Money(row.read<int>('money_out'), account.currency),
+        );
+      });
+
+  Stream<AccountMonth> watchAccountMonth(int id, DateTime month) =>
+      _watch(() => accountMonth(id, month));
 
   Stream<List<CategorySpend>> watchSpending(DateTime month) {
     final (start, end) = _monthBounds(month);
     return _watch(() async => (await spending(start, end)).categories);
+  }
+
+  Stream<List<CategorySpend>> watchIncome(DateTime month) {
+    final (start, end) = _monthBounds(month);
+    return _watch(() async => (await income(start, end)).categories);
   }
 
   /// Bounds are inclusive at [from] and exclusive at [to].
@@ -487,28 +703,46 @@ class LedgerService {
     DateTime to, {
     int? accountId,
     int? categoryId,
-  }) => _db.transaction(() async {
+  }) => _categorySummary(
+    EntryFilter(
+      kind: EntryKind.expense,
+      from: from,
+      to: to,
+      accountId: accountId,
+      categoryId: categoryId,
+    ),
+  );
+
+  /// Bounds are inclusive at [from] and exclusive at [to].
+  Future<IncomeSummary> income(
+    DateTime from,
+    DateTime to, {
+    int? accountId,
+    int? categoryId,
+  }) => _categorySummary(
+    EntryFilter(
+      kind: EntryKind.income,
+      from: from,
+      to: to,
+      accountId: accountId,
+      categoryId: categoryId,
+    ),
+  );
+
+  Future<SpendingSummary> _categorySummary(
+    EntryFilter filter,
+  ) => _db.transaction(() async {
     final main = await mainCurrency();
-    final expenses = [
-      "t.kind = 'expense' AND t.occurred_at >= ? AND t.occurred_at < ?",
-      if (accountId != null) 't.account_id = ?',
-      if (categoryId != null) 't.category_id = ?',
-    ].join(' AND ');
-    final filters = [
-      Variable.withDateTime(from),
-      Variable.withDateTime(to),
-      if (accountId != null) Variable.withInt(accountId),
-      if (categoryId != null) Variable.withInt(categoryId),
-    ];
+    final scope = _entryScope(filter);
     // Equal amounts with the same currency and day round identically. Convert
     // each distinct foreign amount once, then let SQL sum individual entries.
     final foreign = await _db
         .customSelect(
           '''
       SELECT DISTINCT t.currency, t.fx_day, t.amount_minor FROM transactions t
-      WHERE $expenses AND t.currency <> ? AND t.fx_day IS NOT NULL
+      WHERE ${scope.predicate} AND t.currency <> ? AND t.fx_day IS NOT NULL
     ''',
-          variables: [...filters, Variable.withString(main)],
+          variables: [...scope.variables, Variable.withString(main)],
         )
         .get();
     final rates = <(String, String), Decimal?>{};
@@ -537,22 +771,22 @@ class LedgerService {
         SELECT value ->> 0 AS currency, value ->> 1 AS day,
                value ->> 2 AS original_minor, value ->> 3 AS converted_minor
         FROM json_each(?)
-      ), expenses AS (
+      ), matching_categories AS (
         SELECT t.category_id,
           CASE WHEN t.currency = ? THEN t.amount_minor ELSE x.converted_minor END AS main_minor
         FROM transactions t LEFT JOIN conversions x
           ON t.currency = x.currency AND t.fx_day = x.day AND t.amount_minor = x.original_minor
-        WHERE $expenses
+        WHERE ${scope.predicate}
       )
       SELECT c.*, COALESCE(SUM(e.main_minor), 0) AS total_minor,
              COUNT(*) AS entries, COUNT(*) - COUNT(e.main_minor) AS unconverted
-      FROM expenses e JOIN categories c ON c.id = e.category_id
+      FROM matching_categories e JOIN categories c ON c.id = e.category_id
       GROUP BY c.id ORDER BY total_minor DESC, c.id
     ''',
           variables: [
             Variable.withString(jsonEncode(conversions)),
             Variable.withString(main),
-            ...filters,
+            ...scope.variables,
           ],
         )
         .get();

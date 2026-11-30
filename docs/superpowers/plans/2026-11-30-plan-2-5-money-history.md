@@ -50,14 +50,16 @@
 **Files:** `lib/features/ledger/ledger_service.dart`, `lib/features/agent/tools/read_tools.dart`, tests.
 
 **Interfaces (produced):**
-- `class EntryFilter { int? accountId; int? categoryId; EntryKind? kind; DateTime? from; DateTime? to; String? noteContains; }` with `EntryKind { expense, income, transfer }`.
-- `Future<List<EntryRow>> entryRows(EntryFilter f, {int limit = 50, int offset = 0})`: newest first. `EntryRow` carries the transaction, its account and category names, the other account for transfers, and the signed amount from the filtered account's point of view (out negative, in positive) when an account filter is set.
-- `Future<EntryTotals> entryTotals(EntryFilter f)`: count; money in and money out per currency; each converted to the main currency at the entry's own day (null plus `missingCurrencies` when a rate is missing); net. Transfers follow the rule already used by `get_entries` (neither in nor out without an account filter; in or out for the filtered account).
-- `Future<IncomeSummary> income(DateTime from, DateTime to)`: same shape as `spending`, for income categories.
-- `Future<AccountMonth> accountMonth(int accountId, DateTime month)`: money in and money out for that account and month.
-- `get_entries` and its `totals` use `entryRows` and `entryTotals`; remove the duplicate code from the tool.
-- [ ] Tests: each query on a seeded database with three currencies and a missing rate; transfers counted correctly with and without an account filter; opening balances never counted; `get_entries` totals equal `entryTotals`; paging returns stable order.
-- [ ] Commit `feat: ledger queries for history`.
+- `EntryFilter` is an immutable value key with `copyWith` and optional `accountId`, `categoryId`, `kind`, `from` (inclusive), `to` (exclusive) and `noteContains` (literal, case-insensitive). `EntryKind` values are `expense`, `income` and `transfer`.
+- `Future<List<EntryRow>> entryRows(EntryFilter f, {int limit = 50, int offset = 0})` pages by date then ID, newest first. A joined row has its transaction and names, lock state, direction and an unsigned amount for the appropriate leg. Cross-currency transfers without an account filter also carry the received amount.
+- `Future<EntryTotals> entryTotals(EntryFilter f)` and `entryTotalsForIds(List<int> ids, {int? accountId})` return counts, per-currency amounts, converted sums for each side, completeness, sorted missing currencies and net when complete. Convert each amount at its stored day before summing. Transfers affect totals from one account's point of view only.
+- `Future<({int accounts, int categories})> entryDistinct(EntryFilter f)` counts across all matches, including both sides of transfers.
+- `Future<IncomeSummary> income(DateTime from, DateTime to, {int? accountId, int? categoryId})` shares the category summary query with `spending`. `IncomeSummary` aliases `SpendingSummary`.
+- `Future<AccountMonth> accountMonth(int accountId, DateTime month)` totals the account's movements in its own currency and excludes opening balances.
+- `watchEntryRows`, `watchEntryTotals`, `watchEntryDistinct`, `watchAccountMonth` and `watchIncome` use LedgerService's existing refresh stream.
+- `get_entries` uses the shared rows and totals queries. It adds `net` and `missing_currencies` to its existing response fields and keeps incomplete converted totals null.
+- [x] Tests: capture legacy totals before the refactor. Cover filtering and literal notes, stable paging, transfer legs, archived rows, rates and rounding, distinct counts, ID selection, category and account-month summaries, watch updates and agent response compatibility.
+- [x] Commit `feat: ledger queries for history`.
 
 ### Task 3: Account history screen
 

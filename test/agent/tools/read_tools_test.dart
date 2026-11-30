@@ -391,7 +391,10 @@ void main() {
 
         final all = await read('get_entries', {'limit': 1});
         expect(all['entries'], hasLength(1));
-        expect(all['totals'], {
+        final legacyTotals = Map.of(all['totals'] as Map)
+          ..remove('net')
+          ..remove('missing_currencies');
+        expect(legacyTotals, {
           'count': 15,
           'money_out': {
             'by_currency': {

@@ -1,4 +1,3 @@
-import 'package:decimal/decimal.dart';
 import 'package:drift/drift.dart';
 
 import '../../../core/money/convert.dart';
@@ -12,7 +11,6 @@ import 'tool_spec.dart';
 
 const _id = {'type': 'integer'};
 const _string = {'type': 'string'};
-const _kinds = {'expense', 'income', 'transfer'};
 
 void registerReadTools(
   ToolRegistry registry,
@@ -83,7 +81,8 @@ void registerReadTools(
         'ones: money out and money in, each per currency and converted to '
         'the main currency, plus the matching count. Without an account '
         'filter, transfers between accounts count as neither. Use these '
-        'totals when Rao asks how much; never add amounts up yourself.',
+        'totals when Rao asks how much; never add amounts up yourself. '
+        'net is money in minus money out, null when a rate is missing.',
     tools.entries,
     properties: {
       'category_id': {..._id, 'description': 'Entry category ID.'},
@@ -93,7 +92,7 @@ void registerReadTools(
       },
       'kind': {
         ..._string,
-        'enum': _kinds.toList(),
+        'enum': [for (final kind in EntryKind.values) kind.name],
         'description': 'Entry kind.',
       },
       'from': {
@@ -288,8 +287,9 @@ class _ReadTools {
     if (start != null && end != null && !start.isBefore(end)) {
       return const ToolError('invalid_date', 'From must be on or before to.');
     }
-    final kind = args['kind'];
-    if (kind != null && !_kinds.contains(kind)) {
+    final rawKind = args['kind'];
+    final kind = EntryKind.values.asNameMap()[rawKind];
+    if (rawKind != null && kind == null) {
       return const ToolError(
         'invalid_kind',
         'Use expense, income or transfer for kind.',
@@ -311,107 +311,54 @@ class _ReadTools {
     return db.transaction(() async {
       final error = await _checkIds(accountId, categoryId);
       if (error != null) return error;
-      final matching = await ledger.entries(
+      final filter = EntryFilter(
         accountId: accountId,
         categoryId: categoryId,
-        kind: kind as String?,
+        kind: kind,
         from: start,
         to: end,
         noteContains: note as String?,
       );
-      final totals = await _entryTotals(matching, accountId);
-      final rows = matching.take(limit.clamp(1, 20)).toList();
-      if (rows.isEmpty) return ToolOk({'entries': const [], 'totals': totals});
-      final accounts = {
-        for (final a
-            in await (db.select(db.accounts)..where(
-                  (a) => a.id.isIn({
-                    for (final row in rows) ...[
-                      row.accountId,
-                      ?row.toAccountId,
-                    ],
-                  }),
-                ))
-                .get())
-          a.id: a.name,
-      };
-      final categories = {
-        for (final c
-            in await (db.select(db.categories)..where(
-                  (c) => c.id.isIn({for (final row in rows) ?row.categoryId}),
-                ))
-                .get())
-          c.id: c.name,
-      };
+      final rows = await ledger.entryRows(filter, limit: limit.clamp(1, 20));
+      final totals = await ledger.entryTotals(filter);
+      final net = totals.net;
       return ToolOk({
-        'entries': [
-          for (final row in rows)
-            {
-              'id': row.id,
-              'kind': row.kind,
-              'at': row.occurredAt.toLocal().toIso8601String(),
-              'account': accounts[row.accountId],
-              if (row.kind == 'transfer')
-                'to_account': accounts[row.toAccountId],
-              if (row.toAmountMinor case final minor?)
-                if (row.toCurrency case final currency?)
-                  'received': moneyJson(Money(minor, currency)),
-              'category': categories[row.categoryId],
-              'amount': moneyJson(Money(row.amountMinor, row.currency)),
-              'note': row.note,
-            },
-        ],
-        'totals': totals,
+        'entries': [for (final row in rows) _entryJson(row)],
+        'totals': {
+          'count': totals.count,
+          'money_out': _sideJson(totals.moneyOut),
+          'money_in': _sideJson(totals.moneyIn),
+          'net': net == null ? null : moneyJson(net),
+          'missing_currencies': totals.missingCurrencies,
+        },
       });
     });
   }
 
-  /// Totals over every matching entry. Each entry converts at its own
-  /// snapshot day, the same way get_spending does.
-  Future<Map<String, Object?>> _entryTotals(
-    List<Transaction> rows,
-    int? accountId,
-  ) async {
-    final main = await ledger.mainCurrency();
-    final rates = <(String, String), Decimal?>{};
-    Future<Money?> toMain(Money amount, String? day) async {
-      if (amount.currency == main) return amount;
-      if (day == null) return null;
-      final key = (amount.currency, day);
-      if (!rates.containsKey(key)) {
-        rates[key] = await fx.rateForDay(amount.currency, main, day);
-      }
-      final rate = rates[key];
-      return rate == null ? null : convert(amount, rate, main);
-    }
-
-    final out = _Total(main);
-    final into = _Total(main);
-    for (final row in rows) {
-      final sent = Money(row.amountMinor, row.currency);
-      switch (row.kind) {
-        case 'expense':
-          out.add(sent, await toMain(sent, row.fxDay));
-        case 'income':
-          into.add(sent, await toMain(sent, row.fxDay));
-        case 'transfer' when accountId != null:
-          if (row.accountId == accountId) {
-            out.add(sent, await toMain(sent, row.fxDay));
-          }
-          if (row.toAccountId == accountId) {
-            final received = row.toAmountMinor != null && row.toCurrency != null
-                ? Money(row.toAmountMinor!, row.toCurrency!)
-                : sent;
-            into.add(received, await toMain(received, row.fxDay));
-          }
-      }
-    }
+  Map<String, Object?> _entryJson(EntryRow entry) {
+    final row = entry.transaction;
     return {
-      'count': rows.length,
-      'money_out': out.toJson(),
-      'money_in': into.toJson(),
+      'id': row.id,
+      'kind': row.kind,
+      'at': row.occurredAt.toLocal().toIso8601String(),
+      'account': entry.accountName,
+      if (row.kind == 'transfer') 'to_account': entry.toAccountName,
+      if (row.toAmountMinor case final minor?)
+        if (row.toCurrency case final currency?)
+          'received': moneyJson(Money(minor, currency)),
+      'category': entry.categoryName,
+      'amount': moneyJson(Money(row.amountMinor, row.currency)),
+      'note': row.note,
     };
   }
+
+  Map<String, Object?> _sideJson(SideTotal side) => {
+    'by_currency': side.byCurrency.map(
+      (code, amount) => MapEntry(code, moneyJson(amount)),
+    ),
+    'total': side.complete ? moneyJson(side.convertedSum) : null,
+    'rates_missing': !side.complete,
+  };
 
   Future<ToolResult> exchangeRate(Map<String, Object?> args) async {
     final from = currencyArg(args, 'from');
@@ -486,36 +433,6 @@ class _ReadTools {
       });
     });
   }
-}
-
-class _Total {
-  _Total(this.main);
-
-  final String main;
-  final byCurrency = <String, Money>{};
-  var converted = 0;
-  var ratesMissing = false;
-
-  void add(Money amount, Money? inMain) {
-    byCurrency.update(
-      amount.currency,
-      (sum) => sum + amount,
-      ifAbsent: () => amount,
-    );
-    if (inMain == null) {
-      ratesMissing = true;
-    } else {
-      converted += inMain.minor;
-    }
-  }
-
-  Map<String, Object?> toJson() => {
-    'by_currency': byCurrency.map(
-      (code, amount) => MapEntry(code, moneyJson(amount)),
-    ),
-    'total': ratesMissing ? null : moneyJson(Money(converted, main)),
-    'rates_missing': ratesMissing,
-  };
 }
 
 Object? _optionalId(Map<String, Object?> args, String name) =>
