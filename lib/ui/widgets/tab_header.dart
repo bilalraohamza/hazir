@@ -25,27 +25,30 @@ class TabHeader extends StatelessWidget {
       expandedHeight: _expandedHeight + bottomHeight,
       backgroundColor: colors.ground,
       bottom: pinnedBottom,
-      flexibleSpace: Padding(
-        padding: EdgeInsets.only(
-          top: MediaQuery.paddingOf(context).top,
-          bottom: bottomHeight,
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final expansion =
-                ((constraints.maxHeight - _compactHeight) /
-                        (_expandedHeight - _compactHeight))
-                    .clamp(0.0, 1.0);
-            return Container(
-              height: constraints.maxHeight,
-              padding: const EdgeInsetsDirectional.only(start: 18, end: 6),
-              foregroundDecoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    width: .7,
-                    color: colors.rule.withValues(alpha: 1 - expansion),
-                  ),
+      flexibleSpace: LayoutBuilder(
+        builder: (context, constraints) {
+          final topInset = MediaQuery.paddingOf(context).top;
+          final titleHeight = constraints.maxHeight - topInset - bottomHeight;
+          final expansion =
+              ((titleHeight - _compactHeight) /
+                      (_expandedHeight - _compactHeight))
+                  .clamp(0.0, 1.0);
+          return Container(
+            height: constraints.maxHeight,
+            foregroundDecoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  width: .7,
+                  color: colors.rule.withValues(alpha: 1 - expansion),
                 ),
+              ),
+            ),
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(
+                top: topInset,
+                bottom: bottomHeight,
+                start: 18,
+                end: 6,
               ),
               child: Row(
                 children: [
@@ -69,9 +72,9 @@ class TabHeader extends StatelessWidget {
                   const HeaderSettingsButton(),
                 ],
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }

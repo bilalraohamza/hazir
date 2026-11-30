@@ -95,6 +95,26 @@ void main() {
       position.jumpTo(position.maxScrollExtent);
       await tester.pumpAndSettle();
       expect(tester.getRect(month), pinnedMonth);
+      final colors = Theme.of(tester.element(title)).extension<AppColors>()!;
+      final rule = find.descendant(
+        of: find.byType(SliverAppBar),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).border ==
+                  Border(bottom: BorderSide(width: .7, color: colors.rule)),
+        ),
+      );
+      expect(rule, findsOneWidget);
+      expect(
+        tester.getBottomLeft(rule).dy,
+        tester.getBottomLeft(find.byType(AppBar)).dy,
+      );
+      expect(
+        tester.getBottomLeft(rule).dy - .7,
+        greaterThan(pinnedMonth.bottom),
+      );
       expect(find.byTooltip('Previous month').hitTestable(), findsOneWidget);
       await tap(tester, find.byTooltip('Previous month'));
       expect(find.text('October 2026'), findsOneWidget);
