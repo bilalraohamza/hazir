@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>All entries, selecting</title>
+</head>
+<body>
+<style>
+body{margin:0}
+@font-face{font-family:'Bricolage Grotesque';src:url('../../../assets/fonts/BricolageGrotesque-Variable.ttf')}
+@font-face{font-family:'Instrument Sans';src:url('../../../assets/fonts/InstrumentSans-Variable.ttf')}
+
+.num{font-family:'Bricolage Grotesque',sans-serif;font-variation-settings:'wdth' 80;font-feature-settings:'tnum'}
+button{font:inherit;cursor:pointer}
+input::placeholder{color:#8C9A92}
+@font-face{font-family:'PhD';src:url('../../../packages/phosphor_flutter/lib/fonts/Phosphor-Duotone.ttf') format('truetype')}
+@font-face{font-family:'PhR';src:url('../../../packages/phosphor_flutter/lib/fonts/Phosphor.ttf') format('truetype')}
+.dt{position:relative;display:inline-block;width:24px;height:24px;flex-shrink:0;font-family:'PhD';font-size:24px;line-height:1}
+.dt i{position:absolute;left:0;top:0;font-style:normal}
+.dt i:first-child{opacity:.2}
+.pr{font-family:'PhR';line-height:1;font-style:normal}
+</style>
+<div style="width:390px;min-height:800px;box-sizing:border-box;position:relative;background:#0E1613;color:#E6ECE7;font-family:'Instrument Sans',sans-serif;font-size:15px;line-height:1.45">
+<div style="display:flex;align-items:center;gap:4px;padding:16px 18px 4px">
+<button aria-label="Cancel selection" style="width:44px;height:44px;margin-left:-12px;border:0;background:none;color:#E6ECE7;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:20px">&#xe4f6;</i></button>
+<h1 style="margin:0;flex:1;font-size:22px;font-weight:500">3 selected</h1><button style="height:44px;padding:0 6px;border:0;background:none;color:#E6ECE7;font-size:15px">Select all</button></div>
+<div style="padding:4px 18px 0;display:flex;flex-direction:column;gap:10px">
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:#17221D;border:0.7px solid #28352F;border-radius:14px;padding:10px 0">
+<div style="padding:0 14px"><div style="font-size:12.5px;color:#8C9A92">In</div><span class="num" style="font-size:18px;font-weight:500;color:#7FD1A0">+¥3,140<span style="font-size:12px"></span></span></div>
+<div style="padding:0 14px;border-left:0.7px solid #28352F"><div style="font-size:12.5px;color:#8C9A92">Out</div><span class="num" style="font-size:18px;font-weight:500;color:#F09595">−¥2,468<span style="font-size:12px"></span></span></div>
+<div style="padding:0 14px;border-left:0.7px solid #28352F"><div style="font-size:12.5px;color:#8C9A92">Net</div><span class="num" style="font-size:18px;font-weight:500;color:#E6ECE7">+¥672<span style="font-size:12px"></span></span></div>
+</div>
+<div>
+<div style="font-size:12.5px;color:#8C9A92;padding:16px 0 2px">Today</div>
+<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:0.7px solid #28352F"><span role="checkbox" aria-checked="true" style="width:24px;display:flex;justify-content:center"><span style="width:22px;height:22px;border-radius:11px;background:#E8B83A;color:#15201B;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe182;</i></span></span><span class="dt" aria-hidden="true" style="color:#8C9A92"><i>&#xe262;</i><i>&#xe263;</i></span>
+<div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500">Lunch</div><div style="font-size:13px;color:#8C9A92">Food</div></div>
+<span class="num" style="font-size:16px;font-weight:500;color:#F09595">−¥28<span style="font-size:11px">.00</span></span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:0.7px solid #28352F"><span role="checkbox" aria-checked="true" style="width:24px;display:flex;justify-content:center"><span style="width:22px;height:22px;border-radius:11px;background:#E8B83A;color:#15201B;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe182;</i></span></span><span class="dt" aria-hidden="true" style="color:#8C9A92"><i>&#xe1c2;</i><i>&#xe1c3;</i></span>
+<div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500">Coffee</div><div style="font-size:13px;color:#8C9A92">Coffee</div></div>
+<span class="num" style="font-size:16px;font-weight:500;color:#F09595">−¥18<span style="font-size:11px">.00</span></span></div>
+<div style="font-size:12.5px;color:#8C9A92;padding:16px 0 2px">Yesterday</div>
+<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:0.7px solid #28352F"><span role="checkbox" aria-checked="false" style="width:24px;display:flex;justify-content:center"><span style="width:20px;height:20px;border-radius:11px;border:1.5px solid #8C9A92"></span></span><span class="dt" aria-hidden="true" style="color:#8C9A92"><i>&#xe0a0;</i><i>&#xe0a1;</i></span>
+<div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500">Transfer</div><div style="font-size:13px;color:#8C9A92">To Alipay</div></div>
+<span class="num" style="font-size:16px;font-weight:500;color:#E6ECE7">−¥500<span style="font-size:11px">.00</span></span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:0.7px solid #28352F"><span role="checkbox" aria-checked="false" style="width:24px;display:flex;justify-content:center"><span style="width:20px;height:20px;border-radius:11px;border:1.5px solid #8C9A92"></span></span><span class="dt" aria-hidden="true" style="color:#8C9A92"><i>&#xe08a;</i><i>&#xe08b;</i></span>
+<div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500">Soomro repay</div><div style="font-size:13px;color:#8C9A92">Refund</div></div>
+<span class="num" style="font-size:16px;font-weight:500;color:#7FD1A0">+¥140<span style="font-size:11px">.00</span></span></div>
+<div style="font-size:12.5px;color:#8C9A92;padding:16px 0 2px">Mon 23 Nov</div>
+<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:0.7px solid #28352F"><span role="checkbox" aria-checked="true" style="width:24px;display:flex;justify-content:center"><span style="width:22px;height:22px;border-radius:11px;background:#E8B83A;color:#15201B;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe182;</i></span></span><span class="dt" aria-hidden="true" style="color:#8C9A92"><i>&#xe41e;</i><i>&#xe41f;</i></span>
+<div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500">Groceries</div><div style="font-size:13px;color:#8C9A92">Shopping</div></div>
+<span class="num" style="font-size:16px;font-weight:500;color:#F09595">−¥82<span style="font-size:11px">.00</span></span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:0.7px solid #28352F"><span role="checkbox" aria-checked="false" style="width:24px;display:flex;justify-content:center"><span style="width:20px;height:20px;border-radius:11px;border:1.5px solid #8C9A92"></span></span><span class="dt" aria-hidden="true" style="color:#8C9A92"><i>&#xe62c;</i><i>&#xe62d;</i></span>
+<div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500">Stipend</div><div style="font-size:13px;color:#8C9A92">Stipend</div></div>
+<span class="num" style="font-size:16px;font-weight:500;color:#7FD1A0">+¥3,000<span style="font-size:11px">.00</span></span></div>
+</div>
+</div>
+<div style="position:absolute;left:0;right:0;bottom:0;background:#17221D;border-top:0.7px solid #28352F;padding:12px 18px 18px;display:flex;align-items:center;gap:12px">
+<div style="flex:1"><div style="font-size:14px;font-weight:500">3 entries</div><div style="font-size:13px;color:#8C9A92">Total −¥128.00</div></div>
+<button style="height:44px;padding:0 18px;border:0;border-radius:22px;background:#A32D2D;color:#FFFFFF;font-size:15px;font-weight:600">Delete 3 entries</button>
+</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cash flow, scrolled</title>
+</head>
+<body>
+<style>
+body{margin:0}
+@font-face{font-family:'Bricolage Grotesque';src:url('../../../assets/fonts/BricolageGrotesque-Variable.ttf')}
+@font-face{font-family:'Instrument Sans';src:url('../../../assets/fonts/InstrumentSans-Variable.ttf')}
+
+.num{font-family:'Bricolage Grotesque',sans-serif;font-variation-settings:'wdth' 80;font-feature-settings:'tnum'}
+button{font:inherit;cursor:pointer}
+input::placeholder{color:#5E6B64}
+@font-face{font-family:'PhD';src:url('../../../packages/phosphor_flutter/lib/fonts/Phosphor-Duotone.ttf') format('truetype')}
+@font-face{font-family:'PhR';src:url('../../../packages/phosphor_flutter/lib/fonts/Phosphor.ttf') format('truetype')}
+.dt{position:relative;display:inline-block;width:24px;height:24px;flex-shrink:0;font-family:'PhD';font-size:24px;line-height:1}
+.dt i{position:absolute;left:0;top:0;font-style:normal}
+.dt i:first-child{opacity:.2}
+.pr{font-family:'PhR';line-height:1;font-style:normal}
+</style>
+<div style="width:390px;min-height:700px;box-sizing:border-box;position:relative;background:#EEF1EC;color:#15201B;font-family:'Instrument Sans',sans-serif;font-size:15px;line-height:1.45">
+<div style="display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 10px 0 18px;background:#EEF1EC;border-bottom:0.7px solid #D5DCD6">
+<h1 style="margin:0;font-size:19px;font-weight:600">Cash flow</h1><button aria-label="Settings" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:20px">&#xe272;</i></button></div>
+<div style="padding:8px 18px 0;background:#EEF1EC;border-bottom:0.7px solid #D5DCD6"><div role="tablist" style="display:flex;gap:2px;padding:3px;border-radius:12px;background:#FFFFFF;border:0.7px solid #D5DCD6"><button style="flex:1;height:40px;border:0;border-radius:10px;font-size:14px;background:#E8B83A;color:#15201B;font-weight:600">Spending</button><button style="flex:1;height:40px;border:0;border-radius:10px;font-size:14px;background:none;color:#5E6B64">Income</button></div>
+<div style="display:flex;align-items:center;justify-content:space-between;margin:0 -12px">
+<button aria-label="Previous month" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:20px">&#xe138;</i></button><span style="font-size:15px;font-weight:500">November 2026</span><button aria-label="Next month" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:20px">&#xe13a;</i></button></div>
+</div>
+<div style="padding:0 18px">
+<div style="display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:0.7px solid #D5DCD6"><span class="dt" aria-hidden="true" style="color:#5E6B64"><i>&#xe262;</i><i>&#xe263;</i></span>
+<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:baseline"><div><div style="font-size:15px;font-weight:500">Food</div><div style="font-size:13px;color:#5E6B64">18 entries</div></div><span class="num" style="font-size:16px;font-weight:500;color:#15201B">¥1,050<span style="font-size:11px">.00</span></span></div>
+<div style="height:4px;border-radius:4px;background:#D5DCD6;margin-top:8px"><div style="width:46%;height:4px;border-radius:4px;background:#15201B;opacity:.7"></div></div></div>
+<span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:0.7px solid #D5DCD6"><span class="dt" aria-hidden="true" style="color:#5E6B64"><i>&#xe2c2;</i><i>&#xe2c3;</i></span>
+<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:baseline"><div><div style="font-size:15px;font-weight:500">Housing</div><div style="font-size:13px;color:#5E6B64">1 entry</div></div><span class="num" style="font-size:16px;font-weight:500;color:#15201B">¥500<span style="font-size:11px">.00</span></span></div>
+<div style="height:4px;border-radius:4px;background:#D5DCD6;margin-top:8px"><div style="width:22%;height:4px;border-radius:4px;background:#15201B;opacity:.7"></div></div></div>
+<span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:0.7px solid #D5DCD6"><span class="dt" aria-hidden="true" style="color:#5E6B64"><i>&#xe106;</i><i>&#xe107;</i></span>
+<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:baseline"><div><div style="font-size:15px;font-weight:500">Transport</div><div style="font-size:13px;color:#5E6B64">9 entries</div></div><span class="num" style="font-size:16px;font-weight:500;color:#15201B">¥310<span style="font-size:11px">.00</span></span></div>
+<div style="height:4px;border-radius:4px;background:#D5DCD6;margin-top:8px"><div style="width:14%;height:4px;border-radius:4px;background:#15201B;opacity:.7"></div></div></div>
+<span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:0.7px solid #D5DCD6"><span class="dt" aria-hidden="true" style="color:#5E6B64"><i>&#xe41e;</i><i>&#xe41f;</i></span>
+<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:baseline"><div><div style="font-size:15px;font-weight:500">Shopping</div><div style="font-size:13px;color:#5E6B64">4 entries</div></div><span class="num" style="font-size:16px;font-weight:500;color:#15201B">¥268<span style="font-size:11px">.00</span></span></div>
+<div style="height:4px;border-radius:4px;background:#D5DCD6;margin-top:8px"><div style="width:12%;height:4px;border-radius:4px;background:#15201B;opacity:.7"></div></div></div>
+<span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></div>
+<div style="display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:0.7px solid #D5DCD6"><span class="dt" aria-hidden="true" style="color:#5E6B64"><i>&#xe1c2;</i><i>&#xe1c3;</i></span>
+<div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;align-items:baseline"><div><div style="font-size:15px;font-weight:500">Coffee</div><div style="font-size:13px;color:#5E6B64">6 entries</div></div><span class="num" style="font-size:16px;font-weight:500;color:#15201B">¥108<span style="font-size:11px">.00</span></span></div>
+<div style="height:4px;border-radius:4px;background:#D5DCD6;margin-top:8px"><div style="width:5%;height:4px;border-radius:4px;background:#15201B;opacity:.7"></div></div></div>
+<span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></div>
+</div>
+<button aria-label="Add entry" style="position:absolute;right:18px;bottom:22px;width:56px;height:56px;border:0;border-radius:18px;background:#E8B83A;color:#15201B;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:24px">&#xe3d4;</i></button>
+</div>
+</body>
+</html>

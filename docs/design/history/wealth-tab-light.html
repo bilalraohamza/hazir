@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wealth, opened</title>
+</head>
+<body>
+<style>
+body{margin:0}
+@font-face{font-family:'Bricolage Grotesque';src:url('../../../assets/fonts/BricolageGrotesque-Variable.ttf')}
+@font-face{font-family:'Instrument Sans';src:url('../../../assets/fonts/InstrumentSans-Variable.ttf')}
+
+.num{font-family:'Bricolage Grotesque',sans-serif;font-variation-settings:'wdth' 80;font-feature-settings:'tnum'}
+button{font:inherit;cursor:pointer}
+input::placeholder{color:#5E6B64}
+@font-face{font-family:'PhD';src:url('../../../packages/phosphor_flutter/lib/fonts/Phosphor-Duotone.ttf') format('truetype')}
+@font-face{font-family:'PhR';src:url('../../../packages/phosphor_flutter/lib/fonts/Phosphor.ttf') format('truetype')}
+.dt{position:relative;display:inline-block;width:24px;height:24px;flex-shrink:0;font-family:'PhD';font-size:24px;line-height:1}
+.dt i{position:absolute;left:0;top:0;font-style:normal}
+.dt i:first-child{opacity:.2}
+.pr{font-family:'PhR';line-height:1;font-style:normal}
+</style>
+<div style="width:390px;min-height:1080px;box-sizing:border-box;position:relative;background:#EEF1EC;color:#15201B;font-family:'Instrument Sans',sans-serif;font-size:15px;line-height:1.45">
+<div style="display:flex;align-items:center;justify-content:space-between;padding:20px 18px 6px">
+<h1 style="margin:0;font-size:30px;font-weight:500;letter-spacing:-0.3px">Wealth</h1><button aria-label="Settings" style="width:44px;height:44px;border:0;background:none;color:#5E6B64;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:20px">&#xe272;</i></button></div>
+<div style="padding:0 18px">
+<div style="font-size:14px;color:#5E6B64">Everything you have, in yuan</div>
+<div class="num" style="font-size:44px;font-weight:600;line-height:1.1;margin-bottom:16px">¥2,733<span style="font-size:26px">.00</span></div>
+<div role="tablist" style="display:flex;gap:2px;padding:3px;border-radius:12px;background:#FFFFFF;border:0.7px solid #D5DCD6"><button style="flex:1;height:40px;border:0;border-radius:10px;font-size:14px;background:#E8B83A;color:#15201B;font-weight:600">Combined</button><button style="flex:1;height:40px;border:0;border-radius:10px;font-size:14px;background:none;color:#5E6B64">By currency</button></div>
+<div style="display:flex;justify-content:space-between;align-items:baseline;padding:22px 0 8px;border-bottom:0.7px solid #D5DCD6"><span style="font-size:16px;color:#C8463A">Yuan</span><span class="num" style="font-size:17px;font-weight:500;color:#15201B">¥1,372<span style="font-size:11px">.00</span></span></div>
+<a href="#" style="display:flex;align-items:center;justify-content:space-between;height:56px;border-bottom:0.7px solid #D5DCD6;color:#15201B;text-decoration:none"><span style="font-size:16px">WeChat</span><span style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:17px;font-weight:500;color:#15201B">¥672<span style="font-size:11px">.00</span></span><span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></span></a>
+<a href="#" style="display:flex;align-items:center;justify-content:space-between;height:56px;border-bottom:0.7px solid #D5DCD6;color:#15201B;text-decoration:none"><span style="font-size:16px">Alipay</span><span style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:17px;font-weight:500;color:#15201B">¥400<span style="font-size:11px">.00</span></span><span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></span></a>
+<a href="#" style="display:flex;align-items:center;justify-content:space-between;height:56px;border-bottom:0.7px solid #D5DCD6;color:#15201B;text-decoration:none"><span style="font-size:16px">Bank card</span><span style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:17px;font-weight:500;color:#15201B">¥300<span style="font-size:11px">.00</span></span><span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></span></a>
+<a href="#" style="display:flex;align-items:center;justify-content:space-between;height:56px;border-bottom:0.7px solid #D5DCD6;color:#15201B;text-decoration:none"><span style="font-size:16px">Cash (CNY)</span><span style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:17px;font-weight:500;color:#15201B">¥0<span style="font-size:11px">.00</span></span><span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></span></a>
+<div style="display:flex;justify-content:space-between;align-items:baseline;padding:22px 0 8px;border-bottom:0.7px solid #D5DCD6"><span style="font-size:16px;color:#2F8F5B">Rupees</span><span class="num" style="font-size:17px;font-weight:500;color:#15201B">Rs51,268<span style="font-size:11px">.00</span></span></div>
+<a href="#" style="display:flex;align-items:center;justify-content:space-between;height:56px;border-bottom:0.7px solid #D5DCD6;color:#15201B;text-decoration:none"><span style="font-size:16px">Pakistani bank</span><span style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:17px;font-weight:500;color:#15201B">Rs45,000<span style="font-size:11px">.00</span></span><span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></span></a>
+<a href="#" style="display:flex;align-items:center;justify-content:space-between;height:56px;border-bottom:0.7px solid #D5DCD6;color:#15201B;text-decoration:none"><span style="font-size:16px">Cash (PKR)</span><span style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:17px;font-weight:500;color:#15201B">Rs3,268<span style="font-size:11px">.00</span></span><span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></span></a>
+<a href="#" style="display:flex;align-items:center;justify-content:space-between;height:56px;border-bottom:0.7px solid #D5DCD6;color:#15201B;text-decoration:none"><span style="font-size:16px">JazzCash</span><span style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:17px;font-weight:500;color:#15201B">Rs3,000<span style="font-size:11px">.00</span></span><span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></span></a>
+<div style="display:flex;justify-content:space-between;align-items:baseline;padding:22px 0 8px;border-bottom:0.7px solid #D5DCD6"><span style="font-size:16px;color:#5F8696">Dollars</span><span class="num" style="font-size:17px;font-weight:500;color:#15201B">$100<span style="font-size:11px">.00</span></span></div>
+<a href="#" style="display:flex;align-items:center;justify-content:space-between;height:56px;border-bottom:0.7px solid #D5DCD6;color:#15201B;text-decoration:none"><span style="font-size:16px">USD account</span><span style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:17px;font-weight:500;color:#15201B">$100<span style="font-size:11px">.00</span></span><span style="color:#5E6B64"><i class="pr" aria-hidden="true" style="font-size:14px">&#xe13a;</i></span></span></a>
+<div style="display:flex;align-items:center;gap:12px;height:56px;color:#5E6B64;border-bottom:0.7px solid #D5DCD6"><i class="pr" aria-hidden="true" style="font-size:18px">&#xe3d4;</i><span style="font-size:16px">Add account</span></div>
+</div>
+<button aria-label="Add entry" style="position:absolute;right:18px;bottom:22px;width:56px;height:56px;border:0;border-radius:18px;background:#E8B83A;color:#15201B;display:flex;align-items:center;justify-content:center"><i class="pr" aria-hidden="true" style="font-size:24px">&#xe3d4;</i></button>
+</div>
+</body>
+</html>
