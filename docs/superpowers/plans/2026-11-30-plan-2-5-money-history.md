@@ -111,3 +111,48 @@
 - Update the design document: tab names (Chat, Wealth, Cash flow, Goals, Upcoming), the header rule, the color rule above, money history.
 - Build the signed release split APKs. Rao installs and checks: tap WeChat in Wealth, switch months, Cash flow Income view, All entries with an account filter, select three entries and delete then Undo, collapsing headers in light and dark.
 - [ ] Commit `docs: plan 2.5 complete`.
+
+## Decisions from the understanding check (2026-11-30)
+
+These answers are part of the plan. Where they differ from a task above, these win.
+
+### Task order
+1. Task 1 builds the generic header with a `pinnedBottom` slot and pins the existing month row on Spending; its tests use that. Task 4 adds the Spending | Income switch to the pinned slot and tests it. Task 5 adds the "All entries" row to Cash flow (Task 4 doesn't), so no task links to a route that doesn't exist yet.
+
+### Header and scaffold (Task 1)
+2. Adapt `AddEntryScaffold` to take a sliver header instead of a fixed `PreferredSizeWidget`, keeping its add-button clearance, hide-on-scroll behaviour and reduced-motion handling. A screen whose content doesn't scroll (the Goals and Upcoming placeholders) simply never collapses; no special case.
+3. Wealth keeps all of its current content (headline without decimals, currency share bar, converted subtotals, rate attribution). Task 1 only changes the header and moves "Everything you have, in <currency>" under the title, above the total. The mockup's other differences on Wealth are not changes.
+
+### Totals and missing rates (Task 2)
+4. `EntryTotals` keeps per-currency amounts always. For the main-currency figures it has a `convertedSum` (the part that converts), a `complete` flag and `missingCurrencies`. `net` is set only when both sides are complete, otherwise null. The UI shows the converted sum with a muted note such as "Not counted: PKR, no rate".
+5. `get_entries` keeps its current fields and meaning (`total: null` with `rates_missing: true` when a side is incomplete), so the agent contract doesn't change. Add `net` (null unless complete) and `missing_currencies`; don't send the partial sum to the agent, because it could quote it as the full total.
+
+### Amounts and transfers (Tasks 2, 3, 5)
+6. Account history's Money in and Money out boxes are in the account's own currency (no conversion needed).
+7. In unfiltered All entries, a transfer row has the title "Transfer", the meta "WeChat to Alipay", the sent amount on the right in ink, and for a cross-currency transfer the received amount under it in muted text ("received ¥122.00"), like the chat card. It stays out of In, Out and Net. With an account filter, it shows "To Alipay" or "From WeChat" and that account's own leg, signed and colored as money out or in.
+
+### Archived and missing accounts (Task 3)
+8. Archived accounts in Wealth: tapping the row opens their history read-only; Unarchive stays as the row's trailing action. In an archived account's history: no pencil, no add button, and tapping an entry shows a snackbar "Unarchive this account to edit its entries" instead of opening the editor.
+9. If the account is deleted or doesn't exist (for example opened by URL), pop if possible, otherwise go to `/wealth`.
+
+### Category details, filters and rows (Tasks 4, 5)
+10. Generalize `CategoryEntriesScreen` to handle income categories too, keeping the existing Spending interactions (swipe-to-delete with Undo) and its own converted line.
+11. "All entries" from Cash flow opens with only the month preset, from either view. Its row keeps the muted subtext "Spending, income and transfers".
+12. All entries rows open the entry editor (same archived-account rule as decision 8). The account and category pickers include archived items in a separate "Archived" group, only when they have matching entries.
+
+### Full-result behaviour and selection (Tasks 5, 6)
+13. Whether rows show the account name is decided from the complete filtered result (a distinct-account count query), not the loaded page. Same for the category rule.
+14. Add `entryTotalsForIds(List<int> ids)` for the selection footer.
+15. "Select all" captures the ids matching the filters at the moment it is tapped.
+16. If any selected id no longer exists when deleting, nothing is deleted: show "Some entries changed. Nothing was deleted." and refresh the list and selection. Same all-or-nothing rule as single delete.
+17. In select mode, the search field, the type switch, the filter chips and the add button are hidden; the totals card for the current filters stays at the top; the footer shows the selected count and the selected total.
+
+### Router and colors (Tasks 4, 7)
+18. Tab paths become explicit constants (`/chat`, `/wealth`, `/cashflow`, `/goals`, `/upcoming`), not built from labels. `/spending` redirects to `/cashflow`.
+19. Colors: the Income view's headline and category amounts stay ink, like the Spending view and the mockup. `gain` is for money-in rows and the In and Money in totals in history lists; `warning` for money-out rows and the Out and Money out totals; transfers ink. The design document wording is updated in Task 7, as planned.
+20. The month row keeps today's rule: Next is disabled in the current month.
+
+### Mockup details
+21. Account history includes the muted "Balance" label above the balance. Transfer rows follow decision 7, not the mockup's "Transfer to Alipay" title. A row never repeats the category in the meta line when it is already the title.
+22. All entries gets the shared add button. It prefills from the filters: the account if exactly one is filtered; the kind from the type switch (Spending is expense, Income is income, Transfers is transfer, All is expense); the category if exactly one is filtered and it matches that kind.
+23. Scrolled tabs keep today's behaviour: the add button hides while scrolling down and returns on scrolling up, and the bottom navigation stays.
