@@ -87,7 +87,7 @@ void main() {
         ),
       );
       await open(tester);
-      await tap(tester, find.text('Spending'));
+      await tap(tester, find.text('Cash flow').last);
       final spending = key('spending-total');
       expect(tester.widget<AmountText>(spending).m.currency, 'CNY');
       await tap(tester, find.byTooltip('Settings'));
@@ -167,7 +167,7 @@ void main() {
       await tester.tapAt(const Offset(20, 80));
       await tester.pumpAndSettle();
       await tap(tester, find.byTooltip('Close'));
-      await tap(tester, find.text('Spending'));
+      await tap(tester, find.text('Cash flow').last);
       expect(find.text('Food'), findsOneWidget);
       expect(
         tester.widget<AmountText>(key('spending-total')).m,
@@ -255,7 +255,7 @@ void main() {
       expect(key('category-1'), findsOneWidget);
       await tap(tester, find.byTooltip('Back'));
       await tap(tester, find.byTooltip('Back'));
-      await tap(tester, find.text('Spending'));
+      await tap(tester, find.text('Cash flow').last);
       expect(find.text('Food'), findsOneWidget);
       expect(find.text('Groceries'), findsNothing);
     },

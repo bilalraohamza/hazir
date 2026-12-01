@@ -1,3 +1,4 @@
+import 'package:budget_app/features/accounts/account_service.dart';
 import 'package:budget_app/features/entry/entry_form_screen.dart';
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/features/fx/fx_service.dart';
@@ -78,7 +79,8 @@ void main() {
         }
       });
       await show(tester, brightness: brightness);
-      final title = find.text('Spending');
+      final title = find.text('Cash flow');
+      final toggle = find.widgetWithText(TextButton, 'Income');
       final month = find.text('November 2026');
       expect(tester.widget<Text>(title).style!.fontSize, 30);
       final position = tester
@@ -95,6 +97,8 @@ void main() {
       position.jumpTo(position.maxScrollExtent);
       await tester.pumpAndSettle();
       expect(tester.getRect(month), pinnedMonth);
+      expect(tester.getBottomRight(toggle).dy, lessThan(pinnedMonth.top));
+      expect(toggle.hitTestable(), findsOneWidget);
       final colors = Theme.of(tester.element(title)).extension<AppColors>()!;
       final rule = find.descendant(
         of: find.byType(SliverAppBar),
@@ -353,4 +357,199 @@ void main() {
       expect(find.text('Undo'), findsNothing);
     },
   );
+  Future<int> income(
+    int minor, {
+    int account = 1,
+    int category = 13,
+    String currency = 'CNY',
+    String? note,
+  }) => ledger.addIncome(
+    accountId: account,
+    categoryId: category,
+    amount: Money(minor, currency),
+    at: november,
+    note: note,
+  );
+
+  final incomeTab = find.widgetWithText(TextButton, 'Income');
+  final spendingTab = find.widgetWithText(TextButton, 'Spending');
+  final incomeTotal = find.byKey(const Key('income-total'));
+
+  testWidgets(
+    'Cash flow shares its month and Income matches the ledger summary',
+    (tester) async {
+      await tester.runAsync(() async {
+        await AccountService(fixture.db)
+            .setOpeningBalance(1, const Money(50000, 'CNY'));
+        await expense(2700);
+        await income(3000);
+        await income(1200, category: 17);
+        await ledger.addTransfer(
+          fromAccountId: 1,
+          toAccountId: 2,
+          amount: const Money(700, 'CNY'),
+          at: november,
+        );
+      });
+      await show(tester, today: december);
+      await tap(tester, find.byTooltip('Previous month'));
+      expect(total(tester), const Money(2700, 'CNY'));
+      await tap(tester, incomeTab);
+      expect(find.text('November 2026'), findsOneWidget);
+      expect(find.text('Earned in November'), findsOneWidget);
+      final summary = (await tester.runAsync(
+        () => ledger.income(DateTime(2026, 11), DateTime(2026, 12)),
+      ))!;
+      expect(tester.widget<AmountText>(incomeTotal).m, summary.total);
+      expect(summary.total, const Money(4200, 'CNY'));
+      for (final category in summary.categories) {
+        final item = find.byKey(
+          ValueKey('income-category-${category.category.id}'),
+        );
+        expect(
+          tester
+              .widget<AmountText>(
+                find.descendant(of: item, matching: find.byType(AmountText)),
+              )
+              .m,
+          category.total,
+        );
+      }
+      expect(
+        find.text(
+          'Transfers between your own accounts and opening balances are never counted as income.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('All entries'), findsNothing);
+      await tap(tester, spendingTab);
+      expect(find.text('November 2026'), findsOneWidget);
+      expect(total(tester), const Money(2700, 'CNY'));
+      await tap(tester, find.byTooltip('Next month'));
+      await tap(tester, incomeTab);
+      expect(find.text('December 2026'), findsOneWidget);
+      expect(find.text('No income recorded in December 2026.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Income empty-state and floating Add prefill the kind and selected date',
+    (tester) async {
+      await show(tester, today: december);
+      await tap(tester, incomeTab);
+      for (final (month, date) in [
+        ('December 2026', december),
+        ('November 2026', DateTime(2026, 11, 30, 12)),
+      ]) {
+        expect(find.text('No income recorded in $month.'), findsOneWidget);
+        for (final add in [
+          find.text('Add income'),
+          find.byTooltip('Add entry'),
+        ]) {
+          await tap(tester, add);
+          final form = tester.widget<EntryFormScreen>(
+            find.byType(EntryFormScreen),
+          );
+          expect(form.initialKind, 'income');
+          expect(form.initialDate, date);
+          await tap(tester, find.byTooltip('Close'));
+        }
+        if (month == 'December 2026') {
+          await tap(tester, find.byTooltip('Previous month'));
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'Income retains unconverted rows and updates totals and detail after rates arrive',
+    (tester) async {
+      final entry = await tester.runAsync(
+        () => income(150000, account: 5, currency: 'PKR', note: 'Stipend'),
+      );
+      await show(tester);
+      await tap(tester, incomeTab);
+      final note = find.text(
+        '1 income entry is excluded from the total because its exchange rate is unavailable.',
+      );
+      expect(note, findsOneWidget);
+      expect(tester.widget<AmountText>(incomeTotal).m, const Money(0, 'CNY'));
+      expect(find.text('1 entry'), findsOneWidget);
+      expect(find.textContaining('No income recorded'), findsNothing);
+      await tap(tester, find.text('Scholarship/Stipend'));
+      expect(find.text('Stipend'), findsOneWidget);
+      expect(find.textContaining('≈'), findsNothing);
+      fixture.api.response.complete({
+        'CNY': Decimal.one,
+        'PKR': Decimal.fromInt(40),
+      });
+      await tester.runAsync(() => fx.refreshIfNeeded());
+      await tester.pumpAndSettle();
+      expect(find.text('≈ +¥37.50'), findsOneWidget);
+      final original = tester.widget<AmountText>(
+        find.byWidgetPredicate(
+          (w) => w is AmountText && w.m == const Money(150000, 'PKR'),
+        ),
+      );
+      expect(original.signed, isTrue);
+      await tap(tester, find.text('Stipend'));
+      final form = tester.widget<EntryFormScreen>(find.byType(EntryFormScreen));
+      expect(form.editTransactionId, entry);
+      await tester.enterText(find.byKey(const Key('Amount')), '2000');
+      await tap(tester, find.text('Save'));
+      expect(find.text('≈ +¥50.00'), findsOneWidget);
+      await tap(tester, find.byTooltip('Back'));
+      expect(note, findsNothing);
+      expect(
+        tester.widget<AmountText>(incomeTotal).m,
+        const Money(5000, 'CNY'),
+      );
+    },
+  );
+
+  for (final isIncome in [false, true]) {
+    testWidgets(
+      '${isIncome ? 'Income' : 'Spending'} locks archived edits and keeps swipe-to-delete and Undo',
+      (tester) async {
+        await tester.runAsync(() async {
+          if (isIncome) {
+            await income(1200, note: 'Archived entry');
+          } else {
+            await expense(1200, note: 'Archived entry');
+          }
+        });
+        await show(tester);
+        if (isIncome) await tap(tester, incomeTab);
+        await tap(tester, find.text(isIncome ? 'Scholarship/Stipend' : 'Food'));
+        await tester.runAsync(
+          () => AccountService(fixture.db).archiveAccount(1),
+        );
+        await tester.pumpAndSettle();
+        final row = find.text('Archived entry');
+        await tap(tester, row);
+        expect(find.byType(EntryFormScreen), findsNothing);
+        expect(
+          find.text('Unarchive this account to edit its entries'),
+          findsOneWidget,
+        );
+        await tester.drag(row, const Offset(-650, 0));
+        await tester.pumpAndSettle();
+        await tap(tester, find.text('Delete'));
+        expect(row, findsNothing);
+        await tap(tester, find.text('Undo'));
+        expect(row, findsOneWidget);
+        await tap(tester, find.byTooltip('Back'));
+        expect(
+          tester
+              .widget<AmountText>(
+                isIncome
+                    ? incomeTotal
+                    : find.byKey(const Key('spending-total')),
+              )
+              .m,
+          const Money(1200, 'CNY'),
+        );
+      },
+    );
+  }
 }

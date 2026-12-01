@@ -8,16 +8,30 @@ import '../../core/money/money.dart';
 import '../../ui/theme/app_colors.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/add_entry_button.dart';
+import '../../ui/widgets/brass_toggle.dart';
 import '../../ui/widgets/tab_header.dart';
 import '../../ui/widgets/category_icons.dart';
 import '../entry/entry_form_screen.dart';
 import '../ledger/ledger_service.dart';
 import 'category_entries_screen.dart';
 
-final _spendingProvider = StreamProvider.autoDispose
-    .family<List<CategorySpend>, DateTime>(
-      (ref, month) => ref.watch(ledgerServiceProvider).watchSpending(month),
-    );
+enum _CashFlowView {
+  spending('Spending', 'expense', 'Spent'),
+  income('Income', 'income', 'Earned');
+
+  const _CashFlowView(this.label, this.kind, this.headline);
+  final String label;
+  final String kind;
+  final String headline;
+}
+
+final _categorySummary = StreamProvider.autoDispose
+    .family<List<CategorySpend>, (_CashFlowView, DateTime)>((ref, query) {
+      final ledger = ref.watch(ledgerServiceProvider);
+      return query.$1 == _CashFlowView.income
+          ? ledger.watchIncome(query.$2)
+          : ledger.watchSpending(query.$2);
+    });
 
 class SpendingScreen extends ConsumerStatefulWidget {
   const SpendingScreen({super.key, this.clock});
@@ -31,6 +45,9 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
   DateTime get now => (widget.clock ?? DateTime.now)().toLocal();
   late DateTime month = DateUtils.dateOnly(DateTime(now.year, now.month));
 
+  _CashFlowView view = _CashFlowView.spending;
+  bool get isIncome => view == _CashFlowView.income;
+
   AppColors get colors => Theme.of(context).extension<AppColors>()!;
   TextTheme get text => Theme.of(context).textTheme;
   TextStyle get muted => text.bodyMedium!.copyWith(color: colors.muted);
@@ -40,7 +57,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
     setState(() => month = DateTime(month.year, month.month + delta));
   }
 
-  void addExpense() {
+  void addEntry() {
     final today = now;
     final currentMonth = DateTime(today.year, today.month);
     final date = month.isBefore(currentMonth)
@@ -48,7 +65,8 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
         : today;
     Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
-        builder: (_) => EntryFormScreen(initialDate: date),
+        builder: (_) =>
+            EntryFormScreen(initialKind: view.kind, initialDate: date),
       ),
     );
   }
@@ -57,64 +75,86 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
   Widget build(BuildContext context) {
     final today = now;
     final nextAllowed = month.isBefore(DateTime(today.year, today.month));
-    final spending = ref.watch(_spendingProvider(month));
+    final summary = ref.watch(_categorySummary((view, month)));
     final currency = ref.watch(mainCurrencyProvider);
 
-    final categories = spending.value;
+    final categories = summary.value;
     final main = currency.value;
 
     return AddEntryScaffold(
       header: TabHeader(
-        title: 'Spending',
+        title: 'Cash flow',
         pinnedBottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: 'Previous month',
-                  onPressed: () => switchMonth(-1),
-                  icon: PhosphorIcon(
-                    PhosphorIconsRegular.caretLeft,
-                    color: colors.ink,
-                    size: 18,
+          preferredSize: const Size.fromHeight(104),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 56,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 4),
+                  child: BrassToggle(
+                    options: [
+                      for (final option in _CashFlowView.values)
+                        (option.label, option),
+                    ],
+                    selected: view,
+                    onChanged: (selected) => setState(() => view = selected),
                   ),
                 ),
-                Expanded(
-                  child: Text(
-                    monthLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: text.titleMedium,
+              ),
+              SizedBox(
+                height: 48,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Previous month',
+                        onPressed: () => switchMonth(-1),
+                        icon: PhosphorIcon(
+                          PhosphorIconsRegular.caretLeft,
+                          color: colors.ink,
+                          size: 18,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          monthLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: text.titleMedium,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Next month',
+                        onPressed: nextAllowed ? () => switchMonth(1) : null,
+                        icon: PhosphorIcon(
+                          PhosphorIconsRegular.caretRight,
+                          color: nextAllowed
+                              ? colors.ink
+                              : colors.muted.withValues(alpha: .45),
+                          size: 18,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Next month',
-                  onPressed: nextAllowed ? () => switchMonth(1) : null,
-                  icon: PhosphorIcon(
-                    PhosphorIconsRegular.caretRight,
-                    color: nextAllowed
-                        ? colors.ink
-                        : colors.muted.withValues(alpha: .45),
-                    size: 18,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
-      onAdd: addExpense,
-      scrollKey: PageStorageKey(month),
+      onAdd: addEntry,
+      scrollKey: PageStorageKey((view, month)),
       slivers: [
         if (categories != null && main != null) content(categories, main),
       ],
       fillRemaining:
           (categories == null || main == null) &&
-              (spending.hasError || currency.hasError)
-          ? const Center(child: Text('Could not load spending.'))
+              (summary.hasError || currency.hasError)
+          ? Center(child: Text('Could not load ${view.name}.'))
           : null,
     );
   }
@@ -127,7 +167,10 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
       sliver: SliverList.list(
         children: [
-          Text('Spent in ${DateFormat('MMMM').format(month)}', style: muted),
+          Text(
+            '${view.headline} in ${DateFormat('MMMM').format(month)}',
+            style: muted,
+          ),
           const SizedBox(height: 5),
           Align(
             alignment: Alignment.centerLeft,
@@ -135,7 +178,8 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
               fit: BoxFit.scaleDown,
               child: AmountText(
                 total,
-                key: const Key('spending-total'),
+                key: ValueKey('${view.name}-total'),
+                color: isIncome ? colors.ink : null,
                 size: 44,
                 showDecimals: false,
               ),
@@ -145,7 +189,11 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                "$excluded entries in other currencies aren't included yet. They'll be added when exchange rates are available.",
+                isIncome
+                    ? (excluded == 1
+                          ? '1 income entry is excluded from the total because its exchange rate is unavailable.'
+                          : '$excluded income entries are excluded from the total because their exchange rates are unavailable.')
+                    : "$excluded entries in other currencies aren't included yet. They'll be added when exchange rates are available.",
                 style: muted,
               ),
             ),
@@ -154,6 +202,14 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
             empty()
           else
             for (final category in categories) categoryRow(category, total),
+          if (isIncome)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Text(
+                'Transfers between your own accounts and opening balances are never counted as income.',
+                style: muted,
+              ),
+            ),
         ],
       ),
     );
@@ -172,7 +228,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
         ),
         const SizedBox(height: 10),
         Text(
-          'No spending recorded in $monthLabel.',
+          'No ${view.name} recorded in $monthLabel.',
           textAlign: TextAlign.center,
           style: muted,
         ),
@@ -182,15 +238,15 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
             backgroundColor: colors.brass,
             foregroundColor: colors.onBrass,
           ),
-          onPressed: addExpense,
-          child: const Text('Add expense'),
+          onPressed: addEntry,
+          child: Text('Add ${view.kind}'),
         ),
       ],
     ),
   );
 
   Widget categoryRow(CategorySpend item, Money total) => Column(
-    key: ValueKey('spending-category-${item.category.id}'),
+    key: ValueKey('${view.name}-category-${item.category.id}'),
     children: [
       InkWell(
         onTap: () => Navigator.of(context, rootNavigator: true).push(
@@ -241,7 +297,11 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
                             alignment: Alignment.centerRight,
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: AmountText(item.total, size: 16),
+                              child: AmountText(
+                                item.total,
+                                size: 16,
+                                color: isIncome ? colors.ink : null,
+                              ),
                             ),
                           ),
                         ),
@@ -256,7 +316,9 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
                           height: 4,
                           width: double.infinity,
                           child: FractionallySizedBox(
-                            key: ValueKey('spending-share-${item.category.id}'),
+                            key: ValueKey(
+                              '${view.name}-share-${item.category.id}',
+                            ),
                             alignment: Alignment.centerLeft,
                             widthFactor: total.minor == 0
                                 ? 0

@@ -24,7 +24,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'opens Chat and switches between Wealth and Spending in ${brightness.name} mode',
+      'opens Chat and switches between Wealth and Cash flow in ${brightness.name} mode',
       (tester) async {
         tester.platformDispatcher.platformBrightnessTestValue = brightness;
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
@@ -61,12 +61,12 @@ void main() {
         expect(find.byType(SettingsScreen), findsOneWidget);
         await tester.pageBack();
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Spending').last);
+        await tester.tap(find.text('Cash flow').last);
         await tester.pumpAndSettle();
         final spending = find.byType(SpendingScreen);
         expect(spending, findsOneWidget);
         expect(
-          find.descendant(of: spending, matching: find.text('Spending')),
+          find.descendant(of: spending, matching: find.text('Cash flow')),
           findsOneWidget,
         );
         await tester.tap(find.byTooltip('Settings'));
@@ -80,6 +80,29 @@ void main() {
       },
     );
   }
+  testWidgets('Cash flow has an explicit branch and Spending redirects to it', (
+    tester,
+  ) async {
+    await start(tester);
+    final router = GoRouter.of(tester.element(find.byType(ChatScreen)));
+    router.go('/spending?source=bookmark');
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/cashflow');
+    expect(
+      router.routeInformationProvider.value.uri.queryParameters['source'],
+      'bookmark',
+    );
+    expect(find.byType(SpendingScreen), findsOneWidget);
+    final tab = find.text('Cash flow').last;
+    expect(tab, findsOneWidget);
+    await tester.tap(find.text('Wealth').last);
+    await tester.pumpAndSettle();
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/cashflow');
+    expect(find.textContaining('Spent in '), findsOneWidget);
+  });
+
   testWidgets('Chat opens full-screen entry and accepts a transfer link', (
     tester,
   ) async {
@@ -138,7 +161,7 @@ void main() {
       final expandedCenter = tester.getCenter(gear);
       expect(expandedCenter.dx, chatCenter.dx);
       expect(expandedCenter.dy, greaterThan(chatCenter.dy));
-      for (final tab in ['Spending', 'Goals', 'Upcoming']) {
+      for (final tab in ['Cash flow', 'Goals', 'Upcoming']) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
         expect(tester.getCenter(gear), expandedCenter, reason: tab);
@@ -169,7 +192,7 @@ void main() {
   }
 
   testWidgets(
-    'Wealth and Spending align their add buttons and open preset kinds',
+    'Wealth and Cash flow align their add buttons and open preset kinds',
     (tester) async {
       await start(tester);
       await tester.tap(find.text('Wealth'));
@@ -178,7 +201,7 @@ void main() {
       final center = tester.getCenter(add);
       for (final (tab, kind) in [
         ('Wealth', 'transfer'),
-        ('Spending', 'expense'),
+        ('Cash flow', 'expense'),
       ]) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();

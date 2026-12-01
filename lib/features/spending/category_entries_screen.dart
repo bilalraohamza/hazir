@@ -15,66 +15,78 @@ import '../../ui/widgets/deletion_feedback.dart';
 import '../ledger/ledger_errors.dart';
 import '../entry/entry_form_screen.dart';
 
-class _ExpenseRow {
-  const _ExpenseRow(this.entry, this.label, this.converted);
+class _CategoryEntryRow {
+  const _CategoryEntryRow({
+    required this.entry,
+    required this.label,
+    required this.amount,
+    required this.converted,
+    required this.accountArchived,
+  });
   final Transaction entry;
   final String label;
+  final Money amount;
   final Money? converted;
+  final bool accountArchived;
 }
 
 final _entriesProvider = StreamProvider.autoDispose
-    .family<List<_ExpenseRow>, ({int categoryId, DateTime month, String main})>(
-      (ref, query) {
-        final db = ref.watch(databaseProvider);
-        final ledger = ref.watch(ledgerServiceProvider);
-        final fx = ref.watch(fxServiceProvider);
-        return ledger
-            .watchEntries(categoryId: query.categoryId, month: query.month)
-            .asyncMap((entries) async {
-              final names = {
-                for (final account in await db.select(db.accounts).get())
-                  account.id: account.name,
-              };
-              final rates = <(String, String), Decimal?>{};
-              final rows = <_ExpenseRow>[];
-              for (final entry in entries.where(
-                (item) => item.kind == 'expense',
-              )) {
-                Money? converted;
-                final day = entry.fxDay;
-                if (entry.currency != query.main && day != null) {
-                  final key = (entry.currency, day);
-                  if (!rates.containsKey(key)) {
-                    rates[key] = await fx.rateForDay(
-                      entry.currency,
-                      query.main,
-                      day,
-                    );
-                  }
-                  final rate = rates[key];
-                  if (rate != null) {
-                    converted = convert(
-                      Money(-entry.amountMinor, entry.currency),
-                      rate,
-                      query.main,
-                    );
-                  }
+    .family<
+      List<_CategoryEntryRow>,
+      ({int categoryId, String kind, DateTime month, String main})
+    >((ref, query) {
+      final db = ref.watch(databaseProvider);
+      final ledger = ref.watch(ledgerServiceProvider);
+      final fx = ref.watch(fxServiceProvider);
+      return ledger
+          .watchEntries(categoryId: query.categoryId, month: query.month)
+          .asyncMap((entries) async {
+            final accounts = {
+              for (final account in await db.select(db.accounts).get())
+                account.id: account,
+            };
+            final rates = <(String, String), Decimal?>{};
+            final rows = <_CategoryEntryRow>[];
+            for (final entry in entries.where(
+              (item) => item.kind == query.kind,
+            )) {
+              final account = accounts[entry.accountId];
+              final amount = Money(
+                query.kind == 'income' ? entry.amountMinor : -entry.amountMinor,
+                entry.currency,
+              );
+              Money? converted;
+              final day = entry.fxDay;
+              if (entry.currency != query.main && day != null) {
+                final key = (entry.currency, day);
+                if (!rates.containsKey(key)) {
+                  rates[key] = await fx.rateForDay(
+                    entry.currency,
+                    query.main,
+                    day,
+                  );
                 }
-                final note = entry.note?.trim();
-                rows.add(
-                  _ExpenseRow(
-                    entry,
-                    note != null && note.isNotEmpty
-                        ? note
-                        : names[entry.accountId] ?? 'Account',
-                    converted,
-                  ),
-                );
+                final rate = rates[key];
+                if (rate != null) {
+                  converted = convert(amount, rate, query.main);
+                }
               }
-              return rows;
-            });
-      },
-    );
+              final note = entry.note?.trim();
+              rows.add(
+                _CategoryEntryRow(
+                  entry: entry,
+                  label: note != null && note.isNotEmpty
+                      ? note
+                      : account?.name ?? 'Account',
+                  amount: amount,
+                  converted: converted,
+                  accountArchived: account?.archived ?? false,
+                ),
+              );
+            }
+            return rows;
+          });
+    });
 
 class CategoryEntriesScreen extends ConsumerWidget {
   const CategoryEntriesScreen({
@@ -98,7 +110,7 @@ class CategoryEntriesScreen extends ConsumerWidget {
   Future<bool> _confirmSwipe(
     BuildContext context,
     WidgetRef ref,
-    _ExpenseRow row,
+    _CategoryEntryRow row,
   ) async {
     if (!await confirmEntryDeletion(context) || !context.mounted) return false;
     final undo = deletionUndoFor(context);
@@ -125,24 +137,42 @@ class CategoryEntriesScreen extends ConsumerWidget {
     return false;
   }
 
+  void _edit(BuildContext context, _CategoryEntryRow row) {
+    if (row.accountArchived) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unarchive this account to edit its entries'),
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EntryFormScreen(editTransactionId: row.entry.id),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = theme.extension<AppColors>()!;
     final text = theme.textTheme;
+    final isIncome = category.kind == 'income';
     final main = ref.watch(mainCurrencyProvider);
     final entries = main.value == null
         ? null
         : ref.watch(
             _entriesProvider((
               categoryId: category.id,
+              kind: category.kind,
               month: month,
               main: main.value!,
             )),
           );
     final today = DateUtils.dateOnly((clock ?? DateTime.now)().toLocal());
-    final days = <DateTime, List<_ExpenseRow>>{};
-    for (final row in entries?.value ?? const <_ExpenseRow>[]) {
+    final days = <DateTime, List<_CategoryEntryRow>>{};
+    for (final row in entries?.value ?? const <_CategoryEntryRow>[]) {
       final day = DateUtils.dateOnly(row.entry.occurredAt.toLocal());
       days.putIfAbsent(day, () => []).add(row);
     }
@@ -195,13 +225,7 @@ class CategoryEntriesScreen extends ConsumerWidget {
                         ),
                         confirmDismiss: (_) => _confirmSwipe(context, ref, row),
                         child: InkWell(
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => EntryFormScreen(
-                                editTransactionId: row.entry.id,
-                              ),
-                            ),
-                          ),
+                          onTap: () => _edit(context, row),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             child: Row(
@@ -223,16 +247,17 @@ class CategoryEntriesScreen extends ConsumerWidget {
                                             CrossAxisAlignment.end,
                                         children: [
                                           AmountText(
-                                            Money(
-                                              -row.entry.amountMinor,
-                                              row.entry.currency,
-                                            ),
+                                            row.amount,
+                                            signed: isIncome,
+                                            color: isIncome
+                                                ? colors.gain
+                                                : null,
                                             size: 16,
                                           ),
                                           if (row.converted
                                               case final converted?)
                                             Text(
-                                              '≈ ${formatMoney(converted)}',
+                                              '≈ ${formatMoney(converted, signed: isIncome)}',
                                               style: amountNumberStyle(
                                                 colors.muted,
                                                 12,

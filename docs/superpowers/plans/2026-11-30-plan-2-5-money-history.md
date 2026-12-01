@@ -83,8 +83,8 @@
 - Income view: "Earned in <Month>" and the total (Bricolage 44), then income categories with count, amount and the thin bar, like Spending. Tapping a category opens its entries (reuse the category entries screen). A muted note at the bottom: "Transfers between your own accounts and opening balances are never counted as income."
 - An "All entries" row at the bottom of both views, opening Task 5's screen.
 - The empty states: "No spending recorded in <Month>." / "No income recorded in <Month>." with an Add button for that kind.
-- [ ] Tests: tab label and route; old route redirects; switch between views keeps the month; income totals equal `income()`; empty states; light and dark.
-- [ ] Commit `feat: cash flow tab with income`.
+- [x] Tests: tab label and route; old route redirects; switch between views keeps the month; income totals equal `income()`; empty states; light and dark.
+- [x] Commit `feat: cash flow tab with income`.
 
 ### Task 5: All entries
 
@@ -163,3 +163,7 @@ These answers are part of the plan. Where they differ from a task above, these w
 24. History's Add form preselects the viewed account. The date defaults to today in the current month or the last day at local noon in a past month, and remains editable.
 25. For a locked row, use "Unarchive this account to edit its entries" when the viewed account is archived. If the viewed account is active and only the transfer counterparty is archived, name that account, for example "Unarchive Alipay to edit this transfer."
 26. Test that changing a page-two entry amount without changing its date refreshes that row and the monthly totals while the first page's contents stay the same.
+
+
+### Cash flow follow-up (Task 4)
+27. Spending and Income category details use Account History's archived-account edit lock and show "Unarchive this account to edit its entries". Swipe-to-delete remains available with confirmation and Undo.

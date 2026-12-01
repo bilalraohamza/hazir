@@ -12,19 +12,33 @@ import '../features/wealth/wealth_screen.dart';
 import '../ui/theme/app_colors.dart';
 import '../ui/widgets/placeholder_tab.dart';
 
+const _chatPath = '/chat';
+const _wealthPath = '/wealth';
+const _cashFlowPath = '/cashflow';
+const _goalsPath = '/goals';
+const _upcomingPath = '/upcoming';
+
 const _tabs = [
   (
+    path: _chatPath,
     label: 'Chat',
     icon: PhosphorIconsDuotone.chatCircleText,
     screen: ChatScreen(),
   ),
-  (label: 'Wealth', icon: PhosphorIconsDuotone.wallet, screen: WealthScreen()),
   (
-    label: 'Spending',
+    path: _wealthPath,
+    label: 'Wealth',
+    icon: PhosphorIconsDuotone.wallet,
+    screen: WealthScreen(),
+  ),
+  (
+    path: _cashFlowPath,
+    label: 'Cash flow',
     icon: PhosphorIconsDuotone.chartPieSlice,
     screen: SpendingScreen(),
   ),
   (
+    path: _goalsPath,
     label: 'Goals',
     icon: PhosphorIconsDuotone.flagBanner,
     screen: PlaceholderTab(
@@ -33,6 +47,7 @@ const _tabs = [
     ),
   ),
   (
+    path: _upcomingPath,
     label: 'Upcoming',
     icon: PhosphorIconsDuotone.calendarDots,
     screen: PlaceholderTab(
@@ -43,18 +58,13 @@ const _tabs = [
 ];
 
 GoRouter buildRouter() => GoRouter(
-  initialLocation: '/chat',
+  initialLocation: _chatPath,
   routes: [
     StatefulShellRoute.indexedStack(
       branches: [
         for (final tab in _tabs)
           StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/${tab.label.toLowerCase()}',
-                builder: (_, _) => tab.screen,
-              ),
-            ],
+            routes: [GoRoute(path: tab.path, builder: (_, _) => tab.screen)],
           ),
       ],
       builder: (context, _, shell) {
@@ -76,6 +86,10 @@ GoRouter buildRouter() => GoRouter(
         final id = int.tryParse(state.pathParameters['id'] ?? '');
         return AccountHistoryScreen(key: ValueKey(id), accountId: id ?? -1);
       },
+    ),
+    GoRoute(
+      path: '/spending',
+      redirect: (_, state) => state.uri.replace(path: _cashFlowPath).toString(),
     ),
     GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
     GoRoute(

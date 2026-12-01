@@ -12,6 +12,7 @@ import '../../core/money/money.dart';
 import '../../ui/theme/app_colors.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/add_entry_button.dart';
+import '../../ui/widgets/brass_toggle.dart';
 import '../../ui/widgets/tab_header.dart';
 import '../ledger/ledger_errors.dart';
 import '../ledger/ledger_service.dart';
@@ -222,40 +223,10 @@ class _WealthScreenState extends ConsumerState<WealthScreen> {
     );
   }
 
-  Widget toggle() => DecoratedBox(
-    decoration: BoxDecoration(
-      color: Color.alphaBlend(colors.rule.withValues(alpha: .4), colors.ground),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(3),
-      child: Row(
-        children: [
-          for (final (label, value) in [
-            ('Combined', true),
-            ('By currency', false),
-          ])
-            Expanded(
-              child: Semantics(
-                selected: combined == value,
-                child: TextButton(
-                  style: TextButton.styleFrom(
-                    backgroundColor: combined == value ? colors.brass : null,
-                    foregroundColor: combined == value
-                        ? colors.onBrass
-                        : colors.muted,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: () => setState(() => combined = value),
-                  child: Text(label),
-                ),
-              ),
-            ),
-        ],
-      ),
-    ),
+  Widget toggle() => BrassToggle(
+    options: const [('Combined', true), ('By currency', false)],
+    selected: combined,
+    onChanged: (value) => setState(() => combined = value),
   );
 
   Widget shareBar(List<String> codes, Map<String, Money> converted) {
