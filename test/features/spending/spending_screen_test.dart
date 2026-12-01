@@ -421,7 +421,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('All entries'), findsNothing);
+      expect(find.text('All entries'), findsOneWidget);
       await tap(tester, spendingTab);
       expect(find.text('November 2026'), findsOneWidget);
       expect(total(tester), const Money(2700, 'CNY'));

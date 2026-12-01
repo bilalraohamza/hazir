@@ -4,6 +4,7 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../features/agent/chat/chat_screen.dart';
 import '../features/entry/entry_form_screen.dart';
+import '../features/history/all_entries_screen.dart';
 import '../features/settings/assistant_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/spending/spending_screen.dart';
@@ -90,6 +91,18 @@ GoRouter buildRouter() => GoRouter(
     GoRoute(
       path: '/spending',
       redirect: (_, state) => state.uri.replace(path: _cashFlowPath).toString(),
+    ),
+    GoRoute(
+      path: '/entries',
+      builder: (_, state) {
+        final preset = state.uri.queryParameters['month'];
+        final month =
+            preset != null &&
+                RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(preset)
+            ? DateTime.tryParse('$preset-01')
+            : null;
+        return AllEntriesScreen(key: ValueKey(month), initialMonth: month);
+      },
     ),
     GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
     GoRoute(

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -150,6 +151,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
       scrollKey: PageStorageKey((view, month)),
       slivers: [
         if (categories != null && main != null) content(categories, main),
+        allEntriesLink(),
       ],
       fillRemaining:
           (categories == null || main == null) &&
@@ -214,6 +216,30 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
       ),
     );
   }
+
+  Widget allEntriesLink() => SliverPadding(
+    padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+    sliver: SliverToBoxAdapter(
+      child: Column(
+        children: [
+          Divider(height: .7, thickness: .7, color: colors.rule),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('All entries'),
+            subtitle: Text('Spending, income and transfers', style: muted),
+            trailing: PhosphorIcon(
+              PhosphorIconsRegular.caretRight,
+              color: colors.muted,
+              size: 14,
+            ),
+            onTap: () => context.push(
+              '/entries?month=${DateFormat('yyyy-MM').format(month)}',
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget empty() => Padding(
     padding: const EdgeInsets.symmetric(vertical: 34),

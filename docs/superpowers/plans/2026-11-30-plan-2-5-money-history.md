@@ -90,13 +90,13 @@
 
 **Files:** `lib/features/history/all_entries_screen.dart` (new), `lib/features/history/entry_filter_sheet.dart` (new), router, tests.
 
-- Route `/entries`, optionally opened with a preset filter (from Cash flow: the current month).
-- Layout as in `docs/design/history/all-entries-*.html`: back arrow, title "All entries", a "Select" text button on the right; a search field (note contains, debounced 250 ms); a segmented control All | Spending | Income | Transfers; filter chips that wrap: month (with "All time"), account, category. An active chip uses the `bubble` fill. Each chip opens a sheet to choose.
+- Route `/entries`, optionally opened with a preset filter (from Cash flow: the viewed month).
+- Layout as in `docs/design/history/all-entries-*.html`: back arrow, title "All entries"; a search field (note contains, debounced 250 ms); a segmented control All | Spending | Income | Transfers; filter chips that wrap: month (with "All time"), account, category. An active chip uses the `bubble` fill. Each chip opens a sheet to choose.
 - Totals card: In (gain), Out (warning), Net (ink), from `entryTotals`, with a muted note when some currencies couldn't be converted.
 - List grouped by day, paged, rows follow the Global Constraints meta rule.
 - Empty result: "No entries match these filters." with a "Clear filters" button.
-- [ ] Tests: each filter alone and combined; totals follow filters; meta rule (account shown only for multi-account lists); search debounce; empty state and clear; light and dark.
-- [ ] Commit `feat: all entries with filters`.
+- [x] Tests: each filter alone and combined; totals follow filters; meta rule (account shown only for multi-account lists); search debounce; empty state and clear; light and dark.
+- [x] Commit `feat: all entries with filters`.
 
 ### Task 6: Select and bulk delete
 
@@ -167,3 +167,11 @@ These answers are part of the plan. Where they differ from a task above, these w
 
 ### Cash flow follow-up (Task 4)
 27. Spending and Income category details use Account History's archived-account edit lock and show "Unarchive this account to edit its entries". Swipe-to-delete remains available with confirmation and Undo.
+
+### All entries follow-up (Task 5)
+28. Archived picker options qualify only when choosing them would match an entry under the other current filters. Ignore that picker's own selection for eligibility. Either side of a transfer qualifies an archived account. Keep a selected filter visible and clearable after a later change yields zero matches.
+29. Hide Add when an archived account is explicitly filtered. Otherwise use the kind, active account, and compatible active category prefills. The date remains editable. Prefill today for All time and the current month, or the last day at local noon for a past month.
+30. If both sides of a transfer are archived, name both in the lock message even with an account filter. If the explicitly filtered account is the only archived account on the row, use "Unarchive this account to edit its entries". Otherwise name the archived account and say whether editing the entry or transfer is blocked.
+31. Leave Select out of the Task 5 header. Add it with working selection in Task 6.
+32. Open `/entries` directly on All and All time. Cash flow opens it with only the viewed month preset. Back returns to the previous page, or to Cash flow when opened directly. Clear filters clears every filter and the pending note search, including a preset month.
+33. The month picker can find entries with future dates already supported by the entry form. Add keeps today as its editable default under a future-month filter. The archived pickers use the visible search text on open, while the list keeps its 250 ms debounce.
