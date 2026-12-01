@@ -166,6 +166,119 @@ void main() {
   );
 
   test(
+    'bulk delete restores exact rows and both cross-currency balances',
+    () async {
+      final lunch = await expense();
+      final transfer = await ledger.addTransfer(
+        fromAccountId: 5,
+        toAccountId: 2,
+        amount: const Money(500000, 'PKR'),
+        received: const Money(12200, 'CNY'),
+        note: 'Cross-currency transfer',
+      );
+      await (db.update(db.transactions)..where((t) => t.id.equals(transfer)))
+          .write(const TransactionsCompanion(fxDay: Value('2026-11-26')));
+      final unaffected = await expense(category: 2);
+      final original = await entries();
+      final beforeBalances = await balances();
+
+      final receipt = await deletion.deleteMany([transfer, lunch, transfer]);
+      expect((await entries()).single.id, unaffected);
+      final remaining = await balances();
+      expect(remaining[1], const Money(-2800, 'CNY'));
+      expect(remaining[2], const Money(0, 'CNY'));
+      expect(remaining[5], const Money(0, 'PKR'));
+
+      await Future.wait([receipt.restore(), receipt.restore()]);
+      expect(await entries(), original);
+      expect(await balances(), beforeBalances);
+    },
+  );
+
+  test(
+    'bulk delete rejects a missing ID without deleting any existing entry',
+    () async {
+      final first = await expense();
+      final second = await expense();
+      final before = await entries();
+      await expectLater(
+        deletion.deleteMany([first, second, -1]),
+        failure('unknown_transaction'),
+      );
+      expect(await entries(), before);
+    },
+  );
+
+  test(
+    'bulk delete and Undo both roll back on a mid-write SQLite failure',
+    () async {
+      final first = await expense();
+      final second = await expense();
+      final before = await entries();
+      await db.customStatement("""
+      CREATE TRIGGER reject_second_delete BEFORE DELETE ON transactions
+      WHEN OLD.id = $second
+      BEGIN SELECT RAISE(FAIL, 'delete rejected'); END
+    """);
+      await expectLater(deletion.deleteMany([first, second]), throwsException);
+      expect(await entries(), before);
+      await db.customStatement('DROP TRIGGER reject_second_delete');
+
+      final receipt = await deletion.deleteMany([first, second]);
+      await db.customStatement("""
+      CREATE TRIGGER reject_second_restore BEFORE INSERT ON transactions
+      WHEN NEW.id = $second
+      BEGIN SELECT RAISE(FAIL, 'restore rejected'); END
+    """);
+      await expectLater(receipt.restore(), throwsException);
+      expect(await entries(), isEmpty);
+      await db.customStatement('DROP TRIGGER reject_second_restore');
+
+      await receipt.restore();
+      expect(await entries(), before);
+    },
+  );
+
+  test(
+    'entryIds shares the literal filter and can recheck captured IDs',
+    () async {
+      final expenseId = await ledger.addExpense(
+        accountId: 2,
+        categoryId: 1,
+        amount: const Money(2800, 'CNY'),
+        note: 'Lunch %_sale',
+      );
+      final transfer = await ledger.addTransfer(
+        fromAccountId: 5,
+        toAccountId: 2,
+        amount: const Money(500000, 'PKR'),
+        received: const Money(12200, 'CNY'),
+        note: 'Transfer %_Sale',
+      );
+      await expense();
+      final filter = EntryFilter(
+        accountId: 2,
+        from: DateTime(2026, 11),
+        to: DateTime(2026, 12),
+        noteContains: '%_SALE',
+      );
+      expect(
+        await ledger.entryIds(filter),
+        (await ledger.entryRows(filter))
+            .map((row) => row.transaction.id)
+            .toList(),
+      );
+      expect(await ledger.entryIds(filter, withinIds: [transfer, -1]), [
+        transfer,
+      ]);
+      expect(
+        await ledger.entryIds(filter),
+        unorderedEquals([expenseId, transfer]),
+      );
+    },
+  );
+
+  test(
     'startup does not recreate accounts after deleting the last one',
     () async {
       final accounts = await db.select(db.accounts).get();

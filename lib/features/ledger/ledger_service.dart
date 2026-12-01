@@ -480,6 +480,18 @@ class LedgerService {
     return [for (final row in rows) _db.transactions.map(row.data)];
   }
 
+  /// All matching transaction IDs in one query, optionally intersected with
+  /// a captured selection. A transfer contributes just one ID.
+  Future<List<int>> entryIds(EntryFilter filter, {List<int>? withinIds}) async {
+    final scope = _entryScope(filter, ids: withinIds);
+    final rows = await _db.customSelect('''
+      SELECT t.id FROM transactions t
+      WHERE ${scope.predicate}
+      ORDER BY t.occurred_at DESC, t.id DESC
+      ''', variables: scope.variables).get();
+    return rows.map((row) => row.read<int>('id')).toList();
+  }
+
   Future<List<EntryRow>> entryRows(
     EntryFilter f, {
     int limit = 50,
@@ -560,6 +572,9 @@ class LedgerService {
   /// When an account is supplied, intersect the selected IDs with its history.
   Future<EntryTotals> entryTotalsForIds(List<int> ids, {int? accountId}) =>
       _entryTotals(EntryFilter(accountId: accountId), ids: ids);
+
+  Stream<EntryTotals> watchEntryTotalsForIds(List<int> ids, {int? accountId}) =>
+      _watch(() => entryTotalsForIds(ids, accountId: accountId));
 
   Future<EntryTotals> _entryTotals(EntryFilter f, {List<int>? ids}) =>
       _db.transaction(() async {

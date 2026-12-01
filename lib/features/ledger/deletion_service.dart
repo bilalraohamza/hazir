@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../data/db/app_database.dart';
@@ -86,25 +88,47 @@ class DeletionService {
         );
       });
 
-  Future<DeletionReceipt> deleteTransaction(int id) => _db.transaction(
-    () async {
-      final row = await (_db.select(
-        _db.transactions,
-      )..where((t) => t.id.equals(id))).getSingleOrNull();
-      if (row == null) {
-        throw const LedgerException(
-          'unknown_transaction',
-          'This entry is no longer available.',
-        );
-      }
-      await (_db.delete(_db.transactions)..where((t) => t.id.equals(id))).go();
+  Future<DeletionReceipt> deleteTransaction(int id) => deleteMany([id]);
+
+  Future<DeletionReceipt> deleteMany(List<int> transactionIds) {
+    final ids = transactionIds.toSet();
+    if (ids.isEmpty) return Future.value(DeletionReceipt._(() async {}));
+
+    final variables = [Variable.withString(jsonEncode(ids.toList()))];
+    const predicate = 'id IN (SELECT value FROM json_each(?))';
+    const missing = LedgerException(
+      'unknown_transaction',
+      'This entry is no longer available.',
+    );
+    return _db.transaction(() async {
+      final rows = await _db
+          .customSelect(
+            'SELECT * FROM transactions WHERE $predicate',
+            variables: variables,
+          )
+          .get();
+      if (rows.length != ids.length) throw missing;
+      final originals = rows
+          .map((row) => _db.transactions.map(row.data))
+          .toList();
+
+      final count = await _db.customUpdate(
+        'DELETE FROM transactions WHERE $predicate',
+        variables: variables,
+        updates: {_db.transactions},
+        updateKind: UpdateKind.delete,
+      );
+      if (count != ids.length) throw missing;
+
       return DeletionReceipt._(
         () => _db.transaction(() async {
-          await _db.into(_db.transactions).insert(row);
+          await _db.batch(
+            (batch) => batch.insertAll(_db.transactions, originals),
+          );
         }),
       );
-    },
-  );
+    });
+  }
 
   Future<DeletionReceipt> deleteAccount(int id) => _db.transaction(() async {
     final account = await _account(id);

@@ -42,6 +42,7 @@ class AddEntryScaffold extends StatefulWidget {
     this.scrollController,
     this.slivers = const [],
     this.fillRemaining,
+    this.bottomNavigationBar,
   });
 
   final Widget? header;
@@ -51,6 +52,7 @@ class AddEntryScaffold extends StatefulWidget {
   final ScrollController? scrollController;
   final List<Widget> slivers;
   final Widget? fillRemaining;
+  final Widget? bottomNavigationBar;
 
   @override
   State<AddEntryScaffold> createState() => _AddEntryScaffoldState();
@@ -94,7 +96,9 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
   Widget build(BuildContext context) {
     // The tab bar consumes MediaQuery's bottom padding before building its pages.
     final view = View.of(context);
-    final systemBottom = view.viewPadding.bottom / view.devicePixelRatio;
+    final systemBottom = widget.bottomNavigationBar == null
+        ? view.viewPadding.bottom / view.devicePixelRatio
+        : 0.0;
     final onAdd = widget.onAdd;
     final clearance = onAdd == null
         ? systemBottom
@@ -104,6 +108,7 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
     return ClipRect(
       child: Scaffold(
         appBar: widget.appBar,
+        bottomNavigationBar: widget.bottomNavigationBar,
         floatingActionButton: onAdd == null
             ? null
             : ExcludeSemantics(

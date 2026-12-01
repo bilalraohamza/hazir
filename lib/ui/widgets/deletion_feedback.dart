@@ -10,7 +10,10 @@ ButtonStyle deleteButtonStyle() => FilledButton.styleFrom(
   foregroundColor: AppColors.light.surface,
 );
 
-Future<bool> confirmEntryDeletion(BuildContext context) async {
+Future<bool> confirmEntryDeletion(
+  BuildContext context, {
+  int? entryCount,
+}) async {
   final colors = Theme.of(context).extension<AppColors>()!;
   return await showDialog<bool>(
         context: context,
@@ -19,7 +22,14 @@ Future<bool> confirmEntryDeletion(BuildContext context) async {
           backgroundColor: colors.surface,
           surfaceTintColor: colors.surface,
           shadowColor: colors.onBrass,
-          title: Text(entryDeletionText.warning),
+          title: Text(
+            entryCount == null
+                ? entryDeletionText.warning
+                : 'Delete ${entryCountLabel(entryCount)}?',
+          ),
+          content: entryCount == null
+              ? null
+              : const Text('Balances and totals will change.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog, false),

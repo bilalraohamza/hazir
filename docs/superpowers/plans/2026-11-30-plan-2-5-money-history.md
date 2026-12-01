@@ -105,8 +105,8 @@
 - `DeletionService.deleteMany(List<int> transactionIds) -> DeletionReceipt`: one database transaction, all or nothing; a transfer is one transaction, so selecting it removes both sides. The receipt's `restore()` brings every entry back with the same ids and values.
 - Select mode in All entries: "Select" turns rows into checkable rows (round check, brass when checked); the header shows "<n> selected" with a close button and "Select all" (all entries matching the current filters, not only loaded ones); a bottom bar shows "<n> entries" and "Total −¥128.00" (signed, from `entryTotals` over the selected ids) and a red "Delete <n> entries" button.
 - Confirm dialog: "Delete <n> entries?" body "Balances and totals will change." buttons Cancel and red Delete. After deleting, the existing Undo bar (theme-aware) with "Undo" for 8 seconds.
-- [ ] Tests: delete several; a transfer in the selection; Undo restores ids, values and balances; Select all with a filter; failure rolls back everything; light and dark.
-- [ ] Commit `feat: select and bulk delete`.
+- [x] Tests: delete several; a transfer in the selection; Undo restores ids, values and balances; Select all with a filter; failure rolls back everything; light and dark.
+- [x] Commit `feat: select and bulk delete`.
 
 ### Task 7: Docs, device check
 
@@ -146,7 +146,7 @@ These answers are part of the plan. Where they differ from a task above, these w
 13. Whether rows show the account name is decided from the complete filtered result (a distinct-account count query), not the loaded page. Same for the category rule.
 14. Add `entryTotalsForIds(List<int> ids)` for the selection footer.
 15. "Select all" captures the ids matching the filters at the moment it is tapped.
-16. If any selected id no longer exists when deleting, nothing is deleted: show "Some entries changed. Nothing was deleted." and refresh the list and selection. Same all-or-nothing rule as single delete.
+16. If any captured id is missing or no longer matches the frozen selection filter when deleting, nothing is deleted: show "Some entries changed. Nothing was deleted." and refresh the list and selection. Same all-or-nothing rule as single delete.
 17. In select mode, the search field, the type switch, the filter chips and the add button are hidden; the totals card for the current filters stays at the top; the footer shows the selected count and the selected total.
 
 ### Router and colors (Tasks 4, 7)
@@ -175,3 +175,10 @@ These answers are part of the plan. Where they differ from a task above, these w
 31. Leave Select out of the Task 5 header. Add it with working selection in Task 6.
 32. Open `/entries` directly on All and All time. Cash flow opens it with only the viewed month preset. Back returns to the previous page, or to Cash flow when opened directly. Clear filters clears every filter and the pending note search, including a preset month.
 33. The month picker can find entries with future dates already supported by the entry form. Add keeps today as its editable default under a future-month filter. The archived pickers use the visible search text on open, while the list keeps its 250 ms debounce.
+
+### Select and bulk delete follow-up (Task 6)
+34. Edit-locked entries, including entries on archived accounts, can be selected and deleted after confirmation.
+35. Entering selection applies the visible note search immediately, cancels its pending debounce, and freezes the effective filter. Select all captures matching IDs with a single full-result query. Opening the confirmation freezes the IDs used for its count and deletion.
+36. Keep `deleteMany(List<int> transactionIds)`. In one outer database transaction, validate the captured IDs for existence and membership in the frozen filter, then call deleteMany. A missing or out-of-filter ID aborts the whole batch with "Some entries changed. Nothing was deleted." Offer Undo only after the outer transaction commits.
+37. Cancel keeps the selection. Success exits selection and offers the eight-second Undo. Undo restores entries in the normal filtered view. After a stale failure, refresh the list, stay in selection, and keep only still-matching IDs from the original selection checked.
+38. Keep the full-filter totals card. The selected footer uses `entryTotalsForIds` with the frozen account perspective and shows an unavailable total when Net cannot be calculated.

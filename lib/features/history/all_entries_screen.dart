@@ -14,8 +14,11 @@ import '../../ui/widgets/add_entry_button.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/brass_toggle.dart';
 import '../../ui/widgets/category_icons.dart';
+import '../../ui/widgets/deletion_feedback.dart';
 import '../../ui/widgets/page_header.dart';
 import '../entry/entry_form_screen.dart';
+import '../ledger/deletion_service.dart';
+import '../ledger/deletion_texts.dart';
 import '../ledger/ledger_service.dart';
 import '../settings/accounts_screen.dart' show settingsAccountsProvider;
 import '../settings/categories_screen.dart' show settingsCategoriesProvider;
@@ -24,6 +27,16 @@ import 'entry_filter_sheet.dart';
 final _totals = StreamProvider.autoDispose.family<EntryTotals, EntryFilter>(
   (ref, filter) => ref.watch(ledgerServiceProvider).watchEntryTotals(filter),
 );
+
+final _selectedTotals = StreamProvider.autoDispose
+    .family<EntryTotals, (Set<int>, int?)>((ref, selection) {
+      return ref
+          .watch(ledgerServiceProvider)
+          .watchEntryTotalsForIds(
+            selection.$1.toList(growable: false),
+            accountId: selection.$2,
+          );
+    });
 
 final _distinct = StreamProvider.autoDispose
     .family<({int accounts, int categories}), EntryFilter>(
@@ -55,6 +68,9 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
   bool _loadingMore = false;
   bool _refreshing = false;
   bool _rowsFailed = false;
+  EntryFilter? _selectionFilter;
+  Set<int> _selectedIds = const {};
+  bool _selectionBusy = false;
 
   @override
   void initState() {
@@ -81,7 +97,7 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
       );
 
   void _apply(EntryFilter filter) {
-    if (filter == _filter) return;
+    if (_selecting || filter == _filter) return;
     setState(() {
       _filter = filter;
       _revision++;
@@ -313,6 +329,125 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  bool get _selecting => _selectionFilter != null;
+
+  void _startSelection() {
+    if (_selecting || _selectionBusy) return;
+    _searchTimer?.cancel();
+    _apply(_filterWithSearch);
+    FocusScope.of(context).unfocus();
+    setState(() => _selectionFilter = _filter);
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selectionFilter = null;
+      _selectedIds = const {};
+    });
+  }
+
+  void _cancelSelection() {
+    if (_selecting && !_selectionBusy) _exitSelection();
+  }
+
+  void _toggleSelection(int id) {
+    if (!_selecting || _selectionBusy) return;
+    final ids = {..._selectedIds};
+    if (!ids.remove(id)) ids.add(id);
+    setState(() => _selectedIds = Set.unmodifiable(ids));
+  }
+
+  Future<void> _selectAll() async {
+    final filter = _selectionFilter;
+    if (filter == null || _selectionBusy) return;
+    setState(() => _selectionBusy = true);
+    try {
+      final ids = await _ledger.entryIds(filter);
+      if (mounted) setState(() => _selectedIds = Set.unmodifiable(ids));
+    } catch (_) {
+      if (mounted) showDeletionFeedback(context, 'Could not select entries.');
+    } finally {
+      if (mounted) setState(() => _selectionBusy = false);
+    }
+  }
+
+  Future<void> _deleteSelection() async {
+    final filter = _selectionFilter;
+    if (filter == null || _selectionBusy || _selectedIds.isEmpty) return;
+    final ids = _selectedIds.toList(growable: false);
+    setState(() => _selectionBusy = true);
+    try {
+      if (!await confirmEntryDeletion(context, entryCount: ids.length) ||
+          !mounted) {
+        return;
+      }
+
+      final undo = deletionUndoFor(context);
+      final db = ref.read(databaseProvider);
+      final deletion = ref.read(deletionServiceProvider);
+      final result = await db
+          .transaction<({DeletionReceipt? receipt, List<int> matching})>(
+            () async {
+              final matching = await _ledger.entryIds(filter, withinIds: ids);
+              if (matching.length != ids.length) {
+                return (receipt: null, matching: matching);
+              }
+              return (
+                receipt: await deletion.deleteMany(ids),
+                matching: matching,
+              );
+            },
+          );
+      if (result.receipt case final receipt?) {
+        if (mounted) _exitSelection();
+        undo('${entryCountLabel(ids.length)} deleted', receipt);
+      } else if (mounted) {
+        setState(() {
+          _selectedIds = Set.unmodifiable(result.matching);
+          _revision++;
+          _refreshing = true;
+        });
+        _watchRows();
+        ref.invalidate(_totals(filter));
+        ref.invalidate(_distinct(filter));
+        showDeletionFeedback(
+          context,
+          'Some entries changed. Nothing was deleted.',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        showDeletionFeedback(
+          context,
+          'Could not delete entries. Nothing was deleted.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _selectionBusy = false);
+    }
+  }
+
+  PreferredSizeWidget _selectionHeader() => AppBar(
+    automaticallyImplyLeading: false,
+    centerTitle: false,
+    titleSpacing: 0,
+    leading: IconButton(
+      tooltip: 'Cancel selection',
+      onPressed: _selectionBusy ? null : _cancelSelection,
+      icon: const PhosphorIcon(PhosphorIconsRegular.x, size: 18),
+    ),
+    title: Text(
+      '${_selectedIds.length} selected',
+      style: Theme.of(context).textTheme.titleLarge!.copyWith(fontSize: 22),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _selectionBusy ? null : _selectAll,
+        child: const Text('Select all'),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -334,22 +469,43 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
     final rows = _rows ?? const <EntryRow>[];
 
     final scaffold = AddEntryScaffold(
-      appBar: PageHeader(
-        title: Text(
-          'All entries',
-          style: Theme.of(context).textTheme.headlineSmall!
-              .copyWith(fontSize: 28),
-        ),
-        onBack: () {
-          if (context.canPop()) {
-            context.pop();
-          } else {
-            context.go('/cashflow');
-          }
-        },
-      ),
-      onAdd: account?.archived == true ? null : () => _add(account, category),
+      appBar: _selecting
+          ? _selectionHeader()
+          : PageHeader(
+              title: Text(
+                'All entries',
+                style: Theme.of(context).textTheme.headlineSmall!
+                    .copyWith(fontSize: 28),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: _selectionBusy ? null : _startSelection,
+                  child: const Text('Select'),
+                ),
+              ],
+              onBack: () {
+                if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/cashflow');
+                }
+              },
+            ),
+      onAdd: _selecting || account?.archived == true
+          ? null
+          : () => _add(account, category),
       scrollController: _scroll,
+      bottomNavigationBar: _selecting
+          ? _EntrySelectionFooter(
+              count: _selectedIds.length,
+              totals: ref.watch(
+                _selectedTotals((_selectedIds, _selectionFilter?.accountId)),
+              ),
+              onDelete: _selectionBusy || _selectedIds.isEmpty
+                  ? null
+                  : _deleteSelection,
+            )
+          : null,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(18, 4, 18, 0),
@@ -357,48 +513,50 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _searchField(),
-                const SizedBox(height: 10),
-                BrassToggle<EntryKind?>(
-                  options: const [
-                    ('All', null),
-                    ('Spending', EntryKind.expense),
-                    ('Income', EntryKind.income),
-                    ('Transfers', EntryKind.transfer),
-                  ],
-                  selected: _filter.kind,
-                  onChanged: (kind) => _apply(_filter.copyWith(kind: kind)),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    _chip(
-                      'month',
-                      month == null
-                          ? 'All time'
-                          : DateFormat.yMMMM().format(month),
-                      active: month != null,
-                      onPressed: _pickMonth,
-                    ),
-                    _chip(
-                      'account',
-                      account?.name ?? 'All accounts',
-                      active: _filter.accountId != null,
-                      onPressed: () => _pickAccount(accounts.values),
-                    ),
-                    _chip(
-                      'category',
-                      category == null
-                          ? 'All categories'
-                          : _categoryLabel(category, categories.values),
-                      active: _filter.categoryId != null,
-                      onPressed: () => _pickCategory(categories.values),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
+                if (!_selecting) ...[
+                  _searchField(),
+                  const SizedBox(height: 10),
+                  BrassToggle<EntryKind?>(
+                    options: const [
+                      ('All', null),
+                      ('Spending', EntryKind.expense),
+                      ('Income', EntryKind.income),
+                      ('Transfers', EntryKind.transfer),
+                    ],
+                    selected: _filter.kind,
+                    onChanged: (kind) => _apply(_filter.copyWith(kind: kind)),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      _chip(
+                        'month',
+                        month == null
+                            ? 'All time'
+                            : DateFormat.yMMMM().format(month),
+                        active: month != null,
+                        onPressed: _pickMonth,
+                      ),
+                      _chip(
+                        'account',
+                        account?.name ?? 'All accounts',
+                        active: _filter.accountId != null,
+                        onPressed: () => _pickAccount(accounts.values),
+                      ),
+                      _chip(
+                        'category',
+                        category == null
+                            ? 'All categories'
+                            : _categoryLabel(category, categories.values),
+                        active: _filter.categoryId != null,
+                        onPressed: () => _pickCategory(categories.values),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 if (totals.value case final value?)
                   _EntryTotalsCard(value)
                 else if (totals.hasError)
@@ -415,10 +573,11 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
                       child: Column(
                         children: [
                           const Text('No entries match these filters.'),
-                          TextButton(
-                            onPressed: _clear,
-                            child: const Text('Clear filters'),
-                          ),
+                          if (!_selecting)
+                            TextButton(
+                              onPressed: _clear,
+                              child: const Text('Clear filters'),
+                            ),
                         ],
                       ),
                     ),
@@ -457,7 +616,14 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
                     showCategory:
                         _filter.categoryId == null &&
                         (distinct?.categories ?? 0) > 1,
-                    onTap: () => _edit(row, accounts),
+                    selected: _selecting
+                        ? _selectedIds.contains(row.transaction.id)
+                        : null,
+                    onTap: _selecting
+                        ? (_selectionBusy
+                              ? null
+                              : () => _toggleSelection(row.transaction.id))
+                        : () => _edit(row, accounts),
                   ),
                 ],
               );
@@ -467,9 +633,14 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
       ],
     );
     return PopScope<void>(
-      canPop: ModalRoute.canPopOf(context) ?? false,
+      canPop: !_selecting && (ModalRoute.canPopOf(context) ?? false),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !context.canPop()) context.go('/cashflow');
+        if (didPop) return;
+        if (_selecting) {
+          _cancelSelection();
+        } else if (!context.canPop()) {
+          context.go('/cashflow');
+        }
       },
       child: scaffold,
     );
@@ -536,6 +707,94 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
       ],
     ),
   );
+}
+
+class _EntrySelectionFooter extends StatelessWidget {
+  const _EntrySelectionFooter({
+    required this.count,
+    required this.totals,
+    required this.onDelete,
+  });
+
+  final int count;
+  final AsyncValue<EntryTotals> totals;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.extension<AppColors>()!;
+    final muted = theme.textTheme.bodySmall!.copyWith(color: colors.muted);
+    final value = totals.value;
+    final net = value?.count == count ? value?.net : null;
+    final missing = value?.missingCurrencies ?? const <String>[];
+    final label = entryCountLabel(count);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.rule, width: .7)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(label, style: theme.textTheme.bodyMedium),
+                    if (net != null)
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 4,
+                        children: [
+                          Text('Total', style: muted),
+                          AmountText(
+                            net,
+                            key: const Key('entries-selected-net'),
+                            size: 16,
+                            signed: true,
+                            color: colors.muted,
+                          ),
+                        ],
+                      )
+                    else
+                      Text(
+                        value == null && !totals.hasError
+                            ? 'Calculating total…'
+                            : 'Total unavailable',
+                        style: muted,
+                      ),
+                    if (missing.isNotEmpty)
+                      Text(
+                        'Not counted: ${missing.join(', ')}, no rate',
+                        style: muted,
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  heightFactor: 1,
+                  child: FilledButton(
+                    style: deleteButtonStyle(),
+                    onPressed: onDelete,
+                    child: Text('Delete $label', textAlign: TextAlign.center),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _EntryTotalsCard extends StatelessWidget {
@@ -631,6 +890,7 @@ class _EntryTile extends StatelessWidget {
     required this.iconKey,
     required this.showAccount,
     required this.showCategory,
+    required this.selected,
     required this.onTap,
   });
 
@@ -638,7 +898,8 @@ class _EntryTile extends StatelessWidget {
   final String? iconKey;
   final bool showAccount;
   final bool showCategory;
-  final VoidCallback onTap;
+  final bool? selected;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -678,67 +939,96 @@ class _EntryTile extends StatelessWidget {
 
     return Column(
       children: [
-        InkWell(
-          key: ValueKey('entries-row-${row.transaction.id}'),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Row(
-              children: [
-                PhosphorIcon(
-                  transfer
-                      ? PhosphorIconsDuotone.arrowsLeftRight
-                      : categoryIcon(iconKey ?? 'tag'),
-                  size: 24,
-                  color: colors.muted,
-                  duotoneSecondaryColor: colors.muted,
-                  duotoneSecondaryOpacity: .2,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: theme.textTheme.titleSmall),
-                      if (meta.isNotEmpty)
-                        Text(
-                          meta,
-                          style: theme.textTheme.bodySmall!.copyWith(
-                            color: colors.muted,
+        Semantics(
+          checked: selected,
+          child: InkWell(
+            key: ValueKey('entries-row-${row.transaction.id}'),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  if (selected case final checked?) ...[
+                    SizedBox.square(
+                      dimension: 24,
+                      child: Center(
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: checked ? colors.brass : null,
+                            border: checked
+                                ? null
+                                : Border.all(color: colors.muted, width: 1.5),
                           ),
+                          child: checked
+                              ? PhosphorIcon(
+                                  PhosphorIconsRegular.check,
+                                  size: 14,
+                                  color: colors.onBrass,
+                                )
+                              : null,
                         ),
-                    ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  PhosphorIcon(
+                    transfer
+                        ? PhosphorIconsDuotone.arrowsLeftRight
+                        : categoryIcon(iconKey ?? 'tag'),
+                    size: 24,
+                    color: colors.muted,
+                    duotoneSecondaryColor: colors.muted,
+                    duotoneSecondaryOpacity: .2,
                   ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          AmountText(
-                            money,
-                            size: 16,
-                            decimalSize: 11,
-                            signed: direction != EntryDirection.none,
-                            color: color,
-                          ),
-                          if (row.received case final received?)
-                            Text(
-                              'received ${formatMoney(received)}',
-                              style: theme.textTheme.bodySmall!.copyWith(
-                                color: colors.muted,
-                              ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: theme.textTheme.titleSmall),
+                        if (meta.isNotEmpty)
+                          Text(
+                            meta,
+                            style: theme.textTheme.bodySmall!.copyWith(
+                              color: colors.muted,
                             ),
-                        ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            AmountText(
+                              money,
+                              size: 16,
+                              decimalSize: 11,
+                              signed: direction != EntryDirection.none,
+                              color: color,
+                            ),
+                            if (row.received case final received?)
+                              Text(
+                                'received ${formatMoney(received)}',
+                                style: theme.textTheme.bodySmall!.copyWith(
+                                  color: colors.muted,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

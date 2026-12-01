@@ -7,6 +7,7 @@ import 'package:budget_app/features/accounts/account_service.dart';
 import 'package:budget_app/features/categories/category_service.dart';
 import 'package:budget_app/features/entry/entry_form_screen.dart';
 import 'package:budget_app/features/fx/fx_service.dart';
+import 'package:budget_app/features/ledger/deletion_service.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
 import 'package:budget_app/ui/theme/app_colors.dart';
 import 'package:budget_app/ui/theme/app_theme.dart';
@@ -63,6 +64,7 @@ void main() {
     WidgetTester tester, {
     String location = '/entries',
     Brightness brightness = Brightness.light,
+    DeletionService? deletion,
   }) async {
     await tester.binding.setSurfaceSize(const Size(430, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -71,7 +73,11 @@ void main() {
     await tester.pumpWidget(
       fixture.build(
         child: ProviderScope(
-          overrides: [ledgerServiceProvider.overrideWithValue(ledger)],
+          overrides: [
+            ledgerServiceProvider.overrideWithValue(ledger),
+            if (deletion != null)
+              deletionServiceProvider.overrideWithValue(deletion),
+          ],
           child: MaterialApp.router(
             theme: buildTheme(brightness),
             routerConfig: router,
@@ -149,7 +155,7 @@ void main() {
       expect(find.text('All time'), findsOneWidget);
       expect(find.text('Today'), findsOneWidget);
       expect(find.text('Previous month'), findsOneWidget);
-      expect(find.text('Select'), findsNothing);
+      expect(find.text('Select'), findsOneWidget);
       final colors = Theme.of(tester.element(out)).extension<AppColors>()!;
       expect(amount(tester, out).m, const Money(-5600, 'CNY'));
       expect(amount(tester, out).color, colors.warning);
@@ -533,6 +539,271 @@ void main() {
       expect(amount(tester, out).m, const Money(-4000, 'CNY'));
     },
   );
+
+  for (final brightness in Brightness.values) {
+    testEntries(
+      'selection applies pending search and keeps the full-filter card in ${brightness.name}',
+      (tester) async {
+        final lunch = await expense('Lunch today');
+        await expense('Coffee today');
+        await expense('Lunch on card', account: 3);
+        await open(tester, brightness: brightness);
+        await tester.enterText(search, 'lunch');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(amount(tester, out).m, const Money(-8400, 'CNY'));
+        await tap(tester, find.text('Select'));
+        expect(find.text('0 selected'), findsOneWidget);
+        expect(search, findsNothing);
+        expect(chip('account'), findsNothing);
+        expect(find.widgetWithText(TextButton, 'Spending'), findsNothing);
+        expect(add, findsNothing);
+        expect(find.text('Coffee today'), findsNothing);
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Delete 0 entries'),
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(amount(tester, out).m, const Money(-5600, 'CNY'));
+        await tap(tester, row(lunch));
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(
+          amount(tester, find.byKey(const Key('entries-selected-net'))).m,
+          const Money(-2800, 'CNY'),
+        );
+        expect(amount(tester, out).m, const Money(-5600, 'CNY'));
+
+        final delete = find.widgetWithText(FilledButton, 'Delete 1 entry');
+        expect(
+          tester
+              .widget<FilledButton>(delete)
+              .style
+              ?.backgroundColor
+              ?.resolve({}),
+          AppColors.light.warning,
+        );
+        final confirm = tester.widget<FilledButton>(delete).onPressed!;
+        confirm();
+        confirm();
+        await tester.pumpAndSettle();
+        expect(find.text('Delete 1 entry?'), findsOneWidget);
+        expect(find.text('Balances and totals will change.'), findsOneWidget);
+        await tap(tester, find.text('Cancel'));
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(row(lunch), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('All entries'), findsOneWidget);
+        expect(tester.widget<TextField>(search).controller!.text, 'lunch');
+      },
+    );
+  }
+
+  testEntries(
+    'Select all snapshots all pages and a later matching entry survives',
+    (tester) async {
+      final newest = await expense('Batch newest');
+      final matching = [
+        newest,
+        for (var i = 1; i <= 110; i++)
+          await expense('Batch $i', at: now.subtract(Duration(seconds: i))),
+      ];
+      final excluded = await expense('Keep this');
+      await open(tester);
+      await tester.enterText(search, 'batch');
+      await tap(tester, find.text('Select'));
+      await tap(tester, row(newest));
+      await tester.scrollUntilVisible(
+        row(matching[50]),
+        260,
+        scrollable: scrollable,
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, row(matching[50]));
+      expect(row(matching.last), findsNothing);
+      expect(find.text('2 selected'), findsOneWidget);
+      await tap(tester, find.text('Select all'));
+      expect(find.text('111 selected'), findsOneWidget);
+      final later = await tester.runAsync(() => expense('Batch added later'));
+      await tester.pumpAndSettle();
+      expect(find.text('111 selected'), findsOneWidget);
+      await tap(tester, find.text('Delete 111 entries'));
+      expect(find.text('Delete 111 entries?'), findsOneWidget);
+      await tap(tester, find.text('Delete'));
+
+      final survivors = await tester.runAsync(() => ledger.entries(limit: 70));
+      expect(
+        survivors!.map((entry) => entry.id),
+        unorderedEquals([excluded, later]),
+      );
+      expect(find.text('All entries'), findsOneWidget);
+      expect(find.text('Undo'), findsOneWidget);
+      await tap(tester, find.text('Undo'));
+      final restored = await tester.runAsync(() => ledger.entries(limit: 200));
+      expect(
+        restored!.map((entry) => entry.id),
+        unorderedEquals([...matching, excluded, later]),
+      );
+      expect(find.text('All entries'), findsOneWidget);
+      expect(tester.widget<TextField>(search).controller!.text, 'batch');
+    },
+  );
+
+  for (final missing in [true, false]) {
+    testEntries(
+      missing
+          ? 'a disappearing confirmed ID leaves every surviving entry and refreshes selection'
+          : 'an entry moved out of the filter while confirming keeps the whole batch',
+      (tester) async {
+        final kept = await expense('Batch keep');
+        final changed = await expense('Batch changes');
+        final unrelated = await expense('Unrelated');
+        await open(tester);
+        await tester.enterText(search, 'batch');
+        await tap(tester, find.text('Select'));
+        await tap(tester, find.text('Select all'));
+        await tap(tester, find.text('Delete 2 entries'));
+        expect(find.text('Delete 2 entries?'), findsOneWidget);
+        await tester.runAsync(() async {
+          if (missing) {
+            await ledger.deleteTransaction(changed);
+          } else {
+            await ledger.replaceTransaction(
+              changed,
+              TransactionDraft(
+                kind: 'expense',
+                accountId: 1,
+                categoryId: 1,
+                amount: const Money(2800, 'CNY'),
+                note: 'Moved outside',
+                at: now,
+              ),
+            );
+          }
+        });
+        await tester.pumpAndSettle();
+        if (missing) expect(find.text('Total unavailable'), findsOneWidget);
+        await tap(tester, find.text('Delete'));
+        expect(
+          find.text('Some entries changed. Nothing was deleted.'),
+          findsOneWidget,
+        );
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(find.text('Undo'), findsNothing);
+        final surviving = await tester.runAsync(
+          () => ledger.entries(limit: 70),
+        );
+        expect(
+          surviving!.map((entry) => entry.id),
+          unorderedEquals([kept, if (!missing) changed, unrelated]),
+        );
+        expect(row(kept), findsOneWidget);
+        expect(row(changed), findsNothing);
+        await tap(tester, row(kept));
+        expect(find.text('0 selected'), findsOneWidget);
+      },
+    );
+  }
+
+  testEntries(
+    'selected transfer totals respect account scope and missing rates',
+    (tester) async {
+      final id = await ledger.addTransfer(
+        fromAccountId: 5,
+        toAccountId: 2,
+        amount: const Money(500000, 'PKR'),
+        received: const Money(12200, 'CNY'),
+        at: now,
+      );
+      await open(tester);
+      final selectedNet = find.byKey(const Key('entries-selected-net'));
+      final close = find.byTooltip('Cancel selection');
+      await tap(tester, find.text('Select'));
+      await tap(tester, row(id));
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(amount(tester, selectedNet).m, const Money(0, 'CNY'));
+      await tap(tester, close);
+      await pick(tester, 'account', 'Pakistani bank');
+      await tap(tester, find.text('Select'));
+      await tap(tester, row(id));
+      expect(find.text('Total unavailable'), findsOneWidget);
+      expect(find.text('Not counted: PKR, no rate'), findsNWidgets(2));
+      await tap(tester, close);
+      await pick(tester, 'account', 'Alipay');
+      await tap(tester, find.text('Select'));
+      await tap(tester, row(id));
+      expect(amount(tester, selectedNet).m, const Money(12200, 'CNY'));
+      await tester.runAsync(
+        () => ledger.replaceTransaction(
+          id,
+          TransactionDraft(
+            kind: 'transfer',
+            accountId: 5,
+            toAccountId: 2,
+            amount: const Money(500000, 'PKR'),
+            received: const Money(12500, 'CNY'),
+            at: now,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(amount(tester, selectedNet).m, const Money(12500, 'CNY'));
+    },
+  );
+
+  testEntries(
+    'an edit-locked row can be deleted and Undo is offered after commit',
+    (tester) async {
+      final id = await expense('Archived lunch');
+      await AccountService(fixture.db).archiveAccount(1);
+      final deletion = _PausedDeletionService(fixture.db);
+      try {
+        await open(tester, deletion: deletion);
+        await tap(tester, find.text('Select'));
+        await tap(tester, row(id));
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(find.byType(EntryFormScreen), findsNothing);
+        await tap(tester, find.text('Delete 1 entry'));
+        await tap(tester, find.text('Delete'));
+        expect(deletion.waitingForCommit.isCompleted, isTrue);
+        expect(find.text('Undo'), findsNothing);
+        expect(row(id), findsOneWidget);
+        deletion.release.complete();
+        await tester.pumpAndSettle();
+        expect(row(id), findsNothing);
+        expect(find.text('Undo'), findsOneWidget);
+        expect(
+          tester.widget<SnackBar>(find.byType(SnackBar)).duration,
+          const Duration(seconds: 8),
+        );
+        await tap(tester, find.text('Undo'));
+        expect(row(id), findsOneWidget);
+        expect(find.text('All entries'), findsOneWidget);
+      } finally {
+        if (!deletion.release.isCompleted) deletion.release.complete();
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+}
+
+class _PausedDeletionService extends DeletionService {
+  _PausedDeletionService(super.db);
+
+  final waitingForCommit = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<DeletionReceipt> deleteMany(List<int> transactionIds) async {
+    final receipt = await super.deleteMany(transactionIds);
+    waitingForCommit.complete();
+    await release.future;
+    return receipt;
+  }
 }
 
 class _DelayedPageLedger extends LedgerService {
