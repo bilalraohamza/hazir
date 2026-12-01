@@ -70,8 +70,8 @@
 - Lazy list with paging (`entryRows` offset).
 - Archived accounts open read-only (no add button), with a muted "Archived" line under the title.
 - If the account is deleted while the screen is open, pop back to Wealth.
-- [ ] Tests: opens from Wealth; month switch updates totals and list; transfer rows show the other side; edit from a row; archived read-only; deleted account pops; light and dark.
-- [ ] Commit `feat: account history`.
+- [x] Tests: opens from Wealth; month switch updates totals and list; transfer rows show the other side; edit from a row; archived read-only; deleted account pops; light and dark.
+- [x] Commit `feat: account history`.
 
 ### Task 4: Cash flow tab with Income view
 
@@ -158,3 +158,8 @@ These answers are part of the plan. Where they differ from a task above, these w
 21. Account history includes the muted "Balance" label above the balance. Transfer rows follow decision 7, not the mockup's "Transfer to Alipay" title. A row never repeats the category in the meta line when it is already the title.
 22. All entries gets the shared add button. It prefills from the filters: the account if exactly one is filtered; the kind from the type switch (Spending is expense, Income is income, Transfers is transfer, All is expense); the category if exactly one is filtered and it matches that kind.
 23. Scrolled tabs keep today's behaviour: the add button hides while scrolling down and returns on scrolling up, and the bottom navigation stays.
+
+### Account history follow-up (Task 3)
+24. History's Add form preselects the viewed account. The date defaults to today in the current month or the last day at local noon in a past month, and remains editable.
+25. For a locked row, use "Unarchive this account to edit its entries" when the viewed account is archived. If the viewed account is active and only the transfer counterparty is archived, name that account, for example "Unarchive Alipay to edit this transfer."
+26. Test that changing a page-two entry amount without changing its date refreshes that row and the monthly totals while the first page's contents stay the same.

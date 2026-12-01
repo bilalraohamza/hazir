@@ -10,11 +10,13 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
     required this.title,
     this.onBack,
     this.titleSpacing = 18,
+    this.actions = const [],
   });
 
   final Widget title;
   final VoidCallback? onBack;
   final double titleSpacing;
+  final List<Widget> actions;
 
   @override
   Size get preferredSize => const Size.fromHeight(56);
@@ -43,6 +45,7 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
           const HeaderSettingsButton(),
           const SizedBox(width: 6),
         ],
+        ...actions,
       ],
     );
   }

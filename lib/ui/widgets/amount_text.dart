@@ -15,6 +15,7 @@ class AmountText extends StatelessWidget {
     this.decimalSize,
     this.weight = FontWeight.w500,
     this.decoration,
+    this.color,
   });
 
   final Money m;
@@ -25,6 +26,7 @@ class AmountText extends StatelessWidget {
   final double? decimalSize;
   final FontWeight weight;
   final TextDecoration? decoration;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +44,7 @@ class AmountText extends StatelessWidget {
     final decimals = showDecimals && digits.length > 1 ? '.${digits[1]}' : '';
 
     final style = amountNumberStyle(
-      m.minor == 0 ? colors.muted : colors.ink,
+      color ?? (m.minor == 0 ? colors.muted : colors.ink),
       size,
       weight: weight,
     ).copyWith(decoration: decoration);
@@ -73,7 +75,7 @@ class AmountText extends StatelessWidget {
               TextSpan(
                 text: decimals,
                 style: style.copyWith(
-                  color: colors.muted,
+                  color: color ?? colors.muted,
                   fontSize: decimalSize ?? size / 2,
                 ),
               ),

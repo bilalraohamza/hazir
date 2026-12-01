@@ -354,9 +354,7 @@ class _WealthScreenState extends ConsumerState<WealthScreen> {
 
   Widget accountRow(AccountBalance item, {bool archived = false}) => row(
     Text(item.account.name, style: text.bodyMedium),
-    onTap: archived
-        ? null
-        : () => AccountEditSheet.show(context, account: item.account),
+    onTap: () => context.push('/account/${item.account.id}'),
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [

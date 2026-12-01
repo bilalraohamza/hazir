@@ -133,13 +133,15 @@ void main() {
     await open(tester);
     await tester.tap(find.text('WeChat'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit account'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('account-name')), 'Wallet');
     await tester.enterText(find.byKey(const Key('opening-balance')), '-15.50');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Wallet'), findsOneWidget);
     expect(amount(const Money(-1550, 'CNY')), findsWidgets);
-    await tester.tap(find.text('Wallet'));
+    await tester.tap(find.byTooltip('Edit account'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Archive'));
     await tester.pumpAndSettle();
@@ -156,6 +158,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Archived'), findsOneWidget);
+    expect(find.text('Wallet'), findsOneWidget);
+    expect(find.byTooltip('Edit account'), findsNothing);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
     expect(find.text('Wallet'), findsNothing);
   });
 
@@ -261,6 +267,8 @@ void main() {
       );
       await tester.tap(find.text('WeChat'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit account'));
+      await tester.pumpAndSettle();
       final field = find.byKey(const Key('opening-balance'));
       final controller = tester.widget<TextField>(field).controller!;
       expect(controller.text, '5,000.00');
@@ -305,6 +313,8 @@ void main() {
       );
       await tester.tap(find.text('WeChat'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit account'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Delete account'));
       await tester.pumpAndSettle();
       expect(find.text('Delete WeChat?'), findsOneWidget);
@@ -318,6 +328,8 @@ void main() {
       await tester.tap(find.text('Delete account and 2 entries'));
       await tester.pumpAndSettle();
       expect(find.text('WeChat'), findsNothing);
+      expect(find.text('Wealth'), findsWidgets);
+      expect(find.text('Balance'), findsNothing);
       expect(find.text('WeChat and 2 entries deleted'), findsOneWidget);
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();

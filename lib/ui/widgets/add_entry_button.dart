@@ -35,16 +35,20 @@ class AddEntryButton extends StatelessWidget {
 class AddEntryScaffold extends StatefulWidget {
   const AddEntryScaffold({
     super.key,
-    required this.header,
-    required this.onAdd,
+    this.header,
+    this.appBar,
+    this.onAdd,
     this.scrollKey,
+    this.scrollController,
     this.slivers = const [],
     this.fillRemaining,
   });
 
-  final Widget header;
-  final VoidCallback onAdd;
+  final Widget? header;
+  final PreferredSizeWidget? appBar;
+  final VoidCallback? onAdd;
   final Key? scrollKey;
+  final ScrollController? scrollController;
   final List<Widget> slivers;
   final Widget? fillRemaining;
 
@@ -91,33 +95,41 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
     // The tab bar consumes MediaQuery's bottom padding before building its pages.
     final view = View.of(context);
     final systemBottom = view.viewPadding.bottom / view.devicePixelRatio;
-    final clearance =
-        _buttonHeight + kFloatingActionButtonMargin + systemBottom;
+    final onAdd = widget.onAdd;
+    final clearance = onAdd == null
+        ? systemBottom
+        : _buttonHeight + kFloatingActionButtonMargin + systemBottom;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     final target = _visible ? 0.0 : 1.0;
     return ClipRect(
       child: Scaffold(
-        floatingActionButton: ExcludeSemantics(
-          excluding: !_visible,
-          child: IgnorePointer(
-            ignoring: !_visible,
-            child: TweenAnimationBuilder<double>(
-              duration: reducedMotion
-                  ? Duration.zero
-                  : const Duration(milliseconds: 200),
-              curve: Curves.easeOut,
-              tween: Tween(end: target),
-              child: AddEntryButton(onPressed: widget.onAdd),
-              builder: (context, animation, child) {
-                final slide = reducedMotion ? target : animation;
-                return Transform.translate(
-                  offset: Offset(0, clearance * slide),
-                  child: Visibility.maintain(visible: slide < 1, child: child!),
-                );
-              },
-            ),
-          ),
-        ),
+        appBar: widget.appBar,
+        floatingActionButton: onAdd == null
+            ? null
+            : ExcludeSemantics(
+                excluding: !_visible,
+                child: IgnorePointer(
+                  ignoring: !_visible,
+                  child: TweenAnimationBuilder<double>(
+                    duration: reducedMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                    tween: Tween(end: target),
+                    child: AddEntryButton(onPressed: onAdd),
+                    builder: (context, animation, child) {
+                      final slide = reducedMotion ? target : animation;
+                      return Transform.translate(
+                        offset: Offset(0, clearance * slide),
+                        child: Visibility.maintain(
+                          visible: slide < 1,
+                          child: child!,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
         body: SafeArea(
           top: false,
           bottom: false,
@@ -125,8 +137,9 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
             onNotification: _handleScroll,
             child: CustomScrollView(
               key: widget.scrollKey,
+              controller: widget.scrollController,
               slivers: [
-                widget.header,
+                ?widget.header,
                 ...widget.slivers,
                 SliverFillRemaining(
                   hasScrollBody: false,

@@ -7,6 +7,7 @@ import '../features/entry/entry_form_screen.dart';
 import '../features/settings/assistant_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/spending/spending_screen.dart';
+import '../features/wealth/account_history_screen.dart';
 import '../features/wealth/wealth_screen.dart';
 import '../ui/theme/app_colors.dart';
 import '../ui/widgets/placeholder_tab.dart';
@@ -67,6 +68,13 @@ GoRouter buildRouter() => GoRouter(
               ? null
               : _TabBar(shell),
         );
+      },
+    ),
+    GoRoute(
+      path: '/account/:id',
+      builder: (_, state) {
+        final id = int.tryParse(state.pathParameters['id'] ?? '');
+        return AccountHistoryScreen(key: ValueKey(id), accountId: id ?? -1);
       },
     ),
     GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
