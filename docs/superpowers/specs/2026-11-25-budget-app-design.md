@@ -84,47 +84,55 @@ Agent framework
 
 ## 6. Screens
 
-Bottom navigation, five tabs, in this order: Chat, Wealth, Spending, Goals, Upcoming. Settings is reached from a header icon. A "+" action for manual entry is available from Chat and from list screens.
+The five tabs are Chat, Wealth, Cash flow, Goals, and Upcoming, in that order. The settings gear sits in the tab header. Chat and the main money lists offer a manual entry action.
 
-Chat
-- Header: today's date, total balance in the main currency (large numerals), and one line "You can spend X until <end of month>" (see section 9).
-- Message stream: Rao's messages as plain right-aligned text; agent results as receipt cards; agent text as plain sentences.
-- Receipt card for a saved or proposed entry: category icon tinted by currency color, title, category and account, amount; for expenses with a category limit, a progress line "Food in November: 1,050 of 1,200"; actions Undo and Edit (saved) or Confirm and Edit (needs confirmation).
-- Input: one text field ("What did you spend or earn?") and a send button.
-- History is stored on the phone only.
+Wealth, Cash flow, Goals, and Upcoming use the same header. The large title collapses to a compact pinned header with a hairline divider when the tab has scrollable content and the user scrolls. Goals and Upcoming currently show placeholders, so their headers stay expanded while there is nothing to scroll. Chat keeps a fixed compact header while messages scroll. On Cash flow, the Spending / Income switch and month controls stay pinned above the divider.
 
-Wealth (accounts are part of this tab)
-- Total worth in the main currency, change this month, and the part of that change caused by exchange rates, shown separately from spending.
-- Toggle: Combined (everything converted to the main currency) or By currency (separate totals per currency, no conversion).
-- Currency share bar, then accounts grouped by currency with a subtotal per group. Non-main-currency amounts also show their main-currency equivalent in secondary text.
-- History line chart of total worth over 3, 6 or 12 months.
-- Debts section: total owed to Rao, total Rao owes, and each person with amount left and due date.
-- Account management: add, rename, archive, mark as credit, set currency and opening balance.
+### Chat
 
-Spending
-- By category and by month, with charts; month picker.
-- Each category with a limit shows a progress bar and the current warning state.
-- Tapping a category lists its entries; entries can be edited or deleted.
+- The fixed header shows the Chat title and settings gear. Rao's messages appear on the right. Assistant replies appear as text and as cards for saved entries, proposals, and results. The composer shows "What did you spend or earn?" and a send button.
+- Saved entries offer Undo and Edit. Proposals offer confirmation before changes are applied. Confirm, Edit, and Undo preserve the reading position. New messages, replies, and cards bring the latest content into view. History stays on the phone.
+- The composer stays above the keyboard or the tab bar, whichever takes more space. Covered tabs cannot be tapped, and their return does not lift the composer a second time.
+- The affordability work in section 9 includes a planned date and balance overview and a “You can spend” summary. Category limit progress is planned for Plan 3.
 
-Goals
-- Each goal: name, target amount and currency, target date, amount reserved so far and from which accounts, progress, and the amount per month still needed to reach it on time.
-- Actions: put money toward a goal, release money, edit, delete.
+### Wealth and account history
 
-Upcoming
-- Recurring and one-time future items (expenses and income), sorted by due date, with amount, account and how it repeats.
+- Combined shows worth in the main currency, a currency share bar when rates are available, and account groups by currency. By currency shows a separate total for each currency and the accounts in each group.
+- Tapping an account opens its history. The screen shows the current balance and the selected month's Money in and Money out totals in the account's currency. Entries are grouped by local day and load as the user scrolls.
+- A transfer row shows the counterparty and the amount on the viewed account's side. Active account histories offer editing and an Add action that prefills the account. Archived account histories stay available for reading. Editing a transfer requires both accounts to be active.
+- Changes in worth, the exchange-rate effect, and a worth chart covering 3, 6, or 12 months are planned. Debts and credit-account management are planned for Plan 4.
 
-Settings
-- Main currency, interface language, theme (follows system), AI provider, large-amount threshold, warning thresholds, categories (add, rename, merge), app lock, backups and export.
+### Cash flow
 
-Layouts of Spending, Goals and Upcoming are left to the builder within the design system in section 12; Rao reviews them during the build.
+- Spending and Income share the selected month. The next-month control is disabled in the current month. Each view shows a converted total and category rows with entry counts and share bars.
+- Tapping a category opens its entries. Editing requires an active account. Deletion asks for confirmation and offers Undo, including for entries on archived accounts. Income excludes opening balances and transfers between Rao's accounts.
+- All entries opens from either view with only the viewed month selected. The old `/spending` route redirects to `/cashflow`.
+- Plan 3 will add category budget limits, progress against those limits, and warnings.
+
+### All entries
+
+- The screen opens directly at `/entries`. It offers Spending, Income, and Transfers views alongside All. Filters cover month, account, and category, and search matches literal text in notes. The list is grouped by local day and loads in pages.
+- In, Out, and Net cover the full filtered result. The screen shows which currencies were excluded when rates are unavailable. Entry rows keep their original currency.
+- Select all captures the entries that match when it is tapped. Confirmed bulk deletion removes the captured entries together. If one is missing or has stopped matching when the delete is confirmed, the batch is rejected and the selection refreshes. Undo is available for eight seconds after deletion and restores the original entries.
+
+### Goals and Upcoming
+
+- Both tabs use the shared header and currently show placeholders.
+- Plan 4 will add goals with target amounts, currencies, dates, progress, and the amount needed per month. Users will be able to add or release contributions, edit goals, and delete them.
+- Plan 3 will add one-time and recurring expenses and income with due dates and reminders.
+
+### Settings
+
+- Main currency, theme, account and category management, and Assistant settings including the save threshold are available.
+- Interface language, budget warning thresholds, app lock, backups, and export are planned.
 
 ## 7. Money rules
 
 - Amounts are stored as integers in the currency's minor unit (fen, paisa, cent). No floating point anywhere in money logic.
 - Every account has exactly one currency. Every transaction is stored in its account's original currency and is never rewritten when rates change.
-- Conversion happens only for display and for combined totals, using the cached daily rate.
+- For display and combined totals, Wealth uses the latest available rates. Cash flow and All entries use the rate snapshot day stored on each entry.
 - Main currency is CNY by default and can be changed in Settings; changing it only changes display.
-- Rate history (builder's call): the free rate API has no history, so the app saves one rate snapshot per day from install onward in a rates table. Each transaction stores the rate snapshot day it uses (frozen once set), so it can be converted to any main currency consistently. Category limits and monthly spending use each entry's stored rate, so they never shift when rates move. The Wealth history chart and the exchange-rate effect use the daily snapshots; dates before install show no history. If a day's fetch fails, the last saved rate is used and marked as such.
+- The app saves daily rate snapshots when available. An entry can use the most recent snapshot on or before its local date. If no applicable rate is available, its original amount stays visible and the converted total identifies the exclusion. The planned Wealth chart and exchange-rate effect will use daily snapshots.
 - Starting currencies: CNY, PKR, USD. Any ISO currency can be added.
 - Starting accounts (all editable) are WeChat, Alipay, Bank card and Cash (CNY) in CNY, Pakistani bank, Cash (PKR), JazzCash and Easypaisa in PKR, and USD account in USD.
 
@@ -138,24 +146,24 @@ Categories
 - Income starter list: Scholarship/Stipend, From family, Part-time work, Gift, Refund, Other.
 - The agent must use an existing category if one fits. If none fits, it asks Rao before creating a new one. Categories can be added, renamed and merged in Settings.
 
-Budget limits
+Budget limits (planned for Plan 3)
 - Optional monthly limit per expense category, set in any currency and compared in the main currency.
 - Warning thresholds default to 80% and 100%, adjustable in Settings, and shown next to each limit.
-- When an entry crosses a threshold, the agent's reply says so, and the Spending tab shows it.
+- When an entry crosses a threshold, the agent's reply says so, and the Spending view of Cash flow will show it.
 
-Recurring and upcoming items
+Recurring and upcoming items (planned for Plan 3)
 - An item has amount, currency, account, category, kind (expense or income), due date and repeat rule (none, weekly, monthly on a day, yearly).
 - All items appear in Upcoming. Expense items due before the end of the month reduce "can I afford it" and "You can spend"; income items never add to them until received (section 9).
 - On the due date a local notification offers Paid, Change amount, Skip. Nothing touches a balance until Rao confirms.
 
-Goals (contributions model, decided by Rao)
+Goals (contributions model, planned for Plan 4)
 - Name, target amount and currency, target date.
 - Rao puts money toward a goal ("put 500 toward laptop from Alipay"). The money stays in its real account but is marked as reserved for that goal. Reserved money still counts in balances and total worth, but not in "You can spend".
 - Money can be released from a goal back to free money. When a goal is reached or deleted, its reserved money is released.
 - Progress = reserved amount / target. Monthly amount needed = (target - reserved) / months left. Both calculated by the app.
 - An account cannot have more reserved than its balance; the app rejects it.
 
-Debts and credit (decided by Rao)
+Debts and credit (planned for Plan 4)
 - Credit accounts: an account can be marked as credit (for example Huabei or a credit card). Its balance can go negative. Spending with it is a normal expense; paying it off from another account is a transfer, not spending.
 - Personal debts with people, two directions: "I owe" and "owed to me". Each has the person's name (as Rao types it), amount, currency, optional due date and optional note.
 - Lending money moves it out of an account and creates an "owed to me" record. It is not spending. Borrowing moves money into an account and creates an "I owe" record. It is not income.
@@ -203,12 +211,16 @@ Extensibility
 
 ## 9. Derived numbers (calculated by the app)
 
-- Balance of an account: opening balance plus all its transactions.
-- Total worth: sum of account balances (credit accounts negative) plus money owed to Rao minus money Rao owes, converted to the main currency.
-- Exchange-rate effect for a period: change in total worth caused only by rate changes on non-main-currency balances, shown separately from spending.
-- Affordability and "You can spend X until end of month": total balance of non-archived, non-credit accounts in the main currency, minus money reserved for goals, minus unpaid upcoming expenses and debt payments due before the end of the month. Expected income is never counted until it arrives (decided by Rao). Money owed to Rao is not counted until repaid.
+- Account balance includes the opening balance and all movements. The monthly Money in and Money out boxes in Account History use the account's own currency and exclude the opening balance.
+- Combined worth converts account balances into the main currency. Plan 4 will add money owed to Rao and subtract money he owes, alongside credit-account balances.
+- Spending and Income are period totals that exclude transfers and opening balances. In All entries, transfers affect In, Out, and Net only when an account is selected. The contribution is the movement on that account's side.
+- All entries converts each applicable movement at its stored snapshot before summing. In and Out can show the converted portions and list excluded currencies. Net is available when both sides are complete.
+- The planned exchange-rate effect will show the change in worth caused by rate changes on non-main-currency balances separately from spending.
+- The planned full affordability calculation and “You can spend X until end of month” summary will use the main-currency balance of active, non-credit accounts. They will subtract money reserved for goals and unpaid expenses and debt payments due by month-end. Expected income and money owed to Rao will count once received.
 
 ## 10. Security, privacy, backup
+
+App lock, encrypted backups, and backup restore are planned.
 
 - Optional fingerprint or phone-PIN lock when the app opens (on by default, can be turned off).
 - API keys stored with secure storage, never in source code.
@@ -226,7 +238,7 @@ Extensibility
 
 ## 12. Visual design system
 
-One design for light and dark. Layout, type, accent and icons are identical; only ground, surface and ink colors flip, through theme tokens.
+Light and dark share the same layout, type, and icons. Theme tokens supply the mode-specific colors.
 
 Color tokens
 | Token | Light | Dark |
@@ -240,12 +252,15 @@ Color tokens
 | Yuan | #C8463A | #E0705F |
 | Rupee | #2F8F5B | #5DBE88 |
 | Dollar | #5F8696 | #8FB3C2 |
+| Gain | #2F7A4F | #7FD1A0 |
+| Warning | #A32D2D | #F09595 |
+| Bubble | #D3DDD4 | #24332C |
 
 Color rules
-- Brass is the only accent and is used only as a fill (send button, Confirm, active tab highlight, limit bars below 100%), always with dark ink (#15201B) on top. Never as text color, because brass text on the light ground fails contrast.
-- Undo and Edit are brass-outlined buttons with ink text.
-- Currency colors appear only to show which currency something is in (icon tint, currency groups, share bar).
-- Expenses are shown in ink with a minus sign, not in red. Green only for gains, warning color only for limits over 100%.
+- Brass is used as a fill for actions and selection, with dark ink (#15201B) on top. The deletion Undo bar uses the surface color, a rule border, and a brass Undo button.
+- Currency colors show which currency something is in, such as account groups or the share bar.
+- Cash flow's Spending and Income summaries use ink for nonzero amounts. Spending detail keeps its signed ink amounts, and Income detail uses gain. Converted equivalents in category detail use muted text.
+- Account History and All entries use gain for incoming money and warning for outgoing money. A transfer in All entries without an account filter uses ink. With an account filter or in Account History, the amount is signed and colored for the viewed account's movement. Net uses ink when available.
 - All text meets 4.5:1 contrast in both modes.
 
 Type
@@ -259,6 +274,7 @@ Icons
 
 Patterns
 - Receipt cards for entries; plain-language summaries ("You can spend ¥1,310 until 30 Nov") instead of dashboard labels; accounts grouped by currency.
+- Segmented controls keep labels in place as the brass selection moves. Cash flow and All entries keep their summary space while the new view loads.
 
 ## 13. Testing priorities
 
@@ -268,7 +284,7 @@ Patterns
 
 ## 14. Left to the builder
 
-- Exact screen layouts of Spending, Goals, Upcoming and Settings, within section 12.
+- Detailed layouts for the planned Goals, Upcoming, and later Settings features, within section 12.
 - Icon choice per category.
 - Launcher icon design (app name is decided: Hazir, Urdu for "present, at your service").
 - Animation details, kept minimal.

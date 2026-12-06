@@ -112,7 +112,10 @@
 
 - Update the design document: tab names (Chat, Wealth, Cash flow, Goals, Upcoming), the header rule, the color rule above, money history.
 - Build the signed release split APKs. Rao installs and checks: tap WeChat in Wealth, switch months, Cash flow Income view, All entries with an account filter, select three entries and delete then Undo, collapsing headers in light and dark.
-- [ ] Commit `docs: plan 2.5 complete`.
+- Phone review follow-up: use one sliding indicator with stable labels across Cash flow, All entries, Wealth, the Settings theme picker, and the entry form. Keep the Wealth layout and reserve the summary space during Cash flow and All entries loading. Verify Cash flow switching with the header collapsed.
+- Chat follow-up: preserve the reading position on Confirm, Edit, and Undo. Keep the tab bar in the shell layout so the composer settles above it as the keyboard closes.
+- [x] Phone check passed on 2026-12-06. Rao confirmed the in-place update and Task 7 checks on the signed ARM64 release (`com.rao.budget_app`, version code `2001`). The retest covered segmented controls, Chat Confirm, Edit, and Undo, and keyboard dismissal with the composer still focused. APK SHA-256 `446610b9c10ce8ebb96ce4074bd8bdc096c7d95152d27de85a51dc1bd46d10de`.
+- [x] Commit `docs: plan 2.5 complete`.
 
 ## Decisions from the understanding check (2026-11-30)
 
