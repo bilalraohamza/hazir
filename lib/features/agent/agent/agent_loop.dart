@@ -52,6 +52,9 @@ class AgentLoop {
   final _busy = ValueNotifier(false);
 
   ValueListenable<bool> get busy => _busy;
+  bool _thinking = false;
+
+  bool get isThinking => _thinking;
 
   Future<void> send(String userText, {VoidCallback? onStored}) async {
     if (userText.trim().isEmpty) return;
@@ -59,7 +62,7 @@ class AgentLoop {
       final turnId = await _chat.addUser(userText);
       onStored?.call();
       await _run(await _chat.userMessage(turnId));
-    });
+    }, thinking: true);
   }
 
   Future<void> retry(int turnId) => _whileIdle(() async {
@@ -73,16 +76,21 @@ class AgentLoop {
     }
     await _chat.setActionStatus(newest.id, 'cancelled');
     await _run(turn.user, retrying: true);
-  });
+  }, thinking: true);
 
-  Future<void> _whileIdle(Future<void> Function() work) async {
+  Future<void> _whileIdle(
+    Future<void> Function() work, {
+    bool thinking = false,
+  }) async {
     if (_busy.value) return;
+    _thinking = thinking;
     _busy.value = true;
     try {
       await work();
     } catch (_) {
       // A storage failure can also prevent recording the error in chat.
     } finally {
+      _thinking = false;
       _busy.value = false;
     }
   }

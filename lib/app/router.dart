@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -68,18 +70,15 @@ GoRouter buildRouter() => GoRouter(
             routes: [GoRoute(path: tab.path, builder: (_, _) => tab.screen)],
           ),
       ],
-      builder: (context, _, shell) {
-        final chatActive = shell.currentIndex == 0;
-        final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-        return Scaffold(
-          // Chat's scaffold handles its own keyboard inset.
-          resizeToAvoidBottomInset: chatActive ? false : null,
-          body: shell,
-          bottomNavigationBar: chatActive && keyboardOpen
-              ? null
-              : _TabBar(shell),
-        );
-      },
+      builder: (context, _, shell) => Scaffold(
+        // With the bar mounted, Scaffold reserves the larger of the keyboard
+        // inset and the bar's full height, then consumes the inset for the body.
+        body: shell,
+        bottomNavigationBar: _TabBar(
+          shell,
+          keyboardAware: shell.currentIndex == 0,
+        ),
+      ),
     ),
     GoRoute(
       path: '/account/:id',
@@ -129,18 +128,20 @@ GoRouter buildRouter() => GoRouter(
 );
 
 class _TabBar extends StatelessWidget {
-  const _TabBar(this.shell);
+  const _TabBar(this.shell, {required this.keyboardAware});
   final StatefulNavigationShell shell;
+  final bool keyboardAware;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = theme.extension<AppColors>()!;
-    return Material(
+    final bar = Material(
       color: c.ground,
       shape: Border(top: BorderSide(color: c.rule)),
       child: SafeArea(
         top: false,
+        maintainBottomViewPadding: keyboardAware,
         child: Row(
           children: [
             for (final (index, tab) in _tabs.indexed)
@@ -197,5 +198,34 @@ class _TabBar extends StatelessWidget {
         ),
       ),
     );
+
+    if (!keyboardAware) return bar;
+
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final covered = keyboardInset > MediaQuery.viewPaddingOf(context).bottom;
+    // Clip the part behind the keyboard without changing the bar's layout size.
+    return ClipRect(
+      clipper: _KeyboardTabClip(keyboardInset),
+      child: ExcludeSemantics(
+        excluding: covered,
+        child: ExcludeFocus(
+          excluding: covered,
+          child: IgnorePointer(ignoring: covered, child: bar),
+        ),
+      ),
+    );
   }
+}
+
+class _KeyboardTabClip extends CustomClipper<Rect> {
+  const _KeyboardTabClip(this.inset);
+
+  final double inset;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width, math.max(0, size.height - inset));
+
+  @override
+  bool shouldReclip(_KeyboardTabClip oldClipper) => inset != oldClipper.inset;
 }

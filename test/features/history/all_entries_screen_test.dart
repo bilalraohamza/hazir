@@ -72,9 +72,9 @@ void main() {
     addTearDown(router.dispose);
     await tester.pumpWidget(
       fixture.build(
+        ledger: ledger,
         child: ProviderScope(
           overrides: [
-            ledgerServiceProvider.overrideWithValue(ledger),
             if (deletion != null)
               deletionServiceProvider.overrideWithValue(deletion),
           ],
@@ -170,6 +170,38 @@ void main() {
       expect(router.routeInformationProvider.value.uri.path, '/cashflow');
     });
   }
+
+  testEntries(
+    'a filter change keeps the totals card while the new totals load',
+    (tester) async {
+      final delayed = _DelayedTotalsLedger(fixture);
+      addTearDown(() {
+        if (!delayed.release.isCompleted) delayed.release.complete();
+      });
+      ledger = delayed;
+      await expense('Lunch today');
+      await open(tester);
+      final label = find.text('In');
+      final labelRect = tester.getRect(label);
+      final controls = find.text('Transfers');
+      final controlsRect = tester.getRect(controls);
+      await tap(tester, controls);
+
+      expect(delayed.waitingForTotals, isTrue);
+      expect(label, findsOneWidget);
+      expect(tester.getRect(label), labelRect);
+      expect(tester.getRect(controls), controlsRect);
+      expect(find.text('Lunch today'), findsNothing);
+      expect(find.text('No entries match these filters.'), findsNothing);
+      expect(out, findsNothing);
+
+      delayed.release.complete();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(label), labelRect);
+      expect(find.text('No entries match these filters.'), findsOneWidget);
+      expect(amount(tester, out).m, const Money(0, 'CNY'));
+    },
+  );
 
   testEntries(
     'both Cash flow views open All entries with only the month preset',
@@ -789,6 +821,23 @@ void main() {
       }
     },
   );
+}
+
+class _DelayedTotalsLedger extends LedgerService {
+  _DelayedTotalsLedger(ShellFixture fixture)
+    : super(fixture.db, FxService(fixture.db, fixture.api));
+
+  final release = Completer<void>();
+  bool waitingForTotals = false;
+
+  @override
+  Stream<EntryTotals> watchEntryTotals(EntryFilter filter) async* {
+    if (filter.kind == EntryKind.transfer) {
+      waitingForTotals = true;
+      await release.future;
+    }
+    yield* super.watchEntryTotals(filter);
+  }
 }
 
 class _PausedDeletionService extends DeletionService {

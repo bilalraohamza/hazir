@@ -123,6 +123,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               row(
                 leading: glyph(PhosphorIconsDuotone.sun),
                 title: const Text('Theme'),
+                fitTrailing: true,
                 trailing: const Padding(
                   padding: EdgeInsets.only(
                     right: _valueCaretGap + _valueCaretSize,
@@ -254,6 +255,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     Widget? leading,
     Widget? trailing,
     VoidCallback? onTap,
+    bool fitTrailing = false,
   }) => InkWell(
     onTap: onTap,
     child: Container(
@@ -262,8 +264,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       child: Row(
         children: [
           if (leading != null) ...[leading, const SizedBox(width: 10)],
-          Expanded(child: title),
-          if (trailing != null) ...[const SizedBox(width: 4), trailing],
+          if (fitTrailing) title else Expanded(child: title),
+          if (trailing != null) ...[
+            const SizedBox(width: 4),
+            if (fitTrailing)
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: trailing,
+                ),
+              )
+            else
+              trailing,
+          ],
         ],
       ),
     ),

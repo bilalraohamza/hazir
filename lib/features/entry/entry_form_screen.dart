@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../ui/widgets/amount_text.dart';
+import '../../ui/widgets/brass_toggle.dart';
 import '../../ui/widgets/category_icons.dart';
 import '../../ui/widgets/money_input.dart';
 import '../../ui/widgets/deletion_feedback.dart';
@@ -535,41 +536,20 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
     );
   }
 
-  Widget segments() => Container(
-    padding: const EdgeInsets.all(3),
-    decoration: BoxDecoration(
-      color: Color.alphaBlend(colors.rule.withValues(alpha: .4), colors.ground),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Row(
-      children: [
-        for (final label in ['Expense', 'Income', 'Transfer'])
-          Expanded(
-            child: TextButton(
-              style: TextButton.styleFrom(
-                backgroundColor: kind == label.toLowerCase()
-                    ? colors.brass
-                    : null,
-                foregroundColor: kind == label.toLowerCase()
-                    ? colors.onBrass
-                    : colors.muted,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              onPressed: () => change(() {
-                if (kind != label.toLowerCase()) {
-                  kind = label.toLowerCase();
-                  category = choices.firstOrNull?.id;
-                  resetConversion();
-                }
-              }),
-              child: Text(label),
-            ),
-          ),
-      ],
-    ),
+  Widget segments() => BrassToggle(
+    options: const [
+      ('Expense', 'expense'),
+      ('Income', 'income'),
+      ('Transfer', 'transfer'),
+    ],
+    selected: kind,
+    onChanged: (selection) => change(() {
+      kind = selection;
+      category = choices.firstOrNull?.id;
+      resetConversion();
+    }),
   );
+
   Widget hero() {
     final style = amountNumberStyle(colors.ink, 60);
     final currency = currencyOf(account(source)?.currency ?? 'CNY');

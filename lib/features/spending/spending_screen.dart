@@ -47,7 +47,6 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
   late DateTime month = DateUtils.dateOnly(DateTime(now.year, now.month));
 
   _CashFlowView view = _CashFlowView.spending;
-  bool get isIncome => view == _CashFlowView.income;
 
   AppColors get colors => Theme.of(context).extension<AppColors>()!;
   TextTheme get text => Theme.of(context).textTheme;
@@ -76,11 +75,20 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
   Widget build(BuildContext context) {
     final today = now;
     final nextAllowed = month.isBefore(DateTime(today.year, today.month));
+    final otherView = view == _CashFlowView.spending
+        ? _CashFlowView.income
+        : _CashFlowView.spending;
     final summary = ref.watch(_categorySummary((view, month)));
+    final otherCategories = ref
+        .watch(_categorySummary((otherView, month)))
+        .value;
     final currency = ref.watch(mainCurrencyProvider);
 
     final categories = summary.value;
     final main = currency.value;
+    final status = summary.hasError || currency.hasError
+        ? 'Could not load ${view.name}.'
+        : 'Loading ${view.name}…';
 
     return AddEntryScaffold(
       header: TabHeader(
@@ -148,74 +156,114 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
         ),
       ),
       onAdd: addEntry,
-      scrollKey: PageStorageKey((view, month)),
+      // Keep the pinned header mounted, even when the new view is short.
+      scrollKey: PageStorageKey(month),
+      minimumScrollExtent: TabHeader.collapseExtent,
       slivers: [
-        if (categories != null && main != null) content(categories, main),
+        if (categories != null && main != null)
+          content(view, categories, main)
+        else if (otherCategories != null && main != null)
+          content(otherView, otherCategories, main, status: status)
+        else
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 66),
+              child: Text(status, style: muted),
+            ),
+          ),
         allEntriesLink(),
       ],
-      fillRemaining:
-          (categories == null || main == null) &&
-              (summary.hasError || currency.hasError)
-          ? Center(child: Text('Could not load ${view.name}.'))
-          : null,
     );
   }
 
-  Widget content(List<CategorySpend> categories, String main) {
+  Widget content(
+    _CashFlowView contentView,
+    List<CategorySpend> categories,
+    String main, {
+    String? status,
+  }) {
+    final isIncome = contentView == _CashFlowView.income;
     final summary = SpendingSummary(categories, mainCurrency: main);
     final total = summary.total;
     final excluded = summary.unconvertedCount;
+    final rows = <Widget>[
+      Text(
+        '${contentView.headline} in ${DateFormat('MMMM').format(month)}',
+        style: muted,
+      ),
+      const SizedBox(height: 5),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: AmountText(
+            total,
+            key: ValueKey('${contentView.name}-total'),
+            color: isIncome ? colors.ink : null,
+            size: 44,
+            showDecimals: false,
+          ),
+        ),
+      ),
+      if (excluded > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            isIncome
+                ? (excluded == 1
+                      ? '1 income entry is excluded from the total because its exchange rate is unavailable.'
+                      : '$excluded income entries are excluded from the total because their exchange rates are unavailable.')
+                : "$excluded entries in other currencies aren't included yet. They'll be added when exchange rates are available.",
+            style: muted,
+          ),
+        ),
+      const SizedBox(height: 18),
+      if (categories.isEmpty)
+        empty(contentView)
+      else
+        for (final category in categories)
+          categoryRow(contentView, category, total),
+      if (isIncome)
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Text(
+            'Transfers between your own accounts and opening balances are never counted as income.',
+            style: muted,
+          ),
+        ),
+    ];
+
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
       sliver: SliverList.list(
-        children: [
-          Text(
-            '${view.headline} in ${DateFormat('MMMM').format(month)}',
-            style: muted,
-          ),
-          const SizedBox(height: 5),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: AmountText(
-                total,
-                key: ValueKey('${view.name}-total'),
-                color: isIncome ? colors.ink : null,
-                size: 44,
-                showDecimals: false,
-              ),
-            ),
-          ),
-          if (excluded > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                isIncome
-                    ? (excluded == 1
-                          ? '1 income entry is excluded from the total because its exchange rate is unavailable.'
-                          : '$excluded income entries are excluded from the total because their exchange rates are unavailable.')
-                    : "$excluded entries in other currencies aren't included yet. They'll be added when exchange rates are available.",
-                style: muted,
-              ),
-            ),
-          const SizedBox(height: 18),
-          if (categories.isEmpty)
-            empty()
-          else
-            for (final category in categories) categoryRow(category, total),
-          if (isIncome)
-            Padding(
-              padding: const EdgeInsets.only(top: 14),
-              child: Text(
-                'Transfers between your own accounts and opening balances are never counted as income.',
-                style: muted,
-              ),
-            ),
-        ],
+        children: status == null
+            ? rows
+            : [
+                Stack(
+                  children: [
+                    _reserveSpace(rows.first),
+                    PositionedDirectional(
+                      top: 0,
+                      start: 0,
+                      end: 0,
+                      child: Text(
+                        status,
+                        style: muted,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                for (final row in rows.skip(1)) _reserveSpace(row),
+              ],
       ),
     );
   }
+
+  // Retain the outgoing view's extent while hiding its values and actions.
+  Widget _reserveSpace(Widget child) =>
+      IgnorePointer(child: Opacity(opacity: 0, child: child));
 
   Widget allEntriesLink() => SliverPadding(
     padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
@@ -241,7 +289,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
     ),
   );
 
-  Widget empty() => Padding(
+  Widget empty(_CashFlowView contentView) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 34),
     child: Column(
       children: [
@@ -254,7 +302,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
         ),
         const SizedBox(height: 10),
         Text(
-          'No ${view.name} recorded in $monthLabel.',
+          'No ${contentView.name} recorded in $monthLabel.',
           textAlign: TextAlign.center,
           style: muted,
         ),
@@ -265,14 +313,18 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
             foregroundColor: colors.onBrass,
           ),
           onPressed: addEntry,
-          child: Text('Add ${view.kind}'),
+          child: Text('Add ${contentView.kind}'),
         ),
       ],
     ),
   );
 
-  Widget categoryRow(CategorySpend item, Money total) => Column(
-    key: ValueKey('${view.name}-category-${item.category.id}'),
+  Widget categoryRow(
+    _CashFlowView contentView,
+    CategorySpend item,
+    Money total,
+  ) => Column(
+    key: ValueKey('${contentView.name}-category-${item.category.id}'),
     children: [
       InkWell(
         onTap: () => Navigator.of(context, rootNavigator: true).push(
@@ -326,7 +378,9 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
                               child: AmountText(
                                 item.total,
                                 size: 16,
-                                color: isIncome ? colors.ink : null,
+                                color: contentView == _CashFlowView.income
+                                    ? colors.ink
+                                    : null,
                               ),
                             ),
                           ),
@@ -343,7 +397,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
                           width: double.infinity,
                           child: FractionallySizedBox(
                             key: ValueKey(
-                              '${view.name}-share-${item.category.id}',
+                              '${contentView.name}-share-${item.category.id}',
                             ),
                             alignment: Alignment.centerLeft,
                             widthFactor: total.minor == 0

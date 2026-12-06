@@ -75,21 +75,45 @@ final _categoryIconProvider = StreamProvider.autoDispose.family<String?, int>((
       .map((row) => row?.iconKey);
 });
 
-class ChatActionCard extends ConsumerWidget {
+class ChatActionCard extends ConsumerStatefulWidget {
   const ChatActionCard({
     super.key,
     required this.action,
     required this.userText,
     required this.newest,
     required this.busy,
+    this.onTransactionAction,
   });
 
   final ChatAction action;
   final String? userText;
   final bool newest, busy;
+  final VoidCallback? onTransactionAction;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ChatActionCard> createState() => _ChatActionCardState();
+}
+
+class _ChatActionCardState extends ConsumerState<ChatActionCard> {
+  bool _confirming = false;
+
+  ChatAction get action => widget.action;
+
+  Future<void> _confirm() async {
+    final loop = ref.read(agentLoopProvider);
+    if (loop.busy.value) return;
+    widget.onTransactionAction?.call();
+    setState(() => _confirming = true);
+    try {
+      await loop.confirm(action.id);
+    } finally {
+      if (mounted) setState(() => _confirming = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ChatActionCard(:userText, :newest, :busy) = widget;
     final colors = Theme.of(context).extension<AppColors>()!;
     if (action.kind == 'answer') return _answer(colors);
     if (action.kind == 'error') {
@@ -111,9 +135,10 @@ class ChatActionCard extends ConsumerWidget {
         : null;
     final receipt = _Receipt.fromPreview(preview, iconKey: iconKey);
     final id = action.transactionId;
-    final live = entryTool && completed && id != null
-        ? ref.watch(_receiptProvider(id)).value
+    final liveReceipt = entryTool && completed && id != null
+        ? ref.watch(_receiptProvider(id))
         : null;
+    final live = liveReceipt?.value;
     final deleted = live != null && live.receipt == null;
     final struck = deleted || action.status == 'undone';
     final confirmLabel = preview['confirm_label'] as String?;
@@ -142,6 +167,7 @@ class ChatActionCard extends ConsumerWidget {
       'undone' => 'Undone, the entry was removed',
       'cancelled' => 'Cancelled',
       'failed' => _failureText(_decode(action.resultJson)),
+      'pending' when _confirming => 'Confirming…',
       'pending' when destructive => 'Needs your OK',
       'pending' when assumptions.isNotEmpty =>
         '${assumptions.first.split(' assumed:').first} assumed, check it',
@@ -204,7 +230,12 @@ class ChatActionCard extends ConsumerWidget {
             _plain(
               'Cancel',
               colors,
-              busy ? null : () => loop.cancel(action.id),
+              busy
+                  ? null
+                  : () {
+                      if (entryTool) widget.onTransactionAction?.call();
+                      loop.cancel(action.id);
+                    },
               muted: true,
             ),
             if (visibleReceipt != null && receipt != null)
@@ -218,19 +249,27 @@ class ChatActionCard extends ConsumerWidget {
             _filled(
               confirmLabel ?? 'Confirm',
               colors,
-              busy ? null : () => loop.confirm(action.id),
+              busy
+                  ? null
+                  : entryTool
+                  ? _confirm
+                  : () => loop.confirm(action.id),
               destructive: destructive,
             ),
           ],
-          if (completed && id != null && live?.receipt != null) ...[
+          // Keep the new footer in place while the live receipt loads.
+          if (completed &&
+              id != null &&
+              (live?.receipt != null || liveReceipt?.isLoading == true)) ...[
             if (_addTools.contains(action.toolName))
               _plain(
                 'Undo',
                 colors,
-                busy
+                busy || live?.receipt == null
                     ? null
                     : () async {
                         if (loop.busy.value) return;
+                        widget.onTransactionAction?.call();
                         final undone = await loop.undo(action.id);
                         if (!undone && context.mounted) {
                           showDeletionFeedback(
@@ -243,7 +282,12 @@ class ChatActionCard extends ConsumerWidget {
             _plain(
               'Edit',
               colors,
-              busy ? null : () => context.push<int>('/entry?edit=$id'),
+              busy || live?.receipt == null
+                  ? null
+                  : () {
+                      widget.onTransactionAction?.call();
+                      context.push<int>('/entry?edit=$id');
+                    },
             ),
           ],
         ],
@@ -307,6 +351,7 @@ class ChatActionCard extends ConsumerWidget {
   ) async {
     final loop = ref.read(agentLoopProvider);
     if (loop.busy.value) return;
+    widget.onTransactionAction?.call();
     final entryId = preview['entry_id'];
     final args = preview['arguments'];
     final rate = args is Map ? args['rate'] : null;

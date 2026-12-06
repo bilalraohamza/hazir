@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:budget_app/features/accounts/account_service.dart';
 import 'package:budget_app/features/entry/entry_form_screen.dart';
 import 'package:budget_app/core/money/money.dart';
@@ -32,9 +34,11 @@ void main() {
     WidgetTester tester, {
     DateTime? today,
     Brightness brightness = Brightness.light,
+    LedgerService? summaryLedger,
   }) async {
     await tester.pumpWidget(
       fixture.build(
+        ledger: summaryLedger,
         child: MaterialApp(
           theme: buildTheme(brightness),
           home: SpendingScreen(clock: () => today ?? november),
@@ -123,7 +127,95 @@ void main() {
       await tap(tester, find.byTooltip('Previous month'));
       expect(find.text('October 2026'), findsOneWidget);
     });
+    testWidgets('view switch keeps Cash flow collapsed in ${brightness.name}', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 440));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.runAsync(() async {
+        for (var category = 1; category <= 12; category++) {
+          await expense(2800, category: category);
+        }
+      });
+      await show(tester, brightness: brightness);
+      final title = find.text('Cash flow');
+      final label = find.text('Income');
+      final month = find.text('November 2026');
+      final scrollable = find.byType(Scrollable);
+      final position = tester.state<ScrollableState>(scrollable).position;
+      position.jumpTo(160);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(title).style!.fontSize, 19);
+      final labelRect = tester.getRect(label);
+      final monthRect = tester.getRect(month);
+
+      await tester.tap(label);
+      await tester.pump();
+      expect(
+        tester.state<ScrollableState>(scrollable).position,
+        same(position),
+      );
+      expect(tester.getRect(label), labelRect);
+      expect(tester.getRect(month), monthRect);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(title).style!.fontSize, 19);
+      expect(tester.getRect(label), labelRect);
+      expect(tester.getRect(month), monthRect);
+    });
   }
+
+  testWidgets(
+    'a delayed Cash flow summary keeps the All entries row in place',
+    (tester) async {
+      final delayed = _DelayedIncomeLedger(fixture.db, fx);
+      addTearDown(() {
+        if (!delayed.release.isCompleted) delayed.release.complete();
+      });
+      await tester.runAsync(() async {
+        await expense(2800);
+        await ledger.addIncome(
+          accountId: 1,
+          categoryId: 13,
+          amount: const Money(1200, 'CNY'),
+          at: november,
+        );
+      });
+      await show(tester, summaryLedger: delayed);
+      final link = find.text('All entries');
+      final month = find.text('November 2026');
+      final linkRect = tester.getRect(link);
+      final monthRect = tester.getRect(month);
+      final income = find.widgetWithText(TextButton, 'Income');
+      final spending = find.widgetWithText(TextButton, 'Spending');
+
+      await tester.tap(income);
+      await tester.pump();
+      expect(tester.getRect(link), linkRect);
+      expect(tester.getRect(month), monthRect);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(link), linkRect);
+      expect(find.text('Loading income…'), findsOneWidget);
+      expect(
+        find.byKey(const Key('spending-total')).hitTestable(),
+        findsNothing,
+      );
+
+      await tap(tester, spending);
+      expect(total(tester), const Money(2800, 'CNY'));
+      expect(tester.getRect(link), linkRect);
+      delayed.release.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Earned in November'), findsNothing);
+
+      await tap(tester, income);
+      expect(find.text('Loading income…'), findsNothing);
+      expect(find.text('Earned in November'), findsOneWidget);
+      expect(
+        tester.widget<AmountText>(find.byKey(const Key('income-total'))).m,
+        const Money(1200, 'CNY'),
+      );
+    },
+  );
 
   testWidgets('November categories sort by amount with counts and share bars', (
     tester,
@@ -551,5 +643,17 @@ void main() {
         );
       },
     );
+  }
+}
+
+class _DelayedIncomeLedger extends LedgerService {
+  _DelayedIncomeLedger(super.db, super.fx);
+
+  final release = Completer<void>();
+
+  @override
+  Stream<List<CategorySpend>> watchIncome(DateTime month) async* {
+    await release.future;
+    yield* super.watchIncome(month);
   }
 }

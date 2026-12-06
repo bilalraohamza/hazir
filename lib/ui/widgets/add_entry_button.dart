@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -43,6 +45,7 @@ class AddEntryScaffold extends StatefulWidget {
     this.slivers = const [],
     this.fillRemaining,
     this.bottomNavigationBar,
+    this.minimumScrollExtent = 0,
   });
 
   final Widget? header;
@@ -53,6 +56,7 @@ class AddEntryScaffold extends StatefulWidget {
   final List<Widget> slivers;
   final Widget? fillRemaining;
   final Widget? bottomNavigationBar;
+  final double minimumScrollExtent;
 
   @override
   State<AddEntryScaffold> createState() => _AddEntryScaffoldState();
@@ -105,6 +109,10 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
         : _buttonHeight + kFloatingActionButtonMargin + systemBottom;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     final target = _visible ? 0.0 : 1.0;
+    final scrollEnd = Padding(
+      padding: EdgeInsets.only(bottom: clearance),
+      child: widget.fillRemaining ?? const SizedBox.shrink(),
+    );
     return ClipRect(
       child: Scaffold(
         appBar: widget.appBar,
@@ -146,13 +154,25 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
               slivers: [
                 ?widget.header,
                 ...widget.slivers,
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Padding(
-                    padding: EdgeInsets.only(bottom: clearance),
-                    child: widget.fillRemaining ?? const SizedBox.shrink(),
+                if (widget.minimumScrollExtent == 0)
+                  SliverFillRemaining(hasScrollBody: false, child: scrollEnd)
+                else
+                  SliverLayoutBuilder(
+                    builder: (context, constraints) => SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: math.max(
+                            0.0,
+                            constraints.viewportMainAxisExtent +
+                                widget.minimumScrollExtent -
+                                constraints.precedingScrollExtent,
+                          ),
+                        ),
+                        child: scrollEnd,
+                      ),
+                    ),
                   ),
-                ),
               ],
             ),
           ),

@@ -127,6 +127,192 @@ void main() {
     ]);
   });
 
+  group('Chat reading position', () {
+    final foodCard = find.ancestor(
+      of: find.text('Food'),
+      matching: find.byType(ChatActionCard),
+    );
+    final transportCard = find.ancestor(
+      of: find.text('Transport'),
+      matching: find.byType(ChatActionCard),
+    );
+
+    ScrollPosition position(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.up,
+          ),
+        )
+        .position;
+
+    Finder action(Finder card, String label) =>
+        find.descendant(of: card, matching: find.text(label));
+
+    Future<void> openPair(WidgetTester tester) async {
+      for (var i = 0; i < 12; i++) {
+        await chat.addUser('Earlier message $i');
+      }
+      final transport = await (fixture.db.select(
+        fixture.db.categories,
+      )..where((row) => row.name.equals('Transport'))).getSingle();
+      ToolCall proposal(String id, int categoryId) {
+        final args = {
+          'account_id': wechat.id,
+          'category_id': categoryId,
+          'amount': '28',
+          'currency': 'CNY',
+          'assumed': ['account_id'],
+        };
+        return ToolCall(
+          id: id,
+          name: 'add_expense',
+          arguments: args,
+          rawArguments: jsonEncode(args),
+        );
+      }
+
+      await open(tester, [
+        () => LlmResponse(
+          text: null,
+          toolCalls: [proposal('food', food.id), proposal('bus', transport.id)],
+        ),
+        () => const LlmResponse(text: 'Please review.', toolCalls: []),
+      ]);
+      await submit(tester, 'Food and transport');
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm both'), findsOneWidget);
+    }
+
+    testWidgets('confirming Food leaves the pending Transport card in place', (
+      tester,
+    ) async {
+      await openPair(tester);
+      final transportTop = tester.getTopLeft(transportCard).dy;
+      final started = Completer<void>();
+      final release = Completer<void>();
+      final held = chat.transaction(() async {
+        started.complete();
+        await release.future;
+      });
+      await started.future;
+      try {
+        await tester.tap(action(foodCard, 'Confirm').hitTestable());
+        await tester.pump();
+        expect(action(foodCard, 'Confirming…'), findsOneWidget);
+        expect(tester.getTopLeft(transportCard).dy, closeTo(transportTop, 0.5));
+        expect(find.bySemanticsLabel('Thinking'), findsNothing);
+      } finally {
+        release.complete();
+        await held;
+      }
+      for (var frame = 0; frame < 6; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.getTopLeft(transportCard).dy, closeTo(transportTop, 0.5));
+        expect(find.bySemanticsLabel('Thinking'), findsNothing);
+        if (action(foodCard, 'Confirmed').evaluate().isNotEmpty) {
+          expect(action(foodCard, 'Edit'), findsOneWidget);
+        }
+      }
+      expect(action(foodCard, 'Confirmed'), findsOneWidget);
+      expect(find.text('Confirm both'), findsNothing);
+      expect(action(transportCard, 'Confirm'), findsOneWidget);
+      expect(await entries(), hasLength(1));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(transportCard).dy, closeTo(transportTop, 0.5));
+      await chat.addUser('The conversation continues');
+      await tester.pumpAndSettle();
+      expect(position(tester).pixels, 0);
+      expect(position(tester).minScrollExtent, 0);
+    });
+
+    testWidgets('confirming the last card preserves a scrolled-back position', (
+      tester,
+    ) async {
+      await openPair(tester);
+      position(tester).jumpTo(38);
+      await tester.pumpAndSettle();
+      final foodTop = tester.getTopLeft(foodCard).dy;
+      await tester.tap(action(transportCard, 'Confirm').hitTestable());
+      await tester.pumpAndSettle();
+      expect(action(transportCard, 'Confirmed'), findsOneWidget);
+      expect(tester.getTopLeft(foodCard).dy, closeTo(foodTop, 0.5));
+    });
+
+    testWidgets('closing a pending edit preserves the cards and bulk action', (
+      tester,
+    ) async {
+      await openPair(tester);
+      final transportTop = tester.getTopLeft(transportCard).dy;
+      await tester.tap(action(foodCard, 'Edit').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(EntryFormScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(transportCard).dy, closeTo(transportTop, 0.5));
+      expect(find.text('Confirm both'), findsOneWidget);
+      expect(await entries(), isEmpty);
+    });
+
+    testWidgets('saving a pending edit keeps the other card in place', (
+      tester,
+    ) async {
+      await openPair(tester);
+      final transportTop = tester.getTopLeft(transportCard).dy;
+      await tester.tap(action(foodCard, 'Edit').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(action(foodCard, 'Confirmed'), findsOneWidget);
+      expect(find.text('Confirm both'), findsNothing);
+      expect(tester.getTopLeft(transportCard).dy, closeTo(transportTop, 0.5));
+      expect(await entries(), hasLength(1));
+    });
+
+    testWidgets('Undo keeps the earlier card in place when scrolled back', (
+      tester,
+    ) async {
+      await openPair(tester);
+      await tester.tap(find.text('Confirm both').hitTestable());
+      await tester.pumpAndSettle();
+      position(tester).jumpTo(18);
+      await tester.pumpAndSettle();
+      final foodTop = tester.getTopLeft(foodCard).dy;
+      await tester.tap(action(transportCard, 'Undo').hitTestable());
+      await tester.pumpAndSettle();
+      expect(
+        action(transportCard, 'Undone, the entry was removed'),
+        findsOneWidget,
+      );
+      expect(tester.getTopLeft(foodCard).dy, closeTo(foodTop, 0.5));
+      expect(await entries(), hasLength(1));
+    });
+
+    testWidgets('new messages, replies and cards still follow latest', (
+      tester,
+    ) async {
+      await openPair(tester);
+      for (final append in <Future<void> Function()>[
+        () async => chat.addUser('A new message'),
+        () async => chat.addAssistant((await latest()).user.id, 'A new reply'),
+        () async => chat.addAction(
+          turnId: (await latest()).user.id,
+          kind: 'error',
+          status: 'failed',
+          resultJson: '{"kind":"badResponse"}',
+        ),
+      ]) {
+        position(tester).jumpTo(210);
+        await tester.pumpAndSettle();
+        expect(position(tester).pixels, greaterThan(0));
+        await append();
+        await tester.pumpAndSettle();
+        expect(position(tester).pixels, 0);
+      }
+    });
+  });
+
   for (final (balance, label) in [(5000, 'Short by'), (15000, 'Left after')]) {
     testWidgets('affordability figures show $label', (tester) async {
       await fixture.db.customStatement(
@@ -798,23 +984,131 @@ void main() {
     await tester.pumpAndSettle();
     expect((await latest()).user.text, 'First line\nSecond line');
   });
-  testWidgets('Chat hides tab bar with keyboard and restores it', (
-    tester,
-  ) async {
-    await open(tester, []);
-    expect(find.text('Upcoming'), findsOneWidget);
-    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
-    addTearDown(tester.view.resetViewInsets);
-    await tester.pumpAndSettle();
-    expect(find.text('Upcoming'), findsNothing);
-    expect(
-      tester.getBottomLeft(composer).dy,
-      lessThanOrEqualTo(
-        (tester.view.physicalSize.height - 180) / tester.view.devicePixelRatio,
-      ),
-    );
-    tester.view.resetViewInsets();
-    await tester.pumpAndSettle();
-    expect(find.text('Upcoming'), findsOneWidget);
+  group('Chat keyboard transition', () {
+    void useAndroidViewport(WidgetTester tester, double safeBottom) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 840);
+      tester.view.viewPadding = FakeViewPadding(bottom: safeBottom);
+      tester.view.padding = FakeViewPadding(bottom: safeBottom);
+      addTearDown(tester.view.reset);
+    }
+
+    Future<void> keyboardFrame(
+      WidgetTester tester,
+      double inset,
+      double safeBottom,
+    ) async {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      tester.view.padding = FakeViewPadding(
+        bottom: math.max(0, safeBottom - inset),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    Finder editableComposer() =>
+        find.descendant(of: composer, matching: find.byType(EditableText));
+
+    Finder wealthTab() =>
+        find.ancestor(of: find.text('Wealth'), matching: find.byType(InkWell));
+
+    Finder tabBar(WidgetTester tester) {
+      final shell = tester
+          .widgetList<Scaffold>(find.byType(Scaffold))
+          .singleWhere((scaffold) => scaffold.bottomNavigationBar != null);
+      return find.byWidget(shell.bottomNavigationBar!);
+    }
+
+    for (final safeBottom in [0.0, 24.0]) {
+      testWidgets(
+        'composer follows opening and dismissal in one transition with '
+        '$safeBottom pixels of system navigation',
+        (tester) async {
+          useAndroidViewport(tester, safeBottom);
+          await open(tester, []);
+          await tester.tap(composer);
+          await tester.pump();
+
+          final field = tester.widget<EditableText>(editableComposer());
+          expect(field.focusNode.hasFocus, isTrue);
+          final bar = tester.getRect(tabBar(tester));
+          final screenBottom = tester.view.physicalSize.height;
+          final closedBottom = tester.getBottomLeft(composer).dy;
+          final composerGap = bar.top - closedBottom;
+          final barSafeArea = find.descendant(
+            of: tabBar(tester),
+            matching: find.byType(SafeArea),
+          );
+          final row = find.byWidget(tester.widget<SafeArea>(barSafeArea).child);
+          expect(bar.bottom - tester.getRect(row).bottom, safeBottom);
+          final frames = <double>[
+            0,
+            1,
+            bar.height - 1,
+            bar.height,
+            bar.height + 1,
+            bar.height + 32,
+            280,
+          ];
+
+          for (final (direction, insets) in [
+            ('dismissing', frames.reversed),
+            ('opening', frames),
+          ]) {
+            final positions = <double>[];
+            for (final inset in insets) {
+              await keyboardFrame(tester, inset, safeBottom);
+              positions.add(tester.getBottomLeft(composer).dy);
+            }
+            expect(
+              positions,
+              orderedEquals([
+                for (final inset in insets)
+                  closeTo(
+                    screenBottom - math.max(bar.height, inset) - composerGap,
+                    .01,
+                  ),
+              ]),
+              reason: '$direction with keyboard insets $insets',
+            );
+          }
+          await keyboardFrame(tester, 0, safeBottom);
+          expect(field.focusNode.hasFocus, isTrue);
+          expect(tester.getBottomLeft(composer).dy, closeTo(closedBottom, .01));
+          expect(wealthTab().hitTestable(), findsOneWidget);
+        },
+      );
+    }
+
+    testWidgets('covered tabs cannot be tapped and work after dismissal', (
+      tester,
+    ) async {
+      const safeBottom = 24.0;
+      useAndroidViewport(tester, safeBottom);
+      await open(tester, []);
+      final bar = tester.getRect(tabBar(tester));
+      final wealth = tester.getRect(wealthTab());
+      await tester.tap(composer);
+      await tester.pump();
+
+      for (final inset in [280.0, bar.height - 16]) {
+        await keyboardFrame(tester, inset, safeBottom);
+        expect(wealthTab().hitTestable(), findsNothing);
+        // Also try the exposed part of a control during partial overlap.
+        await tester.tapAt(Offset(wealth.center.dx, wealth.top + 8));
+        await tester.tapAt(wealth.center);
+        await tester.pump();
+        expect(composer, findsOneWidget);
+      }
+
+      await keyboardFrame(tester, 0, safeBottom);
+      expect(
+        tester.widget<EditableText>(editableComposer()).focusNode.hasFocus,
+        isTrue,
+      );
+      await tester.tapAt(wealth.center);
+      await tester.pumpAndSettle();
+      expect(composer, findsNothing);
+      expect(find.text('Everything you have, in yuan'), findsOneWidget);
+    });
   });
 }

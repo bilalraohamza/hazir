@@ -11,6 +11,7 @@ class TabHeader extends StatelessWidget {
 
   static const _compactHeight = 56.0;
   static const _expandedHeight = 80.0;
+  static const collapseExtent = _expandedHeight - _compactHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -29,10 +30,8 @@ class TabHeader extends StatelessWidget {
         builder: (context, constraints) {
           final topInset = MediaQuery.paddingOf(context).top;
           final titleHeight = constraints.maxHeight - topInset - bottomHeight;
-          final expansion =
-              ((titleHeight - _compactHeight) /
-                      (_expandedHeight - _compactHeight))
-                  .clamp(0.0, 1.0);
+          final expansion = ((titleHeight - _compactHeight) / collapseExtent)
+              .clamp(0.0, 1.0);
           return Container(
             height: constraints.maxHeight,
             foregroundDecoration: BoxDecoration(

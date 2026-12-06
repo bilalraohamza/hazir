@@ -337,9 +337,11 @@ void main() {
     },
   );
 
-  testWidgets('theme control aligns with Settings values in both themes', (
+  testWidgets('theme control aligns on a narrow screen in both themes', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(400, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await open(tester);
     await tap(tester, find.byTooltip('Settings'));
     for (final mode in ['Light', 'Dark']) {

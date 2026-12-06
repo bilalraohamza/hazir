@@ -8,6 +8,7 @@ import 'package:budget_app/features/agent/llm/openai_compatible_client.dart';
 import 'package:budget_app/features/fx/fx_service.dart';
 import 'package:budget_app/features/agent/settings/agent_settings.dart';
 import 'package:budget_app/features/fx/rates_api.dart';
+import 'package:budget_app/features/ledger/ledger_service.dart';
 import 'package:decimal/decimal.dart';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
@@ -40,9 +41,11 @@ class ShellFixture {
     Widget child = const BudgetApp(),
     AgentKeyStore? agentKeyStore,
     LlmClient? llmClient,
+    LedgerService? ledger,
   }) => ProviderScope(
     overrides: [
       databaseProvider.overrideWithValue(db),
+      if (ledger != null) ledgerServiceProvider.overrideWithValue(ledger),
       if (llmClient != null) llmClientProvider.overrideWithValue(llmClient),
       agentSettingsRepositoryProvider.overrideWithValue(
         AgentSettingsRepository(db, agentKeyStore ?? FakeAgentKeyStore()),

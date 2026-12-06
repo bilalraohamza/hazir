@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,6 +16,7 @@ import '../../../ui/widgets/page_header.dart';
 import 'assistant_text.dart';
 import 'chat_cards.dart';
 import 'chat_repository.dart';
+import 'chat_scroll_controller.dart';
 
 const _examples = [
   'lunch 28 wechat',
@@ -35,7 +37,8 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _input = TextEditingController();
-  final _scroll = ScrollController();
+  final _scroll = ChatScrollController();
+  final _messageList = GlobalKey();
 
   int? _revealedMessage;
   bool _copied = false;
@@ -95,7 +98,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   void _showLatest() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients || _scroll.offset <= 0) return;
+      if (!mounted || !_scroll.hasClients || _scroll.offset == 0) return;
       if (MediaQuery.disableAnimationsOf(context)) {
         _scroll.jumpTo(0);
       } else {
@@ -133,12 +136,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ref.listen(_turnsProvider, (previous, next) {
       final before = previous?.value?.lastOrNull;
       final after = next.value?.lastOrNull;
-      final beforeAction = before?.actions.lastOrNull;
-      final afterAction = after?.actions.lastOrNull;
+      final oldActionIds = before?.actions.map((action) => action.id).toSet();
+      final oldReplyIds = before?.replies.map((reply) => reply.id).toSet();
       if (before?.user.id != after?.user.id ||
-          beforeAction?.id != afterAction?.id ||
-          beforeAction?.status != afterAction?.status ||
-          before?.replies.length != after?.replies.length) {
+          (after?.actions.any((action) => !oldActionIds!.contains(action.id)) ??
+              false) ||
+          (after?.replies.any((reply) => !oldReplyIds!.contains(reply.id)) ??
+              false)) {
+        _scroll.releaseReadingPosition();
         _showLatest();
       }
     });
@@ -151,32 +156,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           builder: (context, busy, _) => Column(
             children: [
               Expanded(
-                child: turns.isEmpty && !busy
-                    ? _emptyChat(colors)
-                    : ListView.builder(
-                        controller: _scroll,
-                        reverse: true,
-                        padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
-                        itemCount: turns.length + (busy ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          if (busy && index == 0) return const _ThinkingLine();
-                          final turnIndex =
-                              turns.length - 1 - index + (busy ? 1 : 0);
-                          final turn = turns[turnIndex];
-                          final date = turn.user.createdAt.toLocal();
-                          final previous = turnIndex == 0
-                              ? null
-                              : turns[turnIndex - 1].user.createdAt.toLocal();
-                          return _turn(
-                            turn,
-                            newest: turnIndex == turns.length - 1,
-                            busy: busy,
-                            showDay:
-                                previous == null ||
-                                !DateUtils.isSameDay(date, previous),
-                          );
-                        },
-                      ),
+                child: _history(
+                  turns,
+                  colors,
+                  busy: busy,
+                  thinking: loop.isThinking,
+                ),
               ),
               Stack(
                 clipBehavior: Clip.none,
@@ -224,6 +209,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _history(
+    List<ChatTurn> turns,
+    AppColors colors, {
+    required bool busy,
+    required bool thinking,
+  }) {
+    if (turns.isEmpty && !thinking) return _emptyChat(colors);
+    return NotificationListener<UserScrollNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0 &&
+            notification.direction != ScrollDirection.idle) {
+          _scroll.releaseReadingPosition();
+        }
+        return false;
+      },
+      child: ChatHistoryList(
+        key: _messageList,
+        controller: _scroll,
+        childrenDelegate: SliverChildBuilderDelegate((context, index) {
+          if (thinking && index == 0) return const _ThinkingLine();
+          final turnIndex = turns.length - 1 - index + (thinking ? 1 : 0);
+          final turn = turns[turnIndex];
+          final date = turn.user.createdAt.toLocal();
+          final previous = turnIndex == 0
+              ? null
+              : turns[turnIndex - 1].user.createdAt.toLocal();
+          return _turn(
+            turn,
+            newest: turnIndex == turns.length - 1,
+            busy: busy,
+            showDay: previous == null || !DateUtils.isSameDay(date, previous),
+          );
+        }, childCount: turns.length + (thinking ? 1 : 0)),
       ),
     );
   }
@@ -316,6 +338,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   userText: turn.user.deletedAt == null ? turn.user.text : null,
                   newest: newest,
                   busy: busy,
+                  onTransactionAction: () => _scroll.holdReadingPosition(
+                    _messageList.currentContext,
+                    {action.id},
+                  ),
                 ),
               ),
           if (pending >= 2)
@@ -337,9 +363,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     ),
                     onPressed: busy
                         ? null
-                        : () => ref
-                              .read(agentLoopProvider)
-                              .confirmAll(turn.user.id),
+                        : () {
+                            _scroll.holdReadingPosition(
+                              _messageList.currentContext,
+                              {
+                                for (final action in turn.actions)
+                                  if (isPendingEntryProposal(action)) action.id,
+                              },
+                            );
+                            unawaited(
+                              ref
+                                  .read(agentLoopProvider)
+                                  .confirmAll(turn.user.id),
+                            );
+                          },
                     child: Text(pending == 2 ? 'Confirm both' : 'Confirm all'),
                   ),
                 ],

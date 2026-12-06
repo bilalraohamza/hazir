@@ -452,6 +452,7 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final totals = ref.watch(_totals(_filter));
+    final totalsReady = totals.hasValue || totals.hasError;
     final distinct = ref.watch(_distinct(_filter)).value;
     final accounts = {
       for (final account
@@ -557,16 +558,16 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
                   ),
                   const SizedBox(height: 10),
                 ],
-                if (totals.value case final value?)
-                  _EntryTotalsCard(value)
-                else if (totals.hasError)
-                  const Text('Could not load entry totals.'),
+                if (totals.hasError && !totals.hasValue)
+                  const Text('Could not load entry totals.')
+                else
+                  _EntryTotalsCard(totals.value),
                 if (_rowsFailed)
                   TextButton(
                     onPressed: _watchRows,
                     child: const Text('Could not load entries. Retry'),
                   )
-                else if (_rows != null && rows.isEmpty)
+                else if (totalsReady && _rows != null && rows.isEmpty)
                   Center(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 24),
@@ -589,7 +590,9 @@ class _AllEntriesScreenState extends ConsumerState<AllEntriesScreen> {
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
           sliver: SliverList.builder(
-            itemCount: rows.length,
+            // Reveal results below their own totals, without moving rows down
+            // when the separate totals query completes.
+            itemCount: totalsReady ? rows.length : 0,
             itemBuilder: (context, index) {
               final row = rows[index];
               final day = row.transaction.occurredAt.toLocal();
@@ -800,14 +803,15 @@ class _EntrySelectionFooter extends StatelessWidget {
 class _EntryTotalsCard extends StatelessWidget {
   const _EntryTotalsCard(this.totals);
 
-  final EntryTotals totals;
+  final EntryTotals? totals;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.extension<AppColors>()!;
     final labelStyle = theme.textTheme.bodySmall!.copyWith(color: colors.muted);
-    final out = totals.moneyOut.convertedSum;
+    final out = totals?.moneyOut.convertedSum;
+    final missing = totals?.missingCurrencies ?? const <String>[];
 
     Widget cell(
       String label,
@@ -830,7 +834,9 @@ class _EntryTotalsCard extends StatelessWidget {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: amount == null
-                  ? const Text('Unavailable')
+                  ? totals == null
+                        ? Text('…', style: amountNumberStyle(colors.muted, 18))
+                        : const Text('Unavailable')
                   : AmountText(
                       amount,
                       key: ValueKey('entries-$key'),
@@ -858,24 +864,24 @@ class _EntryTotalsCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Row(
               children: [
-                cell('In', 'in', totals.moneyIn.convertedSum, colors.gain),
+                cell('In', 'in', totals?.moneyIn.convertedSum, colors.gain),
                 cell(
                   'Out',
                   'out',
-                  Money(-out.minor, out.currency),
+                  out == null ? null : Money(-out.minor, out.currency),
                   colors.warning,
                   divider: true,
                 ),
-                cell('Net', 'net', totals.net, colors.ink, divider: true),
+                cell('Net', 'net', totals?.net, colors.ink, divider: true),
               ],
             ),
           ),
         ),
-        if (totals.missingCurrencies.isNotEmpty)
+        if (missing.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 7),
             child: Text(
-              'Not counted: ${totals.missingCurrencies.join(', ')}, no rate',
+              'Not counted: ${missing.join(', ')}, no rate',
               style: labelStyle,
             ),
           ),

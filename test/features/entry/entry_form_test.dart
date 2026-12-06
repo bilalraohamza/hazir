@@ -80,6 +80,37 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets(
+    'entry kind selector slides one indicator without moving labels',
+    (t) async {
+      await open(t);
+      const labels = ['Expense', 'Income', 'Transfer'];
+      final form = find.byType(EntryFormScreen);
+      Finder label(String value) => find.descendant(
+        of: form,
+        matching: find.widgetWithText(TextButton, value),
+      );
+      final indicator = find.descendant(
+        of: form,
+        matching: find.byKey(const Key('brass-toggle-indicator')),
+      );
+      final rects = [for (final value in labels) t.getRect(label(value))];
+      expect(indicator, findsOneWidget);
+      final start = t.getCenter(indicator).dx;
+      final finish = t.getCenter(label('Income')).dx;
+
+      await t.tap(label('Income'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 70));
+      expect(t.getCenter(indicator).dx, inExclusiveRange(start, finish));
+      expect([for (final value in labels) t.getRect(label(value))], rects);
+      await t.pumpAndSettle();
+      expect(t.getCenter(indicator).dx, closeTo(finish, .01));
+      expect([for (final value in labels) t.getRect(label(value))], rects);
+      expect(find.text('Scholarship/Stipend'), findsOneWidget);
+    },
+  );
+
   testWidgets('saving 28 Food WeChat creates one expense', (t) async {
     await open(t);
     await t.enterText(find.byKey(const Key('Amount')), '28');
