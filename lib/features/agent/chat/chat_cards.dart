@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:decimal/decimal.dart';
@@ -15,9 +16,247 @@ import '../../../ui/widgets/amount_text.dart';
 import '../../../ui/widgets/category_icons.dart';
 import '../../../ui/widgets/deletion_feedback.dart';
 import '../../entry/entry_form_screen.dart';
+import '../../upcoming/affordability_service.dart';
 import '../llm/llm_client.dart';
 import '../llm/llm_errors.dart';
 import 'chat_repository.dart';
+
+/// A separate subscription keeps balance updates independent of Chat turns.
+class ChatAffordabilityHeader extends ConsumerStatefulWidget {
+  const ChatAffordabilityHeader({super.key});
+
+  @override
+  ConsumerState<ChatAffordabilityHeader> createState() =>
+      _ChatAffordabilityHeaderState();
+}
+
+class _ChatAffordabilityHeaderState
+    extends ConsumerState<ChatAffordabilityHeader>
+    with WidgetsBindingObserver {
+  Timer? _midnight;
+
+  DateTime get _now => ref.read(upcomingClockProvider)().toLocal();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleMidnight();
+  }
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    final now = _now;
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(next.difference(now), _refresh);
+  }
+
+  void _refresh() {
+    ref.invalidate(affordabilitySummaryProvider);
+    _scheduleMidnight();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _midnight?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = ref.watch(affordabilitySummaryProvider);
+    final colors = Theme.of(context).extension<AppColors>()!;
+    final now = _now;
+    final current = value.hasError ? null : value.value;
+    final summary = DateUtils.isSameDay(current?.day, now) ? current : null;
+    final date = Text(DateFormat('EEE d MMM').format(now));
+    final balance = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          summary?.excludedAccounts.isNotEmpty == true
+              ? 'Known balance'
+              : 'Balance',
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: summary == null
+                ? const Text('…')
+                : _headerAmount(summary.knownBalance),
+          ),
+        ),
+      ],
+    );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.ground,
+        border: Border(bottom: BorderSide(color: colors.rule, width: .7)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 4),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scaler = MediaQuery.textScalerOf(context);
+            final compact = constraints.maxWidth < scaler.scale(15) * 22;
+            final style = DefaultTextStyle.of(context).style.copyWith(
+              color: colors.ink,
+              fontSize: compact ? 14 : 16,
+              height: 1.15,
+            );
+            final statusHeight = _statusHeight(
+              context,
+              constraints.maxWidth,
+              style,
+              colors,
+            );
+            final balanceSlot = SizedBox(
+              height: scaler.scale(22),
+              child: Align(
+                alignment: compact
+                    ? AlignmentDirectional.centerStart
+                    : AlignmentDirectional.centerEnd,
+                child: balance,
+              ),
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DefaultTextStyle.merge(
+                  style: TextStyle(color: colors.muted, fontSize: 12),
+                  child: compact
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [date, balanceSlot],
+                        )
+                      : Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            date,
+                            const SizedBox(width: 12),
+                            Flexible(child: balanceSlot),
+                          ],
+                        ),
+                ),
+                const SizedBox(height: 4),
+                SizedBox(
+                  height: statusHeight,
+                  child: Align(
+                    alignment: AlignmentDirectional.topStart,
+                    child: Text.rich(
+                      _headline(summary, value.hasError, colors),
+                      style: style,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  // Reserve enough space for wrapped status copy before the result arrives.
+  static double _statusHeight(
+    BuildContext context,
+    double width,
+    TextStyle style,
+    AppColors colors,
+  ) {
+    final painter = TextPainter(
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+    );
+    var height = 0.0;
+    for (final copy in [
+      _unavailable('Missing account and bill rates.', colors),
+      _unavailable('Could not load the totals.', colors),
+      const TextSpan(text: 'You can spend ¥1,000,000.00 until 31 Dec'),
+    ]) {
+      painter.text = TextSpan(style: style, children: [copy]);
+      painter.layout(maxWidth: width);
+      if (painter.height > height) height = painter.height;
+    }
+    painter.dispose();
+    return height + 4;
+  }
+
+  static TextSpan _unavailable(String reason, AppColors colors) => TextSpan(
+    children: [
+      const TextSpan(text: 'Month-end amount unavailable\n'),
+      TextSpan(
+        text: reason,
+        style: TextStyle(color: colors.muted, fontSize: 12),
+      ),
+    ],
+  );
+
+  static AmountText _headerAmount(Money value) =>
+      AmountText(value, size: 16, decimalSize: 14, hero: false);
+
+  static TextSpan _headline(
+    AffordabilitySummary? summary,
+    bool hasError,
+    AppColors colors,
+  ) {
+    if (summary == null) {
+      return hasError
+          ? _unavailable('Could not load the totals.', colors)
+          : const TextSpan(text: 'Calculating month-end amount…');
+    }
+    final available = summary.available;
+    if (available == null) {
+      final accounts = summary.excludedAccounts.length;
+      final bills = summary.excludedBills.length;
+      final reason = accounts > 0 && bills > 0
+          ? 'Missing account and bill rates.'
+          : accounts > 1
+          ? 'Missing account rates.'
+          : bills > 1
+          ? 'Missing bill rates.'
+          : accounts == 1
+          ? 'Rate missing for 1 account.'
+          : 'Rate missing for 1 bill.';
+      return _unavailable(reason, colors);
+    }
+    final short = available.isNegative;
+    final through = DateFormat('d MMM').format(summary.through);
+    return TextSpan(
+      children: [
+        TextSpan(text: short ? 'Short by ' : 'You can spend '),
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          // WidgetSpan already applies the ambient text scale to its child.
+          child: MediaQuery.withNoTextScaling(
+            child: _headerAmount(
+              Money(available.minor.abs(), available.currency),
+            ),
+          ),
+        ),
+        TextSpan(text: short ? ' through $through' : ' until $through'),
+      ],
+    );
+  }
+}
+
+String _missingRates(int accounts, int bills) {
+  final excluded = [
+    if (accounts > 0) '$accounts ${accounts == 1 ? 'account' : 'accounts'}',
+    if (bills > 0) '$bills ${bills == 1 ? 'bill' : 'bills'}',
+  ];
+  return 'Exchange rates missing for ${excluded.join(' and ')}.';
+}
 
 const _addTools = {'add_expense', 'add_income', 'add_transfer'};
 
@@ -299,13 +538,38 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
     final result = _decode(action.resultJson);
     final available = _decodeMoney(result['available']);
     final purchase = _decodeMoney(result['purchase']);
-    final after = _decodeMoney(result['available_after']);
+    final partial = result['partial'] == true;
+    // Legacy partial cards can contain a number calculated with excluded money.
+    final after = partial ? null : _decodeMoney(result['available_after']);
+    final excludedAccounts =
+        (result['excluded_accounts'] as List?)?.length ?? 0;
+    final excludedBills = (result['excluded_bills'] as List?)?.length ?? 0;
+    final missingPurchase = result['purchase_rate_missing'] == true;
+    final through = DateTime.tryParse(result['through'] as String? ?? '');
+    final knownBalance = _decodeMoney(result['known_balance']);
+    final knownDue = _decodeMoney(result['known_due']);
     final note = [
       if (result['note'] case final String note) note,
-      if (result['partial'] == true) "Some accounts couldn't be converted.",
+      if (excludedAccounts + excludedBills > 0)
+        _missingRates(excludedAccounts, excludedBills),
+      if (missingPurchase) 'Exchange rate missing for the purchase.',
+      if (partial && excludedAccounts + excludedBills == 0 && !missingPurchase)
+        'Some exchange rates are missing.',
     ].join(' ');
     final rows = <(String, Money)>[
-      if (available != null) ('Available now', available),
+      if (knownBalance != null)
+        (excludedAccounts == 0 ? 'Balance' : 'Known balance', knownBalance),
+      if (knownDue != null)
+        (excludedBills == 0 ? 'Bills due' : 'Known bills due', knownDue),
+      if (available != null)
+        (
+          through != null
+              ? 'Available until ${DateFormat('d MMM').format(through)}'
+              : partial
+              ? 'Known balance'
+              : 'Available now',
+          available,
+        ),
       if (purchase != null) (result['item'] as String? ?? 'Purchase', purchase),
       if (after != null)
         (
@@ -328,7 +592,9 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
                     fit: BoxFit.scaleDown,
                     child: AmountText(
                       row.$2,
-                      size: index == 2 ? 24 : 18,
+                      size: row.$1 == 'Short by' || row.$1 == 'Left after'
+                          ? 24
+                          : 18,
                       hero: false,
                       weight: FontWeight.w600,
                     ),

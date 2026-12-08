@@ -27,8 +27,8 @@ class FxService {
     return latest?.day;
   }
 
-  Future<bool> isStale() async {
-    final now = _clock();
+  Future<bool> isStale({DateTime? on}) async {
+    final now = on ?? _clock();
     return await snapshotDayFor(now) != _localDay(now);
   }
 

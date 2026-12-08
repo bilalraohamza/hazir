@@ -3,6 +3,12 @@ import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:budget_app/app/providers.dart';
+import 'package:budget_app/core/money/money.dart';
+import 'package:budget_app/features/agent/tools/tool_spec.dart';
+import 'package:budget_app/features/ledger/ledger_service.dart';
+import 'package:budget_app/features/upcoming/affordability_service.dart';
+import 'package:budget_app/features/upcoming/upcoming_service.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:budget_app/data/db/app_database.dart';
 import 'package:budget_app/features/accounts/account_service.dart';
 import 'package:budget_app/features/agent/chat/chat_cards.dart';
@@ -13,6 +19,7 @@ import 'package:budget_app/features/settings/assistant_settings_screen.dart';
 import 'package:budget_app/ui/theme/app_colors.dart';
 import 'package:budget_app/ui/theme/app_theme.dart';
 import 'package:budget_app/ui/widgets/amount_text.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,9 +73,15 @@ void main() {
 
   Future<void> open(
     WidgetTester tester,
-    List<FutureOr<LlmResponse> Function()> script,
-  ) async {
-    await tester.pumpWidget(fixture.build(llmClient: FakeLlmClient(script)));
+    List<FutureOr<LlmResponse> Function()> script, {
+    bool fixedClock = false,
+  }) async {
+    await tester.pumpWidget(
+      fixture.build(
+        llmClient: FakeLlmClient(script),
+        upcomingClock: fixedClock ? () => fixture.now : null,
+      ),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -87,6 +100,270 @@ void main() {
       fixture.db.select(fixture.db.transactions).get();
   Future<ChatTurn> latest() async =>
       (await chat.watchTurns(limit: 1).first).single;
+
+  final summary = find.byKey(const ValueKey('chat-affordability-summary'));
+  final chatHistory = find.byWidgetPredicate(
+    (w) => w is Scrollable && w.axisDirection == AxisDirection.up,
+  );
+
+  void expectHeadlineVisible(WidgetTester tester, String prefix) {
+    final headline = find.descendant(
+      of: summary,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is RichText && widget.text.toPlainText().startsWith(prefix),
+      ),
+    );
+    expect(headline, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(headline);
+    expect(paragraph.didExceedMaxLines, isFalse);
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(
+        baseOffset: 0,
+        extentOffset: paragraph.text.toPlainText().length,
+      ),
+    );
+    expect(boxes.last.bottom, lessThanOrEqualTo(paragraph.size.height + 1));
+  }
+
+  Finder summaryText(String value) => find.descendant(
+    of: summary,
+    matching: find.textContaining(value, findRichText: true),
+  );
+  Finder summaryAmount(Money amount) => find.descendant(
+    of: summary,
+    matching: find.byWidgetPredicate((w) => w is AmountText && w.m == amount),
+  );
+  ProviderContainer providers(WidgetTester tester) =>
+      ProviderScope.containerOf(tester.element(composer));
+
+  Future<void> openBalance(int minor) =>
+      (fixture.db.update(fixture.db.accounts)
+            ..where((a) => a.id.equals(wechat.id)))
+          .write(AccountsCompanion(openingMinor: Value(minor)));
+
+  Future<int> bill(
+    UpcomingService upcoming,
+    DateTime date, {
+    int? account,
+    Money amount = const Money(25000, 'CNY'),
+  }) => upcoming.createSchedule(
+    TransactionDraft(
+      kind: 'expense',
+      accountId: account ?? wechat.id,
+      categoryId: food.id,
+      amount: amount,
+      at: date,
+    ),
+  );
+
+  testWidgets('the summary reserves its height while the balance loads', (
+    tester,
+  ) async {
+    final updates = StreamController<AffordabilitySummary>();
+    addTearDown(updates.close);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          upcomingClockProvider.overrideWithValue(() => fixture.now),
+          affordabilitySummaryProvider.overrideWith((ref) => updates.stream),
+        ],
+        child: MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: const Scaffold(
+            body: Column(
+              children: [
+                ChatAffordabilityHeader(
+                  key: ValueKey('chat-affordability-summary'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(summaryText('Calculating'), findsWidgets);
+    final loading = tester.getRect(summary);
+    updates.add(
+      AffordabilitySummary(
+        day: fixture.now,
+        through: DateTime(2026, 11, 30),
+        knownBalance: const Money(100000, 'CNY'),
+        knownDue: const Money(25000, 'CNY'),
+        excludedAccounts: const [],
+        excludedBills: const [],
+        convertedPurchase: null,
+        purchaseRateMissing: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(summaryAmount(const Money(75000, 'CNY')), findsOneWidget);
+    expect(tester.getRect(summary), loading);
+  });
+  testWidgets(
+    'the Chat header and tool agree through a month rollover with Upcoming unopened',
+    (tester) async {
+      fixture.now = DateTime(2026, 11, 30, 23, 59, 59);
+      await openBalance(100000);
+      await open(tester, [], fixedClock: true);
+      final scope = providers(tester);
+      final upcoming = scope.read(upcomingServiceProvider);
+      await bill(upcoming, DateTime(2026, 12, 1));
+      await tester.pumpAndSettle();
+      expect(summaryText('You can spend'), findsWidgets);
+      expect(summaryAmount(const Money(100000, 'CNY')), findsNWidgets(2));
+
+      fixture.now = DateTime(2026, 12, 1);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(summaryAmount(const Money(75000, 'CNY')), findsOneWidget);
+      final tool = scope
+          .read(toolRegistryProvider)
+          .byName('get_affordability')!;
+      final result =
+          await tool.run!({'amount': '100', 'currency': 'CNY'}) as ToolOk;
+      expect(result.data['available'], containsPair('minor', 75000));
+      expect(result.data['available_after'], containsPair('minor', 65000));
+
+      final row = (await upcoming.pendingOccurrences()).single;
+      await upcoming.settle(row.id, expectedRevision: row.revision);
+      await tester.pumpAndSettle();
+      expect(summaryAmount(const Money(75000, 'CNY')), findsNWidgets(2));
+
+      final future = await bill(upcoming, DateTime(2026, 12, 31));
+      await tester.pumpAndSettle();
+      expect(summaryAmount(const Money(50000, 'CNY')), findsOneWidget);
+      final pending = (await upcoming.occurrences(scheduleId: future)).single;
+      await upcoming.skip(pending.id, expectedRevision: pending.revision);
+      await tester.pumpAndSettle();
+      expect(summaryAmount(const Money(75000, 'CNY')), findsNWidgets(2));
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'the pinned summary reads at large text on a narrow ${brightness.name} screen and keeps its height',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 700);
+        tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await fixture.db
+            .into(fixture.db.settings)
+            .insertOnConflictUpdate(
+              SettingsCompanion.insert(
+                key: 'themeMode',
+                value: brightness.name,
+              ),
+            );
+        await openBalance(10000);
+        await open(tester, [], fixedClock: true);
+        expect(summaryText('You can spend'), findsWidgets);
+        expect(summaryAmount(const Money(10000, 'CNY')), findsNWidgets(2));
+        final bounds = tester.getRect(summary);
+        final scope = providers(tester);
+        final upcoming = scope.read(upcomingServiceProvider);
+        final bank = await (fixture.db.select(
+          fixture.db.accounts,
+        )..where((a) => a.name.equals('Pakistani bank'))).getSingle();
+        await bill(
+          upcoming,
+          fixture.now,
+          account: bank.id,
+          amount: const Money(50000, 'PKR'),
+        );
+        await tester.pumpAndSettle();
+        expect(summaryText('Month-end amount unavailable'), findsWidgets);
+        expect(summaryText('1 bill'), findsWidgets);
+        expectHeadlineVisible(tester, 'Month-end amount unavailable');
+        expect(tester.getRect(summary), bounds);
+        final subtotal = scope
+            .read(toolRegistryProvider)
+            .byName('get_affordability')!;
+        final incomplete =
+            await subtotal.run!({'amount': '10', 'currency': 'CNY'}) as ToolOk;
+        expect(incomplete.data['available'], isNull);
+        expect(incomplete.data['excluded_bills'], hasLength(1));
+
+        await fixture.db.batch(
+          (batch) => batch.insertAll(fixture.db.fxSnapshots, [
+            for (final (currency, quote) in [('CNY', '7'), ('PKR', '140')])
+              FxSnapshotsCompanion.insert(
+                day: '2026-11-26',
+                currency: currency,
+                perUsd: quote,
+                fetchedAt: fixture.now,
+              ),
+          ]),
+        );
+        await bill(upcoming, fixture.now);
+        await tester.pumpAndSettle();
+        expect(summaryText('Short by'), findsWidgets);
+        expectHeadlineVisible(tester, 'Short by');
+        expect(summaryAmount(const Money(17500, 'CNY')), findsOneWidget);
+        expect(tester.getRect(summary), bounds);
+        expect(tester.takeException(), isNull);
+
+        await fixture.db
+            .into(fixture.db.settings)
+            .insertOnConflictUpdate(
+              SettingsCompanion.insert(key: 'mainCurrency', value: 'PKR'),
+            );
+        await tester.pumpAndSettle();
+        expect(summaryAmount(const Money(350000, 'PKR')), findsOneWidget);
+        final result =
+            await subtotal.run!({'amount': '10', 'currency': 'CNY'}) as ToolOk;
+        expect(result.data['available'], containsPair('minor', -350000));
+        expect(tester.getRect(summary), bounds);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'stored partial cards hide a numeric verdict and complete historical cards retain theirs',
+    (tester) async {
+      final turn = await chat.addUser('Historical purchases');
+      for (final partial in [false, true]) {
+        Map<String, Object> money(int minor) => {
+          'minor': minor,
+          'currency': 'CNY',
+        };
+        await chat.addAction(
+          turnId: turn,
+          kind: 'answer',
+          status: 'shown',
+          toolName: 'get_affordability',
+          resultJson: jsonEncode({
+            'available': money(5000),
+            'purchase': money(10000),
+            'available_after': money(-5000),
+            'partial': partial,
+            'item': partial ? 'Old partial purchase' : 'Old complete purchase',
+            if (partial)
+              'excluded_accounts': [
+                {'id': 2, 'currency': 'PKR'},
+              ],
+          }),
+        );
+      }
+      await open(tester, []);
+      final card = find.byType(ChatActionCard);
+      expect(
+        find.descendant(of: card, matching: find.text('Short by')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: card, matching: find.text('Old partial purchase')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: card, matching: find.text('Old complete purchase')),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('shows local day separators and confirms both entries', (
     tester,
@@ -184,6 +461,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Confirm both'), findsOneWidget);
     }
+
+    testWidgets(
+      'a summary refresh preserves the scrolled-back reading position',
+      (tester) async {
+        await openPair(tester);
+        position(tester).jumpTo(150);
+        await tester.pumpAndSettle();
+        final offset = position(tester).pixels;
+        final before = tester.getTopLeft(transportCard).dy;
+        expect(offset, greaterThan(0));
+        await openBalance(100000);
+        await tester.pumpAndSettle();
+        expect(summaryAmount(const Money(100000, 'CNY')), findsNWidgets(2));
+        expect(position(tester).pixels, offset);
+        expect(tester.getTopLeft(transportCard).dy, before);
+      },
+    );
 
     testWidgets('confirming Food leaves the pending Transport card in place', (
       tester,
@@ -326,10 +620,10 @@ void main() {
           'item': 'Headphones',
         }),
         () => const LlmResponse(text: 'Here are the figures.', toolCalls: []),
-      ]);
+      ], fixedClock: true);
       await submit(tester);
       await tester.pumpAndSettle();
-      expect(find.text('Available now'), findsOneWidget);
+      expect(find.text('Available until 30 Nov'), findsOneWidget);
       expect(find.text('Headphones'), findsOneWidget);
       expect(find.text(label), findsOneWidget);
     });
@@ -425,8 +719,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Lunch'), findsOneWidget);
       expect(
-        find.byWidgetPredicate(
-          (w) => w is AmountText && w.m.minor == -2800 && w.m.currency == 'CNY',
+        find.descendant(
+          of: find.byType(ChatActionCard),
+          matching: find.byWidgetPredicate(
+            (w) => w is AmountText && w.m == const Money(-2800, 'CNY'),
+          ),
         ),
         findsOneWidget,
       );
@@ -639,10 +936,12 @@ void main() {
     final originalCard = find.byWidgetPredicate(
       (w) => w is ChatActionCard && w.action.toolName == 'add_expense',
     );
-    expect(
-      find.descendant(of: originalCard, matching: find.text('Updated lunch')),
-      findsOneWidget,
+    final updated = find.descendant(
+      of: originalCard,
+      matching: find.text('Updated lunch'),
     );
+    await tester.scrollUntilVisible(updated, 90, scrollable: chatHistory);
+    expect(updated, findsOneWidget);
   });
 
   testWidgets(
@@ -696,9 +995,13 @@ void main() {
         tester.widget<TextField>(composer).controller!.text,
         'Keep this draft',
       );
-      for (final label in ['Edit', 'Undo', 'Confirm', 'Cancel']) {
+      for (final label in ['Edit', 'Confirm', 'Cancel', 'Undo']) {
+        final action = find.text(label);
+        if (action.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(action, 90, scrollable: chatHistory);
+        }
         final buttons = find.ancestor(
-          of: find.text(label),
+          of: action,
           matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
         );
         expect(buttons, findsWidgets);

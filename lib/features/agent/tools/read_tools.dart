@@ -5,6 +5,8 @@ import '../../../core/money/money.dart';
 import '../../../data/db/app_database.dart';
 import '../../fx/fx_service.dart';
 import '../../ledger/ledger_service.dart';
+import '../../upcoming/affordability_service.dart';
+import '../../upcoming/upcoming_service.dart';
 import 'tool_args.dart';
 import 'tool_registry.dart';
 import 'tool_spec.dart';
@@ -18,8 +20,23 @@ void registerReadTools(
   LedgerService ledger,
   FxService fx, {
   DateTime Function()? clock,
+  AffordabilityService? affordability,
 }) {
-  final tools = _ReadTools(db, ledger, fx, clock ?? registry.clock);
+  final readClock = clock ?? registry.clock;
+  final tools = _ReadTools(
+    db,
+    ledger,
+    fx,
+    readClock,
+    affordability ??
+        AffordabilityService(
+          db,
+          ledger,
+          fx,
+          UpcomingService(db, ledger, clock: readClock),
+          clock: readClock,
+        ),
+  );
 
   void register(
     String name,
@@ -136,7 +153,7 @@ void registerReadTools(
   );
   register(
     'get_affordability',
-    'Show active account balances in the main currency before and after a hypothetical purchase. Always send the purchase amount as a decimal string, for example "28.50".',
+    'Show how much is available through the end of this local month after pending bills, and what would remain after a purchase. Always send the purchase amount as a decimal string, for example "28.50". If partial is true, explain the missing rates and do not give an affordability verdict.',
     tools.affordability,
     required: ['amount', 'currency'],
     properties: {
@@ -153,8 +170,6 @@ void registerReadTools(
   );
 }
 
-bool _availableAccount(AccountBalance balance) => !balance.account.archived;
-
 Map<String, Object?> _account(Account account) => {
   'id': account.id,
   'name': account.name,
@@ -163,12 +178,13 @@ Map<String, Object?> _account(Account account) => {
 };
 
 class _ReadTools {
-  const _ReadTools(this.db, this.ledger, this.fx, this.clock);
+  const _ReadTools(this.db, this.ledger, this.fx, this.clock, this.monthEnd);
 
   final AppDatabase db;
   final LedgerService ledger;
   final FxService fx;
   final DateTime Function() clock;
+  final AffordabilityService monthEnd;
 
   Future<ToolResult> accounts(Map<String, Object?> _) async => ToolOk({
     'accounts':
@@ -394,43 +410,33 @@ class _ReadTools {
     if (parsed is ToolError) return parsed;
     final amount = parsed as Money;
     final item = args['item'];
-    return db.transaction(() async {
-      final accounts = (await ledger.balances())
-          .where(_availableAccount)
-          .toList();
-      final worth = await ledger.worth(
-        accountIds: accounts.map((item) => item.account.id).toList(),
-      );
-      final available = worth.convertedTotal!;
-      final main = available.currency;
-      final day = worth.snapshotDay;
-      final purchaseRate = amount.currency == main || day == null
-          ? null
-          : await fx.rateForDay(amount.currency, main, day);
-      final purchase = amount.currency == main
-          ? amount
-          : purchaseRate == null
-          ? null
-          : convert(amount, purchaseRate, main);
-      final partial = worth.ratesMissing || purchase == null;
-      return ToolOk({
-        'available': moneyJson(available),
-        'purchase': moneyJson(purchase ?? amount),
-        if (item is String && item.trim().isNotEmpty) 'item': item.trim(),
-        'available_after': purchase == null
-            ? null
-            : moneyJson(available - purchase),
-        'partial': partial,
-        if (purchase == null) 'purchase_rate_missing': true,
-        if (partial)
-          'excluded_accounts': [
-            for (final item in accounts)
-              if (item.balance.minor != 0 &&
-                  worth.missingCurrencies.contains(item.balance.currency))
-                _account(item.account),
-          ],
-        'note': 'Budget limits and upcoming expenses are not included yet.',
-      });
+    final result = await monthEnd.calculate(purchase: amount);
+    final available = result.available;
+    final after = result.availableAfter;
+    return ToolOk({
+      'available': available == null ? null : moneyJson(available),
+      'known_balance': moneyJson(result.knownBalance),
+      'known_due': moneyJson(result.knownDue),
+      'through': result.through.toIso8601String().split('T').first,
+      'purchase': moneyJson(result.convertedPurchase ?? amount),
+      if (item is String && item.trim().isNotEmpty) 'item': item.trim(),
+      'available_after': after == null ? null : moneyJson(after),
+      'partial': result.partial,
+      if (result.purchaseRateMissing) 'purchase_rate_missing': true,
+      if (result.partial)
+        'excluded_accounts': [
+          for (final account in result.excludedAccounts) _account(account),
+        ],
+      if (result.excludedBills.isNotEmpty)
+        'excluded_bills': [
+          for (final bill in result.excludedBills)
+            {
+              'id': bill.id,
+              'due_day': bill.dueDay,
+              'amount': moneyJson(Money(bill.amountMinor, bill.currency)),
+            },
+        ],
+      'note': 'Pending upcoming expenses through month-end are deducted when rates are available. Category limits do not reserve cash.',
     });
   }
 }

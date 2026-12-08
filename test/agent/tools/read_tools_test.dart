@@ -8,6 +8,7 @@ import 'package:budget_app/features/agent/tools/tool_spec.dart';
 import 'package:budget_app/features/fx/fx_service.dart';
 import 'package:budget_app/features/fx/rates_api.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
+import 'package:budget_app/features/upcoming/upcoming_service.dart';
 import 'package:decimal/decimal.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -510,11 +511,9 @@ void main() {
           'amount': '1',
           'currency': 'CNY',
         });
-        expect(result['available_after'], json(const Money(-100, 'CNY')));
-        expect(
-          (result['available_after'] as Map)['formatted'],
-          '\u2212\u00a51.00',
-        );
+        expect(result['available'], isNull);
+        expect(result['available_after'], isNull);
+        expect(result['known_balance'], json(const Money(0, 'CNY')));
         expect(result['partial'], true);
         expect(result['excluded_accounts'], [containsPair('id', bank)]);
         expect(
@@ -541,6 +540,34 @@ void main() {
         (await read('get_entries', {'limit': 100}))['entries'],
         hasLength(20),
       );
+    });
+
+    test('affordability deducts month-end bills and keeps available without a purchase rate', () async {
+      await (db.update(db.accounts)..where((a) => a.id.equals(wechat))).write(
+        const AccountsCompanion(openingMinor: Value(100000)),
+      );
+      final upcoming = UpcomingService(db, ledger, clock: () => now);
+      await upcoming.createSchedule(
+        TransactionDraft(
+          kind: 'expense',
+          accountId: wechat,
+          categoryId: food,
+          amount: const Money(25000, 'CNY'),
+          at: DateTime(2026, 11, 30),
+        ),
+      );
+      expect(await upcoming.occurrences(), isEmpty);
+      final result = await read('get_affordability', {
+        'amount': '100',
+        'currency': 'PKR',
+        'item': '  Phone case  ',
+      });
+      expect(result['available'], json(const Money(75000, 'CNY')));
+      expect(result['known_due'], json(const Money(25000, 'CNY')));
+      expect(result['available_after'], isNull);
+      expect(result['purchase_rate_missing'], true);
+      expect(result['purchase'], json(const Money(10000, 'PKR')));
+      expect(result['item'], 'Phone case');
     });
 
     test('affordability flags offsetting foreign accounts and a missing purchase rate', () async {

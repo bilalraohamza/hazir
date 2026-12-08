@@ -42,9 +42,12 @@ class ShellFixture {
     AgentKeyStore? agentKeyStore,
     LlmClient? llmClient,
     LedgerService? ledger,
+    DateTime Function()? upcomingClock,
   }) => ProviderScope(
     overrides: [
       databaseProvider.overrideWithValue(db),
+      if (upcomingClock != null)
+        upcomingClockProvider.overrideWithValue(upcomingClock),
       if (ledger != null) ledgerServiceProvider.overrideWithValue(ledger),
       if (llmClient != null) llmClientProvider.overrideWithValue(llmClient),
       agentSettingsRepositoryProvider.overrideWithValue(

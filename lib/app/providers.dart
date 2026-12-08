@@ -24,6 +24,7 @@ import '../features/fx/fx_service.dart';
 import '../features/fx/rates_api.dart';
 import '../features/ledger/deletion_service.dart';
 import '../features/ledger/ledger_service.dart';
+import '../features/upcoming/affordability_service.dart';
 import '../features/upcoming/android_upcoming_reminders.dart';
 import '../features/upcoming/upcoming_reminders.dart';
 import '../features/upcoming/upcoming_service.dart';
@@ -101,6 +102,21 @@ final upcomingServiceProvider = Provider<UpcomingService>(
   ),
 );
 
+final affordabilityServiceProvider = Provider<AffordabilityService>(
+  (ref) => AffordabilityService(
+    ref.watch(databaseProvider),
+    ref.watch(ledgerServiceProvider),
+    ref.watch(fxServiceProvider),
+    ref.watch(upcomingServiceProvider),
+    clock: ref.watch(upcomingClockProvider),
+  ),
+);
+
+final affordabilitySummaryProvider =
+    StreamProvider.autoDispose<AffordabilitySummary>(
+      (ref) => ref.watch(affordabilityServiceProvider).watch(),
+    );
+
 final upcomingOverviewProvider = StreamProvider.autoDispose
     .family<UpcomingOverview, DateTime>((ref, through) {
       return ref.watch(upcomingServiceProvider).watchOverview(through);
@@ -154,7 +170,13 @@ final toolRegistryProvider = Provider<ToolRegistry>((ref) {
   final fx = ref.watch(fxServiceProvider);
   final settings = ref.watch(agentSettingsRepositoryProvider);
   final registry = ToolRegistry();
-  registerReadTools(registry, db, ledger, fx);
+  registerReadTools(
+    registry,
+    db,
+    ledger,
+    fx,
+    affordability: ref.watch(affordabilityServiceProvider),
+  );
   registerEntryTools(registry, db, ledger, fx, settings);
   registerAccountTools(registry, db);
   registerCategoryTools(registry, db);

@@ -362,7 +362,7 @@ class LedgerService {
 
   Stream<WorthSummary> watchWorth() => _watch(() => worth());
 
-  Future<WorthSummary> worth({List<int>? accountIds}) =>
+  Future<WorthSummary> worth({List<int>? accountIds, DateTime? fxAt}) =>
       _db.transaction(() async {
         final main = await mainCurrency();
         final accountFilter = accountIds == null
@@ -387,7 +387,9 @@ class LedgerService {
             .get();
         final byCurrency = <String, Money>{};
         final converted = <String, Money>{};
-        final snapshotDay = await _fx.latestSnapshotDay();
+        final snapshotDay = await (fxAt == null
+            ? _fx.latestSnapshotDay()
+            : _fx.snapshotDayFor(fxAt));
         var total = Money(0, main);
         final missingCurrencies = <String>[];
         for (final row in rows) {
@@ -420,7 +422,7 @@ class LedgerService {
           missingCurrencies.isEmpty ? total : null,
           byCurrency,
           missingCurrencies.isNotEmpty,
-          await _fx.isStale(),
+          await _fx.isStale(on: fxAt),
           convertedByCurrency: converted,
           snapshotDay: snapshotDay,
           missingCurrencies: missingCurrencies,

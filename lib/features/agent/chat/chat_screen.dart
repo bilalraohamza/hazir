@@ -155,6 +155,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           valueListenable: loop.busy,
           builder: (context, busy, _) => Column(
             children: [
+              const ChatAffordabilityHeader(
+                key: ValueKey('chat-affordability-summary'),
+              ),
               Expanded(
                 child: _history(
                   turns,
