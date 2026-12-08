@@ -18,13 +18,14 @@ extension ChatMessageText on ChatMessage {
     Settings,
     ChatMessages,
     ChatActions,
+    BudgetLimits,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -54,6 +55,9 @@ class AppDatabase extends _$AppDatabase {
           await customStatement(
             "UPDATE categories SET seed_key = 'other' WHERE name = 'Other'",
           );
+        }
+        if (from < 7) {
+          await migrator.createTable(budgetLimits);
         }
       });
     },

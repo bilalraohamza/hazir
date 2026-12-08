@@ -77,6 +77,23 @@ class Settings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+class BudgetLimits extends Table {
+  IntColumn get categoryId => integer().references(Categories, #id)();
+  TextColumn get month => text()();
+  IntColumn get amountMinor => integer().nullable()();
+  TextColumn get currency => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {categoryId, month};
+
+  @override
+  List<String> get customConstraints => [
+    "CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-01')",
+    'CHECK ((amount_minor IS NULL AND currency IS NULL) OR '
+        '(amount_minor IS NOT NULL AND amount_minor > 0 AND currency IS NOT NULL))',
+  ];
+}
+
 class ChatValueConverter extends TypeConverter<String, String> {
   const ChatValueConverter(this.field, this.allowed);
 

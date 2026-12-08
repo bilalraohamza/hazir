@@ -195,12 +195,15 @@ class DeletionService {
             ..where((t) => t.categoryId.equals(id)))
           .write(TransactionsCompanion(categoryId: Value(moveToCategoryId)));
     }
+    final limits = await (_db.delete(
+      _db.budgetLimits,
+    )..where((row) => row.categoryId.equals(id))).goAndReturn();
     await (_db.delete(_db.categories)..where((row) => row.id.equals(id))).go();
     return DeletionReceipt._(
       () => _db.transaction(() async {
         await _db.into(_db.categories).insert(category);
-        if (movedIds.isEmpty) return;
         await _db.batch((batch) {
+          batch.insertAll(_db.budgetLimits, limits);
           for (final movedId in movedIds) {
             batch.update(
               _db.transactions,

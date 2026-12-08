@@ -744,30 +744,55 @@ class LedgerService {
     ),
   );
 
+  /// Expense totals in the limit currency using each expense's local day.
+  Future<SpendingSummary> budgetSpending(
+    DateTime from,
+    DateTime to, {
+    required int categoryId,
+    required String currency,
+    required Future<Decimal?> Function(String, String, String) rateForDay,
+  }) => _categorySummary(
+    EntryFilter(
+      kind: EntryKind.expense,
+      from: from,
+      to: to,
+      categoryId: categoryId,
+    ),
+    budgetCurrency: currency,
+    budgetRateForDay: rateForDay,
+  );
+
   Future<SpendingSummary> _categorySummary(
-    EntryFilter filter,
-  ) => _db.transaction(() async {
-    final main = await mainCurrency();
+    EntryFilter filter, {
+    String? budgetCurrency,
+    Future<Decimal?> Function(String, String, String)? budgetRateForDay,
+  }) => _db.transaction(() async {
+    final target = budgetCurrency ?? await mainCurrency();
+    final rateForDay = budgetRateForDay ?? _fx.rateForDay;
+    final rateDay = budgetCurrency == null
+        ? 't.fx_day'
+        : "date(t.occurred_at, 'unixepoch', 'localtime')";
     final scope = _entryScope(filter);
     // Equal amounts with the same currency and day round identically. Convert
     // each distinct foreign amount once, then let SQL sum individual entries.
     final foreign = await _db
         .customSelect(
           '''
-      SELECT DISTINCT t.currency, t.fx_day, t.amount_minor FROM transactions t
-      WHERE ${scope.predicate} AND t.currency <> ? AND t.fx_day IS NOT NULL
+      SELECT DISTINCT t.currency, $rateDay AS rate_day, t.amount_minor
+      FROM transactions t
+      WHERE ${scope.predicate} AND t.currency <> ? AND $rateDay IS NOT NULL
     ''',
-          variables: [...scope.variables, Variable.withString(main)],
+          variables: [...scope.variables, Variable.withString(target)],
         )
         .get();
     final rates = <(String, String), Decimal?>{};
     final conversions = <List<Object>>[];
     for (final row in foreign) {
       final currency = row.read<String>('currency');
-      final day = row.read<String>('fx_day');
+      final day = row.read<String>('rate_day');
       final key = (currency, day);
       if (!rates.containsKey(key)) {
-        rates[key] = await _fx.rateForDay(currency, main, day);
+        rates[key] = await rateForDay(currency, target, day);
       }
       final rate = rates[key];
       if (rate == null) continue;
@@ -776,7 +801,7 @@ class LedgerService {
         currency,
         day,
         amount.minor,
-        convert(amount, rate, main).minor,
+        convert(amount, rate, target).minor,
       ]);
     }
     final rows = await _db
@@ -788,19 +813,19 @@ class LedgerService {
         FROM json_each(?)
       ), matching_categories AS (
         SELECT t.category_id,
-          CASE WHEN t.currency = ? THEN t.amount_minor ELSE x.converted_minor END AS main_minor
+          CASE WHEN t.currency = ? THEN t.amount_minor ELSE x.converted_minor END AS target_minor
         FROM transactions t LEFT JOIN conversions x
-          ON t.currency = x.currency AND t.fx_day = x.day AND t.amount_minor = x.original_minor
+          ON t.currency = x.currency AND $rateDay = x.day AND t.amount_minor = x.original_minor
         WHERE ${scope.predicate}
       )
-      SELECT c.*, COALESCE(SUM(e.main_minor), 0) AS total_minor,
-             COUNT(*) AS entries, COUNT(*) - COUNT(e.main_minor) AS unconverted
+      SELECT c.*, COALESCE(SUM(e.target_minor), 0) AS total_minor,
+             COUNT(*) AS entries, COUNT(*) - COUNT(e.target_minor) AS unconverted
       FROM matching_categories e JOIN categories c ON c.id = e.category_id
       GROUP BY c.id ORDER BY total_minor DESC, c.id
     ''',
           variables: [
             Variable.withString(jsonEncode(conversions)),
-            Variable.withString(main),
+            Variable.withString(target),
             ...scope.variables,
           ],
         )
@@ -809,10 +834,10 @@ class LedgerService {
       for (final row in rows)
         CategorySpend(
           _db.categories.map(row.data),
-          Money(row.read<int>('total_minor'), main),
+          Money(row.read<int>('total_minor'), target),
           row.read<int>('entries'),
           row.read<int>('unconverted'),
         ),
-    ], mainCurrency: main);
+    ], mainCurrency: target);
   });
 }
