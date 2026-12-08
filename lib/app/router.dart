@@ -10,6 +10,7 @@ import '../features/history/all_entries_screen.dart';
 import '../features/settings/assistant_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/spending/spending_screen.dart';
+import '../features/upcoming/upcoming_screen.dart';
 import '../features/wealth/account_history_screen.dart';
 import '../features/wealth/wealth_screen.dart';
 import '../ui/theme/app_colors.dart';
@@ -53,10 +54,7 @@ const _tabs = [
     path: _upcomingPath,
     label: 'Upcoming',
     icon: PhosphorIconsDuotone.calendarDots,
-    screen: PlaceholderTab(
-      'Upcoming',
-      message: 'See bills and income before they arrive, with reminders. Coming in a later update.',
-    ),
+    screen: UpcomingScreen(),
   ),
 ];
 

@@ -23,6 +23,7 @@ import '../features/fx/fx_service.dart';
 import '../features/fx/rates_api.dart';
 import '../features/ledger/deletion_service.dart';
 import '../features/ledger/ledger_service.dart';
+import '../features/upcoming/upcoming_service.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase(driftDatabase(name: 'budget'));
@@ -50,6 +51,23 @@ final ledgerServiceProvider = Provider<LedgerService>(
   (ref) =>
       LedgerService(ref.watch(databaseProvider), ref.watch(fxServiceProvider)),
 );
+
+final upcomingClockProvider = Provider<DateTime Function()>(
+  (_) => DateTime.now,
+);
+
+final upcomingServiceProvider = Provider<UpcomingService>(
+  (ref) => UpcomingService(
+    ref.watch(databaseProvider),
+    ref.watch(ledgerServiceProvider),
+    clock: ref.watch(upcomingClockProvider),
+  ),
+);
+
+final upcomingOverviewProvider = StreamProvider.autoDispose
+    .family<UpcomingOverview, DateTime>((ref, through) {
+      return ref.watch(upcomingServiceProvider).watchOverview(through);
+    });
 
 final budgetLimitServiceProvider = Provider<BudgetLimitService>(
   (ref) => BudgetLimitService(

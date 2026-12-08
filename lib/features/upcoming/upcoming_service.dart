@@ -8,6 +8,24 @@ import '../ledger/ledger_service.dart';
 
 export '../../data/db/tables.dart' show UpcomingRepeat;
 
+class UpcomingOverview {
+  const UpcomingOverview({
+    required this.schedules,
+    required this.pending,
+    required this.history,
+    required this.nextPendingDays,
+    required this.accounts,
+    required this.categories,
+  });
+
+  final List<UpcomingSchedule> schedules;
+  final List<UpcomingOccurrence> pending;
+  final List<UpcomingOccurrence> history;
+  final Map<int, String> nextPendingDays;
+  final Map<int, Account> accounts;
+  final Map<int, Category> categories;
+}
+
 class UpcomingService {
   UpcomingService(this._db, this._ledger, {DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
@@ -127,6 +145,66 @@ class UpcomingService {
       query.where((row) => row.scheduleId.equals(scheduleId));
     }
     return query.get();
+  }
+
+  /// Read an overview after committed changes. Materialization is a separate write.
+  Stream<UpcomingOverview> watchOverview(DateTime through) {
+    final end = _dayKey(_localDay(through));
+    return _db
+        .customSelect(
+          'SELECT 1',
+          readsFrom: {
+            _db.upcomingSchedules,
+            _db.upcomingOccurrences,
+            _db.accounts,
+            _db.categories,
+          },
+        )
+        .watch()
+        .asyncMap(
+          (_) => _db.transaction(() async {
+            final today = _dayKey(_localDay(_clock()));
+            final upcomingDays = <int, String>{};
+            final overdueDays = <int, String>{};
+            final pending = <UpcomingOccurrence>[];
+            final history = <UpcomingOccurrence>[];
+            for (final row in await occurrences()) {
+              if (row.status != 'pending') {
+                history.add(row);
+                continue;
+              }
+              final dates = row.dueDay.compareTo(today) < 0
+                  ? overdueDays
+                  : upcomingDays;
+              dates.putIfAbsent(row.scheduleId, () => row.dueDay);
+              if (row.dueDay.compareTo(end) <= 0) pending.add(row);
+            }
+
+            final schedules = await (_db.select(
+              _db.upcomingSchedules,
+            )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+            return UpcomingOverview(
+              schedules: schedules,
+              pending: pending,
+              history: history.reversed.toList(),
+              nextPendingDays: {
+                for (final schedule in schedules)
+                  schedule.id:
+                      ?(upcomingDays[schedule.id] ??
+                      schedule.nextDueDay ??
+                      overdueDays[schedule.id]),
+              },
+              accounts: {
+                for (final row in await _db.select(_db.accounts).get())
+                  row.id: row,
+              },
+              categories: {
+                for (final row in await _db.select(_db.categories).get())
+                  row.id: row,
+              },
+            );
+          }),
+        );
   }
 
   /// Edit one pending item without changing its due date or rule.

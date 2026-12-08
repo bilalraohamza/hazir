@@ -9,8 +9,13 @@ import '../theme/app_colors.dart';
 const _buttonHeight = 56.0;
 
 class AddEntryButton extends StatelessWidget {
-  const AddEntryButton({super.key, required this.onPressed});
+  const AddEntryButton({
+    super.key,
+    required this.onPressed,
+    this.tooltip = 'Add entry',
+  });
   final VoidCallback onPressed;
+  final String tooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +24,7 @@ class AddEntryButton extends StatelessWidget {
       dimension: _buttonHeight,
       child: FloatingActionButton(
         heroTag: null,
-        tooltip: 'Add entry',
+        tooltip: tooltip,
         backgroundColor: colors.brass,
         foregroundColor: colors.onBrass,
         elevation: 0,
@@ -40,6 +45,7 @@ class AddEntryScaffold extends StatefulWidget {
     this.header,
     this.appBar,
     this.onAdd,
+    this.addTooltip = 'Add entry',
     this.scrollKey,
     this.scrollController,
     this.slivers = const [],
@@ -51,6 +57,7 @@ class AddEntryScaffold extends StatefulWidget {
   final Widget? header;
   final PreferredSizeWidget? appBar;
   final VoidCallback? onAdd;
+  final String addTooltip;
   final Key? scrollKey;
   final ScrollController? scrollController;
   final List<Widget> slivers;
@@ -129,7 +136,10 @@ class _AddEntryScaffoldState extends State<AddEntryScaffold> {
                         : const Duration(milliseconds: 200),
                     curve: Curves.easeOut,
                     tween: Tween(end: target),
-                    child: AddEntryButton(onPressed: onAdd),
+                    child: AddEntryButton(
+                      onPressed: onAdd,
+                      tooltip: widget.addTooltip,
+                    ),
                     builder: (context, animation, child) {
                       final slide = reducedMotion ? target : animation;
                       return Transform.translate(

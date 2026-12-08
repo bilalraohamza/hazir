@@ -175,14 +175,9 @@ void main() {
       'Goals',
       'Save toward things like a laptop or a trip home. Coming in a later update.',
     ),
-    (
-      'Upcoming',
-      'See bills and income before they arrive, with reminders. Coming in a later update.',
-    ),
+    ('Upcoming', 'No upcoming items yet.'),
   ]) {
-    testWidgets('$tab has its own title and new placeholder copy', (
-      tester,
-    ) async {
+    testWidgets('$tab has its own title and initial copy', (tester) async {
       await start(tester);
       await tester.tap(find.text(tab).last);
       await tester.pumpAndSettle();

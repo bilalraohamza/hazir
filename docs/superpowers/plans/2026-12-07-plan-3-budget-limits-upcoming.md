@@ -84,7 +84,21 @@
 
 **Depends on** Task 3 and a reviewed layout. Add `lib/features/upcoming/upcoming_screen.dart` and `test/features/upcoming/upcoming_screen_test.dart`. Keep the existing `/upcoming` route in `lib/app/router.dart` and replace the placeholder. Reuse `TabHeader`, `AddEntryScaffold`, and `EntryDraft`. Extend `lib/features/entry/entry_form_screen.dart` with an explicit settlement save path that calls the Upcoming service. Normal entry-form saves keep their current behavior.
 
-- [ ] Write failing widget tests for adding and editing a rule, sorting and grouping overdue and upcoming occurrences, Paid/Received, Change amount, Skip, and cancellation. Check that the next occurrence retains its rule and that archived references produce an actionable error. Implement and run focused and full checks. Suggested commit `feat: upcoming screen and payment flow`.
+**Approved layout and editing**
+
+- Keep the existing Upcoming tab route and shared collapsible header and Add layout. Show all unresolved overdue items oldest first, then Today, then tomorrow through the 30th local calendar day after today inclusive. Refresh the window on entry, local midnight and foreground resume. Schedules is visible even when there are no schedules or nothing due in the window. It shows the next due date, including for a distant one-time schedule.
+- The empty states are “No upcoming items yet.” and “Nothing due in the next 30 days.” Resolved items appear under collapsed History with their due dates and recorded outcome. For posted items, the actual entry date can also be shown.
+- The rule editor explains that changes take effect tomorrow. Today and overdue items can be changed with Edit this item. Reassign allows selecting active references for one pending item. Occurrence edits keep its due date and leave the future rule in place.
+
+**Approved settlement handoff**
+
+- Paid, Received and Change amount open the same prefilled entry form. Change amount focuses Amount. Amount and the actual payment or receipt date are editable. The actual date defaults to today and the due date appears separately. Kind, account, category and note are read-only. To change those occurrence details, use Edit this item or Reassign first.
+- Settlement Save calls the service once with the pending occurrence's expected revision. Cancel leaves the occurrence pending. Stale revisions ask for review. An archived reference blocks posting and points to Reassign. Archived items can still be skipped and appear in History. If Skip commits while the form is open, Save shows Skipped and creates no ledger entry. The ordinary entry save flow remains available.
+- Stop recurring schedule is outside this task. Decide what happens to already generated future pending items before rollout. Android reminders and affordability remain in Tasks 5 and 6.
+
+- [x] Show the focused widget cases red before implementation. Cover both themes and empty states, the distant one-time schedule, day 30 and day 31, schedule and occurrence editing, all three settlement actions, cancellation, duplicate Save, stale revisions, archive during settlement, archived Skip in History, the separate Skip race, and ordinary entry saves. Rerun focused tests, the full suite and analyzer. Commit `feat: upcoming screen and payment flow`.
+
+**Task 4 verification** All 12 new widget tests failed against the placeholder before implementation and passed after it. The Upcoming, entry form and shell checks passed 56 focused tests. The full suite passed 461 tests with one opt-in live evaluation skipped. The analyzer reported no issues.
 
 ## Task 5 — Android due-day reminders
 

@@ -44,6 +44,28 @@ class EntryDraft {
   final Decimal? rate;
 }
 
+class EntrySettlement {
+  const EntrySettlement({
+    required this.occurrence,
+    required this.accountName,
+    required this.categoryName,
+    this.focusAmount = false,
+  });
+
+  final UpcomingOccurrence occurrence;
+  final String accountName;
+  final String categoryName;
+  final bool focusAmount;
+
+  EntryDraft get draft => EntryDraft(
+    kind: occurrence.kind,
+    accountId: occurrence.accountId,
+    categoryId: occurrence.categoryId,
+    amount: Money(occurrence.amountMinor, occurrence.currency),
+    note: occurrence.note,
+  );
+}
+
 class EntryFormScreen extends ConsumerStatefulWidget {
   const EntryFormScreen({
     super.key,
@@ -51,11 +73,13 @@ class EntryFormScreen extends ConsumerStatefulWidget {
     this.editTransactionId,
     this.initialDate,
     this.initial,
-  });
+    this.settlement,
+  }) : assert(settlement == null || editTransactionId == null);
   final String initialKind;
   final int? editTransactionId;
   final DateTime? initialDate;
   final EntryDraft? initial;
+  final EntrySettlement? settlement;
   @override
   ConsumerState<EntryFormScreen> createState() => _EntryFormState();
 }
@@ -99,6 +123,12 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
   }
 
   Future<void> load() async {
+    if (widget.settlement case final settlement?) {
+      final draft = settlement.draft;
+      kind = draft.kind!;
+      amount.text = formatMoney(draft.amount!, withSymbol: false);
+      return;
+    }
     final db = ref.read(databaseProvider);
     accounts = await (db.select(
       db.accounts,
@@ -260,6 +290,22 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
     });
     String field = 'Account';
     try {
+      if (widget.settlement case final settlement?) {
+        final occurrence = settlement.occurrence;
+        field = 'Amount';
+        final value = Money.parse(amount.text, occurrence.currency);
+        final resolved = await ref
+            .read(upcomingServiceProvider)
+            .settle(
+              occurrence.id,
+              expectedRevision: occurrence.revision,
+              amount: value,
+              at: date,
+            );
+        if (mounted) Navigator.of(context).pop(resolved);
+        return;
+      }
+
       final a = account(source);
       if (a == null) throw const FormatException('Choose an active account.');
       field = 'Amount';
@@ -329,7 +375,15 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         'archived_account' || 'unknown_account' => 'Account',
         _ => 'Save',
       };
-      errors[field] = e.message;
+      errors[field] = widget.settlement == null
+          ? e.message
+          : switch (e.code) {
+              'archived_account' || 'unknown_account' =>
+                'Close this form and reassign the account to post this item.',
+              'unknown_category' || 'wrong_category_kind' =>
+                'Close this form and reassign the category to post this item.',
+              _ => e.message,
+            };
     } on FormatException catch (e) {
       errors[field] = e.message;
     } on RangeError {
@@ -552,7 +606,10 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
 
   Widget hero() {
     final style = amountNumberStyle(colors.ink, 60);
-    final currency = currencyOf(account(source)?.currency ?? 'CNY');
+    final settlement = widget.settlement;
+    final currency = currencyOf(
+      settlement?.occurrence.currency ?? account(source)?.currency ?? 'CNY',
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 20),
       child: Center(
@@ -574,7 +631,8 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
                   inputKey: const Key('Amount'),
                   currency: currency.code,
                   controller: amount,
-                  autofocus: true,
+                  autofocus: settlement?.focusAmount ?? true,
+                  selectOnFocus: settlement?.focusAmount ?? false,
                   cursorHeight: 52,
                   style: style,
                   onChanged: (_) => change(syncConversion),
@@ -831,8 +889,39 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
     );
   }
 
+  List<Widget> _settlementRows(EntrySettlement settlement) {
+    final item = settlement.occurrence;
+    final income = item.kind == 'income';
+    return [
+      row('Kind', Text(income ? 'Income' : 'Expense', style: valueStyle)),
+      hero(),
+      error('Amount'),
+      row('Account', Text(settlement.accountName, style: valueStyle)),
+      error('Account'),
+      row('Category', Text(settlement.categoryName, style: valueStyle)),
+      error('Category'),
+      row(
+        'Due date',
+        Text(
+          DateFormat('EEE d MMM y').format(DateTime.parse(item.dueDay)),
+          style: valueStyle,
+        ),
+      ),
+      row(
+        income ? 'Receipt date' : 'Payment date',
+        Text(when, style: valueStyle),
+        tap: pickDate,
+      ),
+      row('Note', Text(item.note ?? 'No note', style: valueStyle)),
+    ];
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => widget.settlement == null
+      ? _form()
+      : PopScope(canPop: !busy, child: _form());
+
+  Widget _form() => Scaffold(
     appBar: AppBar(
       centerTitle: true,
       leading: IconButton(
@@ -840,10 +929,11 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         onPressed: busy ? null : () => finish(),
         icon: icon(PhosphorIconsRegular.x, colors.ink),
       ),
-      title: Text(
-        widget.editTransactionId == null ? 'New entry' : 'Edit entry',
-        style: muted,
-      ),
+      title: Text(switch (widget.settlement?.occurrence.kind) {
+        'expense' => 'Record payment',
+        'income' => 'Record receipt',
+        _ => widget.editTransactionId == null ? 'New entry' : 'Edit entry',
+      }, style: muted),
       actions: [
         if (widget.editTransactionId != null)
           TextButton(
@@ -874,36 +964,40 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          segments(),
-                          hero(),
-                          error('Amount'),
-                          accountRow(false),
-                          error('Account'),
-                          if (transfer) ...[
-                            accountRow(true),
-                            error('To account'),
-                          ],
-                          if (!transfer) ...[
-                            const SizedBox(height: 12),
-                            grid(),
-                            error('Category'),
-                          ],
-                          if (cross) ...[const SizedBox(height: 12), card()],
-                          const SizedBox(height: 6),
-                          row(
-                            'When',
-                            Text(when, style: valueStyle),
-                            tap: pickDate,
-                          ),
-                          row(
-                            'Note',
-                            TextField(
-                              controller: note,
-                              textAlign: TextAlign.end,
-                              decoration: plain('Add a note'),
-                              style: valueStyle,
+                          if (widget.settlement case final settlement?)
+                            ..._settlementRows(settlement)
+                          else ...[
+                            segments(),
+                            hero(),
+                            error('Amount'),
+                            accountRow(false),
+                            error('Account'),
+                            if (transfer) ...[
+                              accountRow(true),
+                              error('To account'),
+                            ],
+                            if (!transfer) ...[
+                              const SizedBox(height: 12),
+                              grid(),
+                              error('Category'),
+                            ],
+                            if (cross) ...[const SizedBox(height: 12), card()],
+                            const SizedBox(height: 6),
+                            row(
+                              'When',
+                              Text(when, style: valueStyle),
+                              tap: pickDate,
                             ),
-                          ),
+                            row(
+                              'Note',
+                              TextField(
+                                controller: note,
+                                textAlign: TextAlign.end,
+                                decoration: plain('Add a note'),
+                                style: valueStyle,
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           error('Save'),
                         ],
