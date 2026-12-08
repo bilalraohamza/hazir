@@ -139,6 +139,7 @@ class DeletionService {
 
   Future<DeletionReceipt> deleteAccount(int id) => _db.transaction(() async {
     final account = await _account(id);
+    await _checkUpcomingReferences(id, category: false);
     final transactions =
         await (_db.select(_db.transactions)..where(
               (row) => row.accountId.equals(id) | row.toAccountId.equals(id),
@@ -189,6 +190,7 @@ class DeletionService {
     int? moveToCategoryId,
   }) => _db.transaction(() async {
     final category = await _category(id);
+    await _checkUpcomingReferences(id, category: true);
     final idColumn = _db.transactions.id;
     final query = _db.selectOnly(_db.transactions)
       ..addColumns([idColumn])
@@ -224,6 +226,31 @@ class DeletionService {
       }),
     );
   });
+
+  Future<void> _checkUpcomingReferences(
+    int id, {
+    required bool category,
+  }) async {
+    final reference = category ? 'category_id' : 'account_id';
+    final row = await _db
+        .customSelect(
+          """
+      SELECT EXISTS (
+        SELECT 1 FROM upcoming_schedules WHERE $reference = ? AND next_due_day IS NOT NULL
+      ) OR EXISTS (
+        SELECT 1 FROM upcoming_occurrences WHERE $reference = ? AND status = 'pending'
+      ) AS in_use
+      """,
+          variables: [Variable.withInt(id), Variable.withInt(id)],
+        )
+        .getSingle();
+    if (row.read<int>('in_use') == 0) return;
+    final target = category ? 'category' : 'account';
+    throw LedgerException(
+      'upcoming_reference',
+      'Reassign active schedules and reassign or resolve pending items in Upcoming before deleting this $target.',
+    );
+  }
 
   Future<Account> _account(int id) async {
     final row = await (_db.select(

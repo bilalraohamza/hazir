@@ -30,7 +30,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      7,
+      8,
     );
     final rows = await (db.select(
       db.categories,
@@ -90,7 +90,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      7,
+      8,
     );
     final migrated = await db
         .customSelect('SELECT * FROM chat_messages ORDER BY id')
@@ -113,7 +113,8 @@ void main() {
       (await db
               .customSelect(
                 "SELECT name, sql FROM sqlite_master WHERE type = 'table' "
-                "AND name NOT IN ('chat_messages', 'categories', 'budget_limits') ORDER BY name",
+                "AND name NOT IN ('chat_messages', 'categories', 'budget_limits', "
+                "'upcoming_schedules', 'upcoming_occurrences') ORDER BY name",
               )
               .get())
           .map((row) => row.data),
@@ -173,7 +174,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      7,
+      8,
     );
     for (final table in tables) {
       final rows = await db
@@ -219,7 +220,7 @@ void main() {
     final db = AppDatabase(NativeDatabase(file));
     addTearDown(db.close);
     final version = await db.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 7);
+    expect(version.read<int>('user_version'), 8);
     final messages = await db.select(db.chatMessages).get();
     expect(messages.map((row) => (row.id, row.text, row.turnId)), [
       (11, 'Original question', null),
@@ -268,7 +269,7 @@ void main() {
       final version = await upgraded
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(version.read<int>('user_version'), 7);
+      expect(version.read<int>('user_version'), 8);
       final account = await upgraded.select(upgraded.accounts).getSingle();
       expect(account.toJson(), containsPair('name', 'Wallet'));
       expect(

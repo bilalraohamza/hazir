@@ -94,6 +94,67 @@ class BudgetLimits extends Table {
   ];
 }
 
+enum UpcomingRepeat { none, weekly, monthly, yearly }
+
+class UpcomingSchedules extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get kind => text()();
+  // The deletion service protects live references while allowing resolved history.
+  IntColumn get accountId => integer()();
+  IntColumn get categoryId => integer()();
+  IntColumn get amountMinor => integer()();
+  TextColumn get currency => text()();
+  TextColumn get note => text().nullable()();
+  TextColumn get anchorDay => text()();
+  TextColumn get repeat => textEnum<UpcomingRepeat>()();
+  // Null means the rule has no more dates to generate.
+  TextColumn get nextDueDay => text().nullable()();
+
+  @override
+  List<String> get customConstraints => [
+    "CHECK (kind IN ('expense', 'income'))",
+    "CHECK (repeat IN ('none', 'weekly', 'monthly', 'yearly'))",
+    'CHECK (amount_minor > 0)',
+    "CHECK (anchor_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
+    "CHECK (next_due_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
+  ];
+}
+
+class UpcomingOccurrences extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get scheduleId => integer().references(UpcomingSchedules, #id)();
+  TextColumn get dueDay => text()();
+  TextColumn get kind => text()();
+  IntColumn get accountId => integer()();
+  IntColumn get categoryId => integer()();
+  IntColumn get amountMinor => integer()();
+  TextColumn get currency => text()();
+  TextColumn get note => text().nullable()();
+  IntColumn get revision => integer().withDefault(const Constant(0))();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  // A historical ID can refer to an entry that was deleted and later restored.
+  IntColumn get transactionId => integer().nullable()();
+  IntColumn get postedAmountMinor => integer().nullable()();
+  DateTimeColumn get postedAt => dateTime().nullable()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {scheduleId, dueDay},
+  ];
+
+  @override
+  List<String> get customConstraints => [
+    "CHECK (due_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
+    "CHECK (kind IN ('expense', 'income'))",
+    'CHECK (amount_minor > 0)',
+    'CHECK (revision >= 0)',
+    "CHECK ((status = 'posted' AND transaction_id IS NOT NULL AND "
+        'posted_amount_minor IS NOT NULL AND posted_amount_minor > 0 AND posted_at IS NOT NULL) OR '
+        "(status IN ('pending', 'skipped') AND transaction_id IS NULL AND "
+        'posted_amount_minor IS NULL AND posted_at IS NULL))',
+  ];
+}
+
 class ChatValueConverter extends TypeConverter<String, String> {
   const ChatValueConverter(this.field, this.allowed);
 

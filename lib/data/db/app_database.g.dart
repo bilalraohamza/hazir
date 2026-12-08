@@ -3517,6 +3517,1429 @@ class BudgetLimitsCompanion extends UpdateCompanion<BudgetLimit> {
   }
 }
 
+class $UpcomingSchedulesTable extends UpcomingSchedules
+    with TableInfo<$UpcomingSchedulesTable, UpcomingSchedule> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UpcomingSchedulesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<int> accountId = GeneratedColumn<int>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _categoryIdMeta = const VerificationMeta(
+    'categoryId',
+  );
+  @override
+  late final GeneratedColumn<int> categoryId = GeneratedColumn<int>(
+    'category_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _amountMinorMeta = const VerificationMeta(
+    'amountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> amountMinor = GeneratedColumn<int>(
+    'amount_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyMeta = const VerificationMeta(
+    'currency',
+  );
+  @override
+  late final GeneratedColumn<String> currency = GeneratedColumn<String>(
+    'currency',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noteMeta = const VerificationMeta('note');
+  @override
+  late final GeneratedColumn<String> note = GeneratedColumn<String>(
+    'note',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _anchorDayMeta = const VerificationMeta(
+    'anchorDay',
+  );
+  @override
+  late final GeneratedColumn<String> anchorDay = GeneratedColumn<String>(
+    'anchor_day',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<UpcomingRepeat, String> repeat =
+      GeneratedColumn<String>(
+        'repeat',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<UpcomingRepeat>($UpcomingSchedulesTable.$converterrepeat);
+  static const VerificationMeta _nextDueDayMeta = const VerificationMeta(
+    'nextDueDay',
+  );
+  @override
+  late final GeneratedColumn<String> nextDueDay = GeneratedColumn<String>(
+    'next_due_day',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    kind,
+    accountId,
+    categoryId,
+    amountMinor,
+    currency,
+    note,
+    anchorDay,
+    repeat,
+    nextDueDay,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'upcoming_schedules';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UpcomingSchedule> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('category_id')) {
+      context.handle(
+        _categoryIdMeta,
+        categoryId.isAcceptableOrUnknown(data['category_id']!, _categoryIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_categoryIdMeta);
+    }
+    if (data.containsKey('amount_minor')) {
+      context.handle(
+        _amountMinorMeta,
+        amountMinor.isAcceptableOrUnknown(
+          data['amount_minor']!,
+          _amountMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMinorMeta);
+    }
+    if (data.containsKey('currency')) {
+      context.handle(
+        _currencyMeta,
+        currency.isAcceptableOrUnknown(data['currency']!, _currencyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyMeta);
+    }
+    if (data.containsKey('note')) {
+      context.handle(
+        _noteMeta,
+        note.isAcceptableOrUnknown(data['note']!, _noteMeta),
+      );
+    }
+    if (data.containsKey('anchor_day')) {
+      context.handle(
+        _anchorDayMeta,
+        anchorDay.isAcceptableOrUnknown(data['anchor_day']!, _anchorDayMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_anchorDayMeta);
+    }
+    if (data.containsKey('next_due_day')) {
+      context.handle(
+        _nextDueDayMeta,
+        nextDueDay.isAcceptableOrUnknown(
+          data['next_due_day']!,
+          _nextDueDayMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  UpcomingSchedule map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UpcomingSchedule(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}account_id'],
+      )!,
+      categoryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}category_id'],
+      )!,
+      amountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount_minor'],
+      )!,
+      currency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency'],
+      )!,
+      note: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note'],
+      ),
+      anchorDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}anchor_day'],
+      )!,
+      repeat: $UpcomingSchedulesTable.$converterrepeat.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}repeat'],
+        )!,
+      ),
+      nextDueDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}next_due_day'],
+      ),
+    );
+  }
+
+  @override
+  $UpcomingSchedulesTable createAlias(String alias) {
+    return $UpcomingSchedulesTable(attachedDatabase, alias);
+  }
+
+  static JsonTypeConverter2<UpcomingRepeat, String, String> $converterrepeat =
+      const EnumNameConverter<UpcomingRepeat>(UpcomingRepeat.values);
+}
+
+class UpcomingSchedule extends DataClass
+    implements Insertable<UpcomingSchedule> {
+  final int id;
+  final String kind;
+  final int accountId;
+  final int categoryId;
+  final int amountMinor;
+  final String currency;
+  final String? note;
+  final String anchorDay;
+  final UpcomingRepeat repeat;
+  final String? nextDueDay;
+  const UpcomingSchedule({
+    required this.id,
+    required this.kind,
+    required this.accountId,
+    required this.categoryId,
+    required this.amountMinor,
+    required this.currency,
+    this.note,
+    required this.anchorDay,
+    required this.repeat,
+    this.nextDueDay,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['kind'] = Variable<String>(kind);
+    map['account_id'] = Variable<int>(accountId);
+    map['category_id'] = Variable<int>(categoryId);
+    map['amount_minor'] = Variable<int>(amountMinor);
+    map['currency'] = Variable<String>(currency);
+    if (!nullToAbsent || note != null) {
+      map['note'] = Variable<String>(note);
+    }
+    map['anchor_day'] = Variable<String>(anchorDay);
+    {
+      map['repeat'] = Variable<String>(
+        $UpcomingSchedulesTable.$converterrepeat.toSql(repeat),
+      );
+    }
+    if (!nullToAbsent || nextDueDay != null) {
+      map['next_due_day'] = Variable<String>(nextDueDay);
+    }
+    return map;
+  }
+
+  UpcomingSchedulesCompanion toCompanion(bool nullToAbsent) {
+    return UpcomingSchedulesCompanion(
+      id: Value(id),
+      kind: Value(kind),
+      accountId: Value(accountId),
+      categoryId: Value(categoryId),
+      amountMinor: Value(amountMinor),
+      currency: Value(currency),
+      note: note == null && nullToAbsent ? const Value.absent() : Value(note),
+      anchorDay: Value(anchorDay),
+      repeat: Value(repeat),
+      nextDueDay: nextDueDay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nextDueDay),
+    );
+  }
+
+  factory UpcomingSchedule.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UpcomingSchedule(
+      id: serializer.fromJson<int>(json['id']),
+      kind: serializer.fromJson<String>(json['kind']),
+      accountId: serializer.fromJson<int>(json['accountId']),
+      categoryId: serializer.fromJson<int>(json['categoryId']),
+      amountMinor: serializer.fromJson<int>(json['amountMinor']),
+      currency: serializer.fromJson<String>(json['currency']),
+      note: serializer.fromJson<String?>(json['note']),
+      anchorDay: serializer.fromJson<String>(json['anchorDay']),
+      repeat: $UpcomingSchedulesTable.$converterrepeat.fromJson(
+        serializer.fromJson<String>(json['repeat']),
+      ),
+      nextDueDay: serializer.fromJson<String?>(json['nextDueDay']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'kind': serializer.toJson<String>(kind),
+      'accountId': serializer.toJson<int>(accountId),
+      'categoryId': serializer.toJson<int>(categoryId),
+      'amountMinor': serializer.toJson<int>(amountMinor),
+      'currency': serializer.toJson<String>(currency),
+      'note': serializer.toJson<String?>(note),
+      'anchorDay': serializer.toJson<String>(anchorDay),
+      'repeat': serializer.toJson<String>(
+        $UpcomingSchedulesTable.$converterrepeat.toJson(repeat),
+      ),
+      'nextDueDay': serializer.toJson<String?>(nextDueDay),
+    };
+  }
+
+  UpcomingSchedule copyWith({
+    int? id,
+    String? kind,
+    int? accountId,
+    int? categoryId,
+    int? amountMinor,
+    String? currency,
+    Value<String?> note = const Value.absent(),
+    String? anchorDay,
+    UpcomingRepeat? repeat,
+    Value<String?> nextDueDay = const Value.absent(),
+  }) => UpcomingSchedule(
+    id: id ?? this.id,
+    kind: kind ?? this.kind,
+    accountId: accountId ?? this.accountId,
+    categoryId: categoryId ?? this.categoryId,
+    amountMinor: amountMinor ?? this.amountMinor,
+    currency: currency ?? this.currency,
+    note: note.present ? note.value : this.note,
+    anchorDay: anchorDay ?? this.anchorDay,
+    repeat: repeat ?? this.repeat,
+    nextDueDay: nextDueDay.present ? nextDueDay.value : this.nextDueDay,
+  );
+  UpcomingSchedule copyWithCompanion(UpcomingSchedulesCompanion data) {
+    return UpcomingSchedule(
+      id: data.id.present ? data.id.value : this.id,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      categoryId: data.categoryId.present
+          ? data.categoryId.value
+          : this.categoryId,
+      amountMinor: data.amountMinor.present
+          ? data.amountMinor.value
+          : this.amountMinor,
+      currency: data.currency.present ? data.currency.value : this.currency,
+      note: data.note.present ? data.note.value : this.note,
+      anchorDay: data.anchorDay.present ? data.anchorDay.value : this.anchorDay,
+      repeat: data.repeat.present ? data.repeat.value : this.repeat,
+      nextDueDay: data.nextDueDay.present
+          ? data.nextDueDay.value
+          : this.nextDueDay,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UpcomingSchedule(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('accountId: $accountId, ')
+          ..write('categoryId: $categoryId, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currency: $currency, ')
+          ..write('note: $note, ')
+          ..write('anchorDay: $anchorDay, ')
+          ..write('repeat: $repeat, ')
+          ..write('nextDueDay: $nextDueDay')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    kind,
+    accountId,
+    categoryId,
+    amountMinor,
+    currency,
+    note,
+    anchorDay,
+    repeat,
+    nextDueDay,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UpcomingSchedule &&
+          other.id == this.id &&
+          other.kind == this.kind &&
+          other.accountId == this.accountId &&
+          other.categoryId == this.categoryId &&
+          other.amountMinor == this.amountMinor &&
+          other.currency == this.currency &&
+          other.note == this.note &&
+          other.anchorDay == this.anchorDay &&
+          other.repeat == this.repeat &&
+          other.nextDueDay == this.nextDueDay);
+}
+
+class UpcomingSchedulesCompanion extends UpdateCompanion<UpcomingSchedule> {
+  final Value<int> id;
+  final Value<String> kind;
+  final Value<int> accountId;
+  final Value<int> categoryId;
+  final Value<int> amountMinor;
+  final Value<String> currency;
+  final Value<String?> note;
+  final Value<String> anchorDay;
+  final Value<UpcomingRepeat> repeat;
+  final Value<String?> nextDueDay;
+  const UpcomingSchedulesCompanion({
+    this.id = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.accountId = const Value.absent(),
+    this.categoryId = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.currency = const Value.absent(),
+    this.note = const Value.absent(),
+    this.anchorDay = const Value.absent(),
+    this.repeat = const Value.absent(),
+    this.nextDueDay = const Value.absent(),
+  });
+  UpcomingSchedulesCompanion.insert({
+    this.id = const Value.absent(),
+    required String kind,
+    required int accountId,
+    required int categoryId,
+    required int amountMinor,
+    required String currency,
+    this.note = const Value.absent(),
+    required String anchorDay,
+    required UpcomingRepeat repeat,
+    this.nextDueDay = const Value.absent(),
+  }) : kind = Value(kind),
+       accountId = Value(accountId),
+       categoryId = Value(categoryId),
+       amountMinor = Value(amountMinor),
+       currency = Value(currency),
+       anchorDay = Value(anchorDay),
+       repeat = Value(repeat);
+  static Insertable<UpcomingSchedule> custom({
+    Expression<int>? id,
+    Expression<String>? kind,
+    Expression<int>? accountId,
+    Expression<int>? categoryId,
+    Expression<int>? amountMinor,
+    Expression<String>? currency,
+    Expression<String>? note,
+    Expression<String>? anchorDay,
+    Expression<String>? repeat,
+    Expression<String>? nextDueDay,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kind != null) 'kind': kind,
+      if (accountId != null) 'account_id': accountId,
+      if (categoryId != null) 'category_id': categoryId,
+      if (amountMinor != null) 'amount_minor': amountMinor,
+      if (currency != null) 'currency': currency,
+      if (note != null) 'note': note,
+      if (anchorDay != null) 'anchor_day': anchorDay,
+      if (repeat != null) 'repeat': repeat,
+      if (nextDueDay != null) 'next_due_day': nextDueDay,
+    });
+  }
+
+  UpcomingSchedulesCompanion copyWith({
+    Value<int>? id,
+    Value<String>? kind,
+    Value<int>? accountId,
+    Value<int>? categoryId,
+    Value<int>? amountMinor,
+    Value<String>? currency,
+    Value<String?>? note,
+    Value<String>? anchorDay,
+    Value<UpcomingRepeat>? repeat,
+    Value<String?>? nextDueDay,
+  }) {
+    return UpcomingSchedulesCompanion(
+      id: id ?? this.id,
+      kind: kind ?? this.kind,
+      accountId: accountId ?? this.accountId,
+      categoryId: categoryId ?? this.categoryId,
+      amountMinor: amountMinor ?? this.amountMinor,
+      currency: currency ?? this.currency,
+      note: note ?? this.note,
+      anchorDay: anchorDay ?? this.anchorDay,
+      repeat: repeat ?? this.repeat,
+      nextDueDay: nextDueDay ?? this.nextDueDay,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (accountId.present) {
+      map['account_id'] = Variable<int>(accountId.value);
+    }
+    if (categoryId.present) {
+      map['category_id'] = Variable<int>(categoryId.value);
+    }
+    if (amountMinor.present) {
+      map['amount_minor'] = Variable<int>(amountMinor.value);
+    }
+    if (currency.present) {
+      map['currency'] = Variable<String>(currency.value);
+    }
+    if (note.present) {
+      map['note'] = Variable<String>(note.value);
+    }
+    if (anchorDay.present) {
+      map['anchor_day'] = Variable<String>(anchorDay.value);
+    }
+    if (repeat.present) {
+      map['repeat'] = Variable<String>(
+        $UpcomingSchedulesTable.$converterrepeat.toSql(repeat.value),
+      );
+    }
+    if (nextDueDay.present) {
+      map['next_due_day'] = Variable<String>(nextDueDay.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UpcomingSchedulesCompanion(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('accountId: $accountId, ')
+          ..write('categoryId: $categoryId, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currency: $currency, ')
+          ..write('note: $note, ')
+          ..write('anchorDay: $anchorDay, ')
+          ..write('repeat: $repeat, ')
+          ..write('nextDueDay: $nextDueDay')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $UpcomingOccurrencesTable extends UpcomingOccurrences
+    with TableInfo<$UpcomingOccurrencesTable, UpcomingOccurrence> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UpcomingOccurrencesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _scheduleIdMeta = const VerificationMeta(
+    'scheduleId',
+  );
+  @override
+  late final GeneratedColumn<int> scheduleId = GeneratedColumn<int>(
+    'schedule_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES upcoming_schedules (id)',
+    ),
+  );
+  static const VerificationMeta _dueDayMeta = const VerificationMeta('dueDay');
+  @override
+  late final GeneratedColumn<String> dueDay = GeneratedColumn<String>(
+    'due_day',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<int> accountId = GeneratedColumn<int>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _categoryIdMeta = const VerificationMeta(
+    'categoryId',
+  );
+  @override
+  late final GeneratedColumn<int> categoryId = GeneratedColumn<int>(
+    'category_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _amountMinorMeta = const VerificationMeta(
+    'amountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> amountMinor = GeneratedColumn<int>(
+    'amount_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyMeta = const VerificationMeta(
+    'currency',
+  );
+  @override
+  late final GeneratedColumn<String> currency = GeneratedColumn<String>(
+    'currency',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noteMeta = const VerificationMeta('note');
+  @override
+  late final GeneratedColumn<String> note = GeneratedColumn<String>(
+    'note',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _revisionMeta = const VerificationMeta(
+    'revision',
+  );
+  @override
+  late final GeneratedColumn<int> revision = GeneratedColumn<int>(
+    'revision',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _transactionIdMeta = const VerificationMeta(
+    'transactionId',
+  );
+  @override
+  late final GeneratedColumn<int> transactionId = GeneratedColumn<int>(
+    'transaction_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _postedAmountMinorMeta = const VerificationMeta(
+    'postedAmountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> postedAmountMinor = GeneratedColumn<int>(
+    'posted_amount_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _postedAtMeta = const VerificationMeta(
+    'postedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> postedAt = GeneratedColumn<DateTime>(
+    'posted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    scheduleId,
+    dueDay,
+    kind,
+    accountId,
+    categoryId,
+    amountMinor,
+    currency,
+    note,
+    revision,
+    status,
+    transactionId,
+    postedAmountMinor,
+    postedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'upcoming_occurrences';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UpcomingOccurrence> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('schedule_id')) {
+      context.handle(
+        _scheduleIdMeta,
+        scheduleId.isAcceptableOrUnknown(data['schedule_id']!, _scheduleIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scheduleIdMeta);
+    }
+    if (data.containsKey('due_day')) {
+      context.handle(
+        _dueDayMeta,
+        dueDay.isAcceptableOrUnknown(data['due_day']!, _dueDayMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dueDayMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('category_id')) {
+      context.handle(
+        _categoryIdMeta,
+        categoryId.isAcceptableOrUnknown(data['category_id']!, _categoryIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_categoryIdMeta);
+    }
+    if (data.containsKey('amount_minor')) {
+      context.handle(
+        _amountMinorMeta,
+        amountMinor.isAcceptableOrUnknown(
+          data['amount_minor']!,
+          _amountMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMinorMeta);
+    }
+    if (data.containsKey('currency')) {
+      context.handle(
+        _currencyMeta,
+        currency.isAcceptableOrUnknown(data['currency']!, _currencyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyMeta);
+    }
+    if (data.containsKey('note')) {
+      context.handle(
+        _noteMeta,
+        note.isAcceptableOrUnknown(data['note']!, _noteMeta),
+      );
+    }
+    if (data.containsKey('revision')) {
+      context.handle(
+        _revisionMeta,
+        revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('transaction_id')) {
+      context.handle(
+        _transactionIdMeta,
+        transactionId.isAcceptableOrUnknown(
+          data['transaction_id']!,
+          _transactionIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('posted_amount_minor')) {
+      context.handle(
+        _postedAmountMinorMeta,
+        postedAmountMinor.isAcceptableOrUnknown(
+          data['posted_amount_minor']!,
+          _postedAmountMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('posted_at')) {
+      context.handle(
+        _postedAtMeta,
+        postedAt.isAcceptableOrUnknown(data['posted_at']!, _postedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {scheduleId, dueDay},
+  ];
+  @override
+  UpcomingOccurrence map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UpcomingOccurrence(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      scheduleId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}schedule_id'],
+      )!,
+      dueDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}due_day'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}account_id'],
+      )!,
+      categoryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}category_id'],
+      )!,
+      amountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount_minor'],
+      )!,
+      currency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency'],
+      )!,
+      note: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note'],
+      ),
+      revision: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}revision'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      transactionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}transaction_id'],
+      ),
+      postedAmountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}posted_amount_minor'],
+      ),
+      postedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}posted_at'],
+      ),
+    );
+  }
+
+  @override
+  $UpcomingOccurrencesTable createAlias(String alias) {
+    return $UpcomingOccurrencesTable(attachedDatabase, alias);
+  }
+}
+
+class UpcomingOccurrence extends DataClass
+    implements Insertable<UpcomingOccurrence> {
+  final int id;
+  final int scheduleId;
+  final String dueDay;
+  final String kind;
+  final int accountId;
+  final int categoryId;
+  final int amountMinor;
+  final String currency;
+  final String? note;
+  final int revision;
+  final String status;
+  final int? transactionId;
+  final int? postedAmountMinor;
+  final DateTime? postedAt;
+  const UpcomingOccurrence({
+    required this.id,
+    required this.scheduleId,
+    required this.dueDay,
+    required this.kind,
+    required this.accountId,
+    required this.categoryId,
+    required this.amountMinor,
+    required this.currency,
+    this.note,
+    required this.revision,
+    required this.status,
+    this.transactionId,
+    this.postedAmountMinor,
+    this.postedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['schedule_id'] = Variable<int>(scheduleId);
+    map['due_day'] = Variable<String>(dueDay);
+    map['kind'] = Variable<String>(kind);
+    map['account_id'] = Variable<int>(accountId);
+    map['category_id'] = Variable<int>(categoryId);
+    map['amount_minor'] = Variable<int>(amountMinor);
+    map['currency'] = Variable<String>(currency);
+    if (!nullToAbsent || note != null) {
+      map['note'] = Variable<String>(note);
+    }
+    map['revision'] = Variable<int>(revision);
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || transactionId != null) {
+      map['transaction_id'] = Variable<int>(transactionId);
+    }
+    if (!nullToAbsent || postedAmountMinor != null) {
+      map['posted_amount_minor'] = Variable<int>(postedAmountMinor);
+    }
+    if (!nullToAbsent || postedAt != null) {
+      map['posted_at'] = Variable<DateTime>(postedAt);
+    }
+    return map;
+  }
+
+  UpcomingOccurrencesCompanion toCompanion(bool nullToAbsent) {
+    return UpcomingOccurrencesCompanion(
+      id: Value(id),
+      scheduleId: Value(scheduleId),
+      dueDay: Value(dueDay),
+      kind: Value(kind),
+      accountId: Value(accountId),
+      categoryId: Value(categoryId),
+      amountMinor: Value(amountMinor),
+      currency: Value(currency),
+      note: note == null && nullToAbsent ? const Value.absent() : Value(note),
+      revision: Value(revision),
+      status: Value(status),
+      transactionId: transactionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(transactionId),
+      postedAmountMinor: postedAmountMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(postedAmountMinor),
+      postedAt: postedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(postedAt),
+    );
+  }
+
+  factory UpcomingOccurrence.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UpcomingOccurrence(
+      id: serializer.fromJson<int>(json['id']),
+      scheduleId: serializer.fromJson<int>(json['scheduleId']),
+      dueDay: serializer.fromJson<String>(json['dueDay']),
+      kind: serializer.fromJson<String>(json['kind']),
+      accountId: serializer.fromJson<int>(json['accountId']),
+      categoryId: serializer.fromJson<int>(json['categoryId']),
+      amountMinor: serializer.fromJson<int>(json['amountMinor']),
+      currency: serializer.fromJson<String>(json['currency']),
+      note: serializer.fromJson<String?>(json['note']),
+      revision: serializer.fromJson<int>(json['revision']),
+      status: serializer.fromJson<String>(json['status']),
+      transactionId: serializer.fromJson<int?>(json['transactionId']),
+      postedAmountMinor: serializer.fromJson<int?>(json['postedAmountMinor']),
+      postedAt: serializer.fromJson<DateTime?>(json['postedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'scheduleId': serializer.toJson<int>(scheduleId),
+      'dueDay': serializer.toJson<String>(dueDay),
+      'kind': serializer.toJson<String>(kind),
+      'accountId': serializer.toJson<int>(accountId),
+      'categoryId': serializer.toJson<int>(categoryId),
+      'amountMinor': serializer.toJson<int>(amountMinor),
+      'currency': serializer.toJson<String>(currency),
+      'note': serializer.toJson<String?>(note),
+      'revision': serializer.toJson<int>(revision),
+      'status': serializer.toJson<String>(status),
+      'transactionId': serializer.toJson<int?>(transactionId),
+      'postedAmountMinor': serializer.toJson<int?>(postedAmountMinor),
+      'postedAt': serializer.toJson<DateTime?>(postedAt),
+    };
+  }
+
+  UpcomingOccurrence copyWith({
+    int? id,
+    int? scheduleId,
+    String? dueDay,
+    String? kind,
+    int? accountId,
+    int? categoryId,
+    int? amountMinor,
+    String? currency,
+    Value<String?> note = const Value.absent(),
+    int? revision,
+    String? status,
+    Value<int?> transactionId = const Value.absent(),
+    Value<int?> postedAmountMinor = const Value.absent(),
+    Value<DateTime?> postedAt = const Value.absent(),
+  }) => UpcomingOccurrence(
+    id: id ?? this.id,
+    scheduleId: scheduleId ?? this.scheduleId,
+    dueDay: dueDay ?? this.dueDay,
+    kind: kind ?? this.kind,
+    accountId: accountId ?? this.accountId,
+    categoryId: categoryId ?? this.categoryId,
+    amountMinor: amountMinor ?? this.amountMinor,
+    currency: currency ?? this.currency,
+    note: note.present ? note.value : this.note,
+    revision: revision ?? this.revision,
+    status: status ?? this.status,
+    transactionId: transactionId.present
+        ? transactionId.value
+        : this.transactionId,
+    postedAmountMinor: postedAmountMinor.present
+        ? postedAmountMinor.value
+        : this.postedAmountMinor,
+    postedAt: postedAt.present ? postedAt.value : this.postedAt,
+  );
+  UpcomingOccurrence copyWithCompanion(UpcomingOccurrencesCompanion data) {
+    return UpcomingOccurrence(
+      id: data.id.present ? data.id.value : this.id,
+      scheduleId: data.scheduleId.present
+          ? data.scheduleId.value
+          : this.scheduleId,
+      dueDay: data.dueDay.present ? data.dueDay.value : this.dueDay,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      categoryId: data.categoryId.present
+          ? data.categoryId.value
+          : this.categoryId,
+      amountMinor: data.amountMinor.present
+          ? data.amountMinor.value
+          : this.amountMinor,
+      currency: data.currency.present ? data.currency.value : this.currency,
+      note: data.note.present ? data.note.value : this.note,
+      revision: data.revision.present ? data.revision.value : this.revision,
+      status: data.status.present ? data.status.value : this.status,
+      transactionId: data.transactionId.present
+          ? data.transactionId.value
+          : this.transactionId,
+      postedAmountMinor: data.postedAmountMinor.present
+          ? data.postedAmountMinor.value
+          : this.postedAmountMinor,
+      postedAt: data.postedAt.present ? data.postedAt.value : this.postedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UpcomingOccurrence(')
+          ..write('id: $id, ')
+          ..write('scheduleId: $scheduleId, ')
+          ..write('dueDay: $dueDay, ')
+          ..write('kind: $kind, ')
+          ..write('accountId: $accountId, ')
+          ..write('categoryId: $categoryId, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currency: $currency, ')
+          ..write('note: $note, ')
+          ..write('revision: $revision, ')
+          ..write('status: $status, ')
+          ..write('transactionId: $transactionId, ')
+          ..write('postedAmountMinor: $postedAmountMinor, ')
+          ..write('postedAt: $postedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    scheduleId,
+    dueDay,
+    kind,
+    accountId,
+    categoryId,
+    amountMinor,
+    currency,
+    note,
+    revision,
+    status,
+    transactionId,
+    postedAmountMinor,
+    postedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UpcomingOccurrence &&
+          other.id == this.id &&
+          other.scheduleId == this.scheduleId &&
+          other.dueDay == this.dueDay &&
+          other.kind == this.kind &&
+          other.accountId == this.accountId &&
+          other.categoryId == this.categoryId &&
+          other.amountMinor == this.amountMinor &&
+          other.currency == this.currency &&
+          other.note == this.note &&
+          other.revision == this.revision &&
+          other.status == this.status &&
+          other.transactionId == this.transactionId &&
+          other.postedAmountMinor == this.postedAmountMinor &&
+          other.postedAt == this.postedAt);
+}
+
+class UpcomingOccurrencesCompanion extends UpdateCompanion<UpcomingOccurrence> {
+  final Value<int> id;
+  final Value<int> scheduleId;
+  final Value<String> dueDay;
+  final Value<String> kind;
+  final Value<int> accountId;
+  final Value<int> categoryId;
+  final Value<int> amountMinor;
+  final Value<String> currency;
+  final Value<String?> note;
+  final Value<int> revision;
+  final Value<String> status;
+  final Value<int?> transactionId;
+  final Value<int?> postedAmountMinor;
+  final Value<DateTime?> postedAt;
+  const UpcomingOccurrencesCompanion({
+    this.id = const Value.absent(),
+    this.scheduleId = const Value.absent(),
+    this.dueDay = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.accountId = const Value.absent(),
+    this.categoryId = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.currency = const Value.absent(),
+    this.note = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.status = const Value.absent(),
+    this.transactionId = const Value.absent(),
+    this.postedAmountMinor = const Value.absent(),
+    this.postedAt = const Value.absent(),
+  });
+  UpcomingOccurrencesCompanion.insert({
+    this.id = const Value.absent(),
+    required int scheduleId,
+    required String dueDay,
+    required String kind,
+    required int accountId,
+    required int categoryId,
+    required int amountMinor,
+    required String currency,
+    this.note = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.status = const Value.absent(),
+    this.transactionId = const Value.absent(),
+    this.postedAmountMinor = const Value.absent(),
+    this.postedAt = const Value.absent(),
+  }) : scheduleId = Value(scheduleId),
+       dueDay = Value(dueDay),
+       kind = Value(kind),
+       accountId = Value(accountId),
+       categoryId = Value(categoryId),
+       amountMinor = Value(amountMinor),
+       currency = Value(currency);
+  static Insertable<UpcomingOccurrence> custom({
+    Expression<int>? id,
+    Expression<int>? scheduleId,
+    Expression<String>? dueDay,
+    Expression<String>? kind,
+    Expression<int>? accountId,
+    Expression<int>? categoryId,
+    Expression<int>? amountMinor,
+    Expression<String>? currency,
+    Expression<String>? note,
+    Expression<int>? revision,
+    Expression<String>? status,
+    Expression<int>? transactionId,
+    Expression<int>? postedAmountMinor,
+    Expression<DateTime>? postedAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (scheduleId != null) 'schedule_id': scheduleId,
+      if (dueDay != null) 'due_day': dueDay,
+      if (kind != null) 'kind': kind,
+      if (accountId != null) 'account_id': accountId,
+      if (categoryId != null) 'category_id': categoryId,
+      if (amountMinor != null) 'amount_minor': amountMinor,
+      if (currency != null) 'currency': currency,
+      if (note != null) 'note': note,
+      if (revision != null) 'revision': revision,
+      if (status != null) 'status': status,
+      if (transactionId != null) 'transaction_id': transactionId,
+      if (postedAmountMinor != null) 'posted_amount_minor': postedAmountMinor,
+      if (postedAt != null) 'posted_at': postedAt,
+    });
+  }
+
+  UpcomingOccurrencesCompanion copyWith({
+    Value<int>? id,
+    Value<int>? scheduleId,
+    Value<String>? dueDay,
+    Value<String>? kind,
+    Value<int>? accountId,
+    Value<int>? categoryId,
+    Value<int>? amountMinor,
+    Value<String>? currency,
+    Value<String?>? note,
+    Value<int>? revision,
+    Value<String>? status,
+    Value<int?>? transactionId,
+    Value<int?>? postedAmountMinor,
+    Value<DateTime?>? postedAt,
+  }) {
+    return UpcomingOccurrencesCompanion(
+      id: id ?? this.id,
+      scheduleId: scheduleId ?? this.scheduleId,
+      dueDay: dueDay ?? this.dueDay,
+      kind: kind ?? this.kind,
+      accountId: accountId ?? this.accountId,
+      categoryId: categoryId ?? this.categoryId,
+      amountMinor: amountMinor ?? this.amountMinor,
+      currency: currency ?? this.currency,
+      note: note ?? this.note,
+      revision: revision ?? this.revision,
+      status: status ?? this.status,
+      transactionId: transactionId ?? this.transactionId,
+      postedAmountMinor: postedAmountMinor ?? this.postedAmountMinor,
+      postedAt: postedAt ?? this.postedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (scheduleId.present) {
+      map['schedule_id'] = Variable<int>(scheduleId.value);
+    }
+    if (dueDay.present) {
+      map['due_day'] = Variable<String>(dueDay.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (accountId.present) {
+      map['account_id'] = Variable<int>(accountId.value);
+    }
+    if (categoryId.present) {
+      map['category_id'] = Variable<int>(categoryId.value);
+    }
+    if (amountMinor.present) {
+      map['amount_minor'] = Variable<int>(amountMinor.value);
+    }
+    if (currency.present) {
+      map['currency'] = Variable<String>(currency.value);
+    }
+    if (note.present) {
+      map['note'] = Variable<String>(note.value);
+    }
+    if (revision.present) {
+      map['revision'] = Variable<int>(revision.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (transactionId.present) {
+      map['transaction_id'] = Variable<int>(transactionId.value);
+    }
+    if (postedAmountMinor.present) {
+      map['posted_amount_minor'] = Variable<int>(postedAmountMinor.value);
+    }
+    if (postedAt.present) {
+      map['posted_at'] = Variable<DateTime>(postedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UpcomingOccurrencesCompanion(')
+          ..write('id: $id, ')
+          ..write('scheduleId: $scheduleId, ')
+          ..write('dueDay: $dueDay, ')
+          ..write('kind: $kind, ')
+          ..write('accountId: $accountId, ')
+          ..write('categoryId: $categoryId, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currency: $currency, ')
+          ..write('note: $note, ')
+          ..write('revision: $revision, ')
+          ..write('status: $status, ')
+          ..write('transactionId: $transactionId, ')
+          ..write('postedAmountMinor: $postedAmountMinor, ')
+          ..write('postedAt: $postedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -3528,6 +4951,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $ChatMessagesTable chatMessages = $ChatMessagesTable(this);
   late final $ChatActionsTable chatActions = $ChatActionsTable(this);
   late final $BudgetLimitsTable budgetLimits = $BudgetLimitsTable(this);
+  late final $UpcomingSchedulesTable upcomingSchedules =
+      $UpcomingSchedulesTable(this);
+  late final $UpcomingOccurrencesTable upcomingOccurrences =
+      $UpcomingOccurrencesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -3541,6 +4968,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     chatMessages,
     chatActions,
     budgetLimits,
+    upcomingSchedules,
+    upcomingOccurrences,
   ];
 }
 
@@ -6480,6 +7909,936 @@ typedef $$BudgetLimitsTableProcessedTableManager =
       BudgetLimit,
       PrefetchHooks Function({bool categoryId})
     >;
+typedef $$UpcomingSchedulesTableCreateCompanionBuilder =
+    UpcomingSchedulesCompanion Function({
+      Value<int> id,
+      required String kind,
+      required int accountId,
+      required int categoryId,
+      required int amountMinor,
+      required String currency,
+      Value<String?> note,
+      required String anchorDay,
+      required UpcomingRepeat repeat,
+      Value<String?> nextDueDay,
+    });
+typedef $$UpcomingSchedulesTableUpdateCompanionBuilder =
+    UpcomingSchedulesCompanion Function({
+      Value<int> id,
+      Value<String> kind,
+      Value<int> accountId,
+      Value<int> categoryId,
+      Value<int> amountMinor,
+      Value<String> currency,
+      Value<String?> note,
+      Value<String> anchorDay,
+      Value<UpcomingRepeat> repeat,
+      Value<String?> nextDueDay,
+    });
+
+final class $$UpcomingSchedulesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $UpcomingSchedulesTable,
+          UpcomingSchedule
+        > {
+  $$UpcomingSchedulesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<
+    $UpcomingOccurrencesTable,
+    List<UpcomingOccurrence>
+  >
+  _upcomingOccurrencesRefsTable(_$AppDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.upcomingOccurrences,
+        aliasName: 'upcoming_schedules__id__upcoming_occurrences__schedule_id',
+      );
+
+  $$UpcomingOccurrencesTableProcessedTableManager get upcomingOccurrencesRefs {
+    final manager = $$UpcomingOccurrencesTableTableManager(
+      $_db,
+      $_db.upcomingOccurrences,
+    ).filter((f) => f.scheduleId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _upcomingOccurrencesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$UpcomingSchedulesTableFilterComposer
+    extends Composer<_$AppDatabase, $UpcomingSchedulesTable> {
+  $$UpcomingSchedulesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get anchorDay => $composableBuilder(
+    column: $table.anchorDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<UpcomingRepeat, UpcomingRepeat, String>
+  get repeat => $composableBuilder(
+    column: $table.repeat,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<String> get nextDueDay => $composableBuilder(
+    column: $table.nextDueDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> upcomingOccurrencesRefs(
+    Expression<bool> Function($$UpcomingOccurrencesTableFilterComposer f) f,
+  ) {
+    final $$UpcomingOccurrencesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.upcomingOccurrences,
+      getReferencedColumn: (t) => t.scheduleId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$UpcomingOccurrencesTableFilterComposer(
+            $db: $db,
+            $table: $db.upcomingOccurrences,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$UpcomingSchedulesTableOrderingComposer
+    extends Composer<_$AppDatabase, $UpcomingSchedulesTable> {
+  $$UpcomingSchedulesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get anchorDay => $composableBuilder(
+    column: $table.anchorDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get repeat => $composableBuilder(
+    column: $table.repeat,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get nextDueDay => $composableBuilder(
+    column: $table.nextDueDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UpcomingSchedulesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UpcomingSchedulesTable> {
+  $$UpcomingSchedulesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<int> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get currency =>
+      $composableBuilder(column: $table.currency, builder: (column) => column);
+
+  GeneratedColumn<String> get note =>
+      $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<String> get anchorDay =>
+      $composableBuilder(column: $table.anchorDay, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<UpcomingRepeat, String> get repeat =>
+      $composableBuilder(column: $table.repeat, builder: (column) => column);
+
+  GeneratedColumn<String> get nextDueDay => $composableBuilder(
+    column: $table.nextDueDay,
+    builder: (column) => column,
+  );
+
+  Expression<T> upcomingOccurrencesRefs<T extends Object>(
+    Expression<T> Function($$UpcomingOccurrencesTableAnnotationComposer a) f,
+  ) {
+    final $$UpcomingOccurrencesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.upcomingOccurrences,
+          getReferencedColumn: (t) => t.scheduleId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$UpcomingOccurrencesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.upcomingOccurrences,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$UpcomingSchedulesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UpcomingSchedulesTable,
+          UpcomingSchedule,
+          $$UpcomingSchedulesTableFilterComposer,
+          $$UpcomingSchedulesTableOrderingComposer,
+          $$UpcomingSchedulesTableAnnotationComposer,
+          $$UpcomingSchedulesTableCreateCompanionBuilder,
+          $$UpcomingSchedulesTableUpdateCompanionBuilder,
+          (UpcomingSchedule, $$UpcomingSchedulesTableReferences),
+          UpcomingSchedule,
+          PrefetchHooks Function({bool upcomingOccurrencesRefs})
+        > {
+  $$UpcomingSchedulesTableTableManager(
+    _$AppDatabase db,
+    $UpcomingSchedulesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UpcomingSchedulesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UpcomingSchedulesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UpcomingSchedulesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<int> accountId = const Value.absent(),
+                Value<int> categoryId = const Value.absent(),
+                Value<int> amountMinor = const Value.absent(),
+                Value<String> currency = const Value.absent(),
+                Value<String?> note = const Value.absent(),
+                Value<String> anchorDay = const Value.absent(),
+                Value<UpcomingRepeat> repeat = const Value.absent(),
+                Value<String?> nextDueDay = const Value.absent(),
+              }) => UpcomingSchedulesCompanion(
+                id: id,
+                kind: kind,
+                accountId: accountId,
+                categoryId: categoryId,
+                amountMinor: amountMinor,
+                currency: currency,
+                note: note,
+                anchorDay: anchorDay,
+                repeat: repeat,
+                nextDueDay: nextDueDay,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String kind,
+                required int accountId,
+                required int categoryId,
+                required int amountMinor,
+                required String currency,
+                Value<String?> note = const Value.absent(),
+                required String anchorDay,
+                required UpcomingRepeat repeat,
+                Value<String?> nextDueDay = const Value.absent(),
+              }) => UpcomingSchedulesCompanion.insert(
+                id: id,
+                kind: kind,
+                accountId: accountId,
+                categoryId: categoryId,
+                amountMinor: amountMinor,
+                currency: currency,
+                note: note,
+                anchorDay: anchorDay,
+                repeat: repeat,
+                nextDueDay: nextDueDay,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UpcomingSchedulesTable, UpcomingSchedule>(table),
+                  $$UpcomingSchedulesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({upcomingOccurrencesRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (upcomingOccurrencesRefs) db.upcomingOccurrences,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (upcomingOccurrencesRefs)
+                    await $_getPrefetchedDataByColumns<
+                      UpcomingSchedule,
+                      $UpcomingSchedulesTable,
+                      UpcomingOccurrence,
+                      $UpcomingOccurrencesTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$UpcomingSchedulesTableReferences
+                          ._upcomingOccurrencesRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$UpcomingSchedulesTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).upcomingOccurrencesRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'schedule_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$UpcomingSchedulesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UpcomingSchedulesTable,
+      UpcomingSchedule,
+      $$UpcomingSchedulesTableFilterComposer,
+      $$UpcomingSchedulesTableOrderingComposer,
+      $$UpcomingSchedulesTableAnnotationComposer,
+      $$UpcomingSchedulesTableCreateCompanionBuilder,
+      $$UpcomingSchedulesTableUpdateCompanionBuilder,
+      (UpcomingSchedule, $$UpcomingSchedulesTableReferences),
+      UpcomingSchedule,
+      PrefetchHooks Function({bool upcomingOccurrencesRefs})
+    >;
+typedef $$UpcomingOccurrencesTableCreateCompanionBuilder =
+    UpcomingOccurrencesCompanion Function({
+      Value<int> id,
+      required int scheduleId,
+      required String dueDay,
+      required String kind,
+      required int accountId,
+      required int categoryId,
+      required int amountMinor,
+      required String currency,
+      Value<String?> note,
+      Value<int> revision,
+      Value<String> status,
+      Value<int?> transactionId,
+      Value<int?> postedAmountMinor,
+      Value<DateTime?> postedAt,
+    });
+typedef $$UpcomingOccurrencesTableUpdateCompanionBuilder =
+    UpcomingOccurrencesCompanion Function({
+      Value<int> id,
+      Value<int> scheduleId,
+      Value<String> dueDay,
+      Value<String> kind,
+      Value<int> accountId,
+      Value<int> categoryId,
+      Value<int> amountMinor,
+      Value<String> currency,
+      Value<String?> note,
+      Value<int> revision,
+      Value<String> status,
+      Value<int?> transactionId,
+      Value<int?> postedAmountMinor,
+      Value<DateTime?> postedAt,
+    });
+
+final class $$UpcomingOccurrencesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $UpcomingOccurrencesTable,
+          UpcomingOccurrence
+        > {
+  $$UpcomingOccurrencesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $UpcomingSchedulesTable _scheduleIdTable(_$AppDatabase db) => db
+      .upcomingSchedules
+      .createAlias('upcoming_occurrences__schedule_id__upcoming_schedules__id');
+
+  $$UpcomingSchedulesTableProcessedTableManager get scheduleId {
+    final $_column = $_itemColumn<int>('schedule_id')!;
+
+    final manager = $$UpcomingSchedulesTableTableManager(
+      $_db,
+      $_db.upcomingSchedules,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_scheduleIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$UpcomingOccurrencesTableFilterComposer
+    extends Composer<_$AppDatabase, $UpcomingOccurrencesTable> {
+  $$UpcomingOccurrencesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get dueDay => $composableBuilder(
+    column: $table.dueDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get transactionId => $composableBuilder(
+    column: $table.transactionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get postedAmountMinor => $composableBuilder(
+    column: $table.postedAmountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get postedAt => $composableBuilder(
+    column: $table.postedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$UpcomingSchedulesTableFilterComposer get scheduleId {
+    final $$UpcomingSchedulesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scheduleId,
+      referencedTable: $db.upcomingSchedules,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$UpcomingSchedulesTableFilterComposer(
+            $db: $db,
+            $table: $db.upcomingSchedules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$UpcomingOccurrencesTableOrderingComposer
+    extends Composer<_$AppDatabase, $UpcomingOccurrencesTable> {
+  $$UpcomingOccurrencesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get dueDay => $composableBuilder(
+    column: $table.dueDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get transactionId => $composableBuilder(
+    column: $table.transactionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get postedAmountMinor => $composableBuilder(
+    column: $table.postedAmountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get postedAt => $composableBuilder(
+    column: $table.postedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$UpcomingSchedulesTableOrderingComposer get scheduleId {
+    final $$UpcomingSchedulesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.scheduleId,
+      referencedTable: $db.upcomingSchedules,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$UpcomingSchedulesTableOrderingComposer(
+            $db: $db,
+            $table: $db.upcomingSchedules,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$UpcomingOccurrencesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UpcomingOccurrencesTable> {
+  $$UpcomingOccurrencesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get dueDay =>
+      $composableBuilder(column: $table.dueDay, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<int> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get currency =>
+      $composableBuilder(column: $table.currency, builder: (column) => column);
+
+  GeneratedColumn<String> get note =>
+      $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<int> get revision =>
+      $composableBuilder(column: $table.revision, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get transactionId => $composableBuilder(
+    column: $table.transactionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get postedAmountMinor => $composableBuilder(
+    column: $table.postedAmountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get postedAt =>
+      $composableBuilder(column: $table.postedAt, builder: (column) => column);
+
+  $$UpcomingSchedulesTableAnnotationComposer get scheduleId {
+    final $$UpcomingSchedulesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.scheduleId,
+          referencedTable: $db.upcomingSchedules,
+          getReferencedColumn: (t) => t.id,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$UpcomingSchedulesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.upcomingSchedules,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
+}
+
+class $$UpcomingOccurrencesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UpcomingOccurrencesTable,
+          UpcomingOccurrence,
+          $$UpcomingOccurrencesTableFilterComposer,
+          $$UpcomingOccurrencesTableOrderingComposer,
+          $$UpcomingOccurrencesTableAnnotationComposer,
+          $$UpcomingOccurrencesTableCreateCompanionBuilder,
+          $$UpcomingOccurrencesTableUpdateCompanionBuilder,
+          (UpcomingOccurrence, $$UpcomingOccurrencesTableReferences),
+          UpcomingOccurrence,
+          PrefetchHooks Function({bool scheduleId})
+        > {
+  $$UpcomingOccurrencesTableTableManager(
+    _$AppDatabase db,
+    $UpcomingOccurrencesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UpcomingOccurrencesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UpcomingOccurrencesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$UpcomingOccurrencesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> scheduleId = const Value.absent(),
+                Value<String> dueDay = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<int> accountId = const Value.absent(),
+                Value<int> categoryId = const Value.absent(),
+                Value<int> amountMinor = const Value.absent(),
+                Value<String> currency = const Value.absent(),
+                Value<String?> note = const Value.absent(),
+                Value<int> revision = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int?> transactionId = const Value.absent(),
+                Value<int?> postedAmountMinor = const Value.absent(),
+                Value<DateTime?> postedAt = const Value.absent(),
+              }) => UpcomingOccurrencesCompanion(
+                id: id,
+                scheduleId: scheduleId,
+                dueDay: dueDay,
+                kind: kind,
+                accountId: accountId,
+                categoryId: categoryId,
+                amountMinor: amountMinor,
+                currency: currency,
+                note: note,
+                revision: revision,
+                status: status,
+                transactionId: transactionId,
+                postedAmountMinor: postedAmountMinor,
+                postedAt: postedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int scheduleId,
+                required String dueDay,
+                required String kind,
+                required int accountId,
+                required int categoryId,
+                required int amountMinor,
+                required String currency,
+                Value<String?> note = const Value.absent(),
+                Value<int> revision = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int?> transactionId = const Value.absent(),
+                Value<int?> postedAmountMinor = const Value.absent(),
+                Value<DateTime?> postedAt = const Value.absent(),
+              }) => UpcomingOccurrencesCompanion.insert(
+                id: id,
+                scheduleId: scheduleId,
+                dueDay: dueDay,
+                kind: kind,
+                accountId: accountId,
+                categoryId: categoryId,
+                amountMinor: amountMinor,
+                currency: currency,
+                note: note,
+                revision: revision,
+                status: status,
+                transactionId: transactionId,
+                postedAmountMinor: postedAmountMinor,
+                postedAt: postedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UpcomingOccurrencesTable, UpcomingOccurrence>(
+                    table,
+                  ),
+                  $$UpcomingOccurrencesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({scheduleId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (scheduleId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.scheduleId,
+                        referencedTable: $$UpcomingOccurrencesTableReferences
+                            ._scheduleIdTable(db),
+                        referencedColumn: $$UpcomingOccurrencesTableReferences
+                            ._scheduleIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$UpcomingOccurrencesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UpcomingOccurrencesTable,
+      UpcomingOccurrence,
+      $$UpcomingOccurrencesTableFilterComposer,
+      $$UpcomingOccurrencesTableOrderingComposer,
+      $$UpcomingOccurrencesTableAnnotationComposer,
+      $$UpcomingOccurrencesTableCreateCompanionBuilder,
+      $$UpcomingOccurrencesTableUpdateCompanionBuilder,
+      (UpcomingOccurrence, $$UpcomingOccurrencesTableReferences),
+      UpcomingOccurrence,
+      PrefetchHooks Function({bool scheduleId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -6500,4 +8859,8 @@ class $AppDatabaseManager {
       $$ChatActionsTableTableManager(_db, _db.chatActions);
   $$BudgetLimitsTableTableManager get budgetLimits =>
       $$BudgetLimitsTableTableManager(_db, _db.budgetLimits);
+  $$UpcomingSchedulesTableTableManager get upcomingSchedules =>
+      $$UpcomingSchedulesTableTableManager(_db, _db.upcomingSchedules);
+  $$UpcomingOccurrencesTableTableManager get upcomingOccurrences =>
+      $$UpcomingOccurrencesTableTableManager(_db, _db.upcomingOccurrences);
 }

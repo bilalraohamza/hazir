@@ -28,7 +28,7 @@ Future<Map<String, List<Map<String, Object?>>>> _snapshot(
 
 void main() {
   test(
-    'populated v6 upgrades to v7 with empty limits and existing rows intact',
+    'upgrading populated v6 keeps existing rows and creates empty limits',
     () async {
       final temp = await Directory.systemTemp.createTemp('hazir-budgets-v6-');
       addTearDown(() => temp.delete(recursive: true));
@@ -58,7 +58,7 @@ void main() {
         (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
           'user_version',
         ),
-        7,
+        8,
       );
       expect(await _snapshot(db), before);
       expect(
