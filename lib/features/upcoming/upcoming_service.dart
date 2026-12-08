@@ -147,9 +147,18 @@ class UpcomingService {
     return query.get();
   }
 
+  Future<List<UpcomingOccurrence>> pendingOccurrences() =>
+      (_db.select(_db.upcomingOccurrences)
+            ..where((row) => row.status.equals('pending'))
+            ..orderBy([(row) => OrderingTerm.asc(row.dueDay)]))
+          .get();
+
+  Future<UpcomingOccurrence?> occurrence(int id) => (_db.select(
+    _db.upcomingOccurrences,
+  )..where((row) => row.id.equals(id))).getSingleOrNull();
+
   /// Read an overview after committed changes. Materialization is a separate write.
   Stream<UpcomingOverview> watchOverview(DateTime through) {
-    final end = _dayKey(_localDay(through));
     return _db
         .customSelect(
           'SELECT 1',
@@ -161,51 +170,52 @@ class UpcomingService {
           },
         )
         .watch()
-        .asyncMap(
-          (_) => _db.transaction(() async {
-            final today = _dayKey(_localDay(_clock()));
-            final upcomingDays = <int, String>{};
-            final overdueDays = <int, String>{};
-            final pending = <UpcomingOccurrence>[];
-            final history = <UpcomingOccurrence>[];
-            for (final row in await occurrences()) {
-              if (row.status != 'pending') {
-                history.add(row);
-                continue;
-              }
-              final dates = row.dueDay.compareTo(today) < 0
-                  ? overdueDays
-                  : upcomingDays;
-              dates.putIfAbsent(row.scheduleId, () => row.dueDay);
-              if (row.dueDay.compareTo(end) <= 0) pending.add(row);
-            }
-
-            final schedules = await (_db.select(
-              _db.upcomingSchedules,
-            )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
-            return UpcomingOverview(
-              schedules: schedules,
-              pending: pending,
-              history: history.reversed.toList(),
-              nextPendingDays: {
-                for (final schedule in schedules)
-                  schedule.id:
-                      ?(upcomingDays[schedule.id] ??
-                      schedule.nextDueDay ??
-                      overdueDays[schedule.id]),
-              },
-              accounts: {
-                for (final row in await _db.select(_db.accounts).get())
-                  row.id: row,
-              },
-              categories: {
-                for (final row in await _db.select(_db.categories).get())
-                  row.id: row,
-              },
-            );
-          }),
-        );
+        .asyncMap((_) => readOverview(through));
   }
+
+  Future<UpcomingOverview> readOverview(DateTime through) => _db.transaction(
+    () async {
+      final end = _dayKey(_localDay(through));
+      final today = _dayKey(_localDay(_clock()));
+      final upcomingDays = <int, String>{};
+      final overdueDays = <int, String>{};
+      final pending = <UpcomingOccurrence>[];
+      final history = <UpcomingOccurrence>[];
+      for (final row in await occurrences()) {
+        if (row.status != 'pending') {
+          history.add(row);
+          continue;
+        }
+        final dates = row.dueDay.compareTo(today) < 0
+            ? overdueDays
+            : upcomingDays;
+        dates.putIfAbsent(row.scheduleId, () => row.dueDay);
+        if (row.dueDay.compareTo(end) <= 0) pending.add(row);
+      }
+
+      final schedules = await (_db.select(
+        _db.upcomingSchedules,
+      )..orderBy([(row) => OrderingTerm.asc(row.id)])).get();
+      return UpcomingOverview(
+        schedules: schedules,
+        pending: pending,
+        history: history.reversed.toList(),
+        nextPendingDays: {
+          for (final schedule in schedules)
+            schedule.id:
+                ?(upcomingDays[schedule.id] ??
+                schedule.nextDueDay ??
+                overdueDays[schedule.id]),
+        },
+        accounts: {
+          for (final row in await _db.select(_db.accounts).get()) row.id: row,
+        },
+        categories: {
+          for (final row in await _db.select(_db.categories).get()) row.id: row,
+        },
+      );
+    },
+  );
 
   /// Edit one pending item without changing its due date or rule.
   Future<UpcomingOccurrence> editOccurrence(
@@ -324,12 +334,8 @@ class UpcomingService {
     await _ledger.validateDraft(draft);
   }
 
-  Future<UpcomingOccurrence> _occurrence(int id) async {
-    final existing = await (_db.select(
-      _db.upcomingOccurrences,
-    )..where((row) => row.id.equals(id))).getSingleOrNull();
-    return existing ?? (throw _stale);
-  }
+  Future<UpcomingOccurrence> _occurrence(int id) async =>
+      await occurrence(id) ?? (throw _stale);
 
   void _checkRevision(UpcomingOccurrence row, int expectedRevision) {
     if (row.revision != expectedRevision) throw _stale;

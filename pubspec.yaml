@@ -49,6 +49,11 @@ dependencies:
   path_provider: ^2.1.6
   package_info_plus: 10.2.2
   flutter_secure_storage: ^11.2.0
+  # The China mirror does not yet have this pinned release.
+  flutter_local_notifications:
+    hosted: https://pub.dev
+    version: 23.0.4
+  timezone: ^0.11.0
 
 dev_dependencies:
   flutter_test:

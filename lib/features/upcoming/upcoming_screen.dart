@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,7 +17,9 @@ import '../../ui/widgets/page_header.dart';
 import '../../ui/widgets/tab_header.dart';
 import '../entry/entry_form_screen.dart';
 import '../ledger/ledger_errors.dart';
+import 'android_upcoming_reminders.dart';
 import 'upcoming_editor.dart';
+import 'upcoming_reminders.dart';
 import 'upcoming_service.dart';
 
 enum _ItemAction { settle, changeAmount, skip, editItem }
@@ -45,6 +48,11 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
   late Future<void> window;
   Timer? midnight;
   bool historyOpen = false;
+  late final ReminderInbox _inbox;
+  Future<({bool enabled, bool allowed})>? _reminderStatus;
+  bool _handlingReminder = false;
+  bool _changingReminders = false;
+  bool _permissionDenied = false;
 
   AppColors get colors => Theme.of(context).extension<AppColors>()!;
 
@@ -53,10 +61,14 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _refreshWindow();
+    _inbox = ref.read(reminderInboxProvider)..addListener(_receiveReminder);
+    _receiveReminder();
+    _refreshReminderStatus();
   }
 
   @override
   void dispose() {
+    _inbox.removeListener(_receiveReminder);
     midnight?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -64,7 +76,12 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) setState(_refreshWindow);
+    if (state == AppLifecycleState.resumed) {
+      setState(() {
+        _refreshWindow();
+        _refreshReminderStatus();
+      });
+    }
   }
 
   void _refreshWindow() {
@@ -77,6 +94,127 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
     midnight = Timer(tomorrow.difference(now), () {
       if (mounted) setState(_refreshWindow);
     });
+  }
+
+  void _refreshReminderStatus() {
+    final bridge = ref.read(reminderBridgeProvider);
+    if (!bridge.supported) return;
+    final db = ref.read(databaseProvider);
+    _reminderStatus = (() async => (
+      enabled: await remindersEnabled(db),
+      allowed: await bridge.isAllowed(),
+    ))();
+  }
+
+  Future<void> _toggleReminders({required bool enabled}) async {
+    final bridge = ref.read(reminderBridgeProvider);
+    final db = ref.read(databaseProvider);
+    setState(() => _changingReminders = true);
+    try {
+      if (!enabled && !await bridge.requestPermission()) {
+        if (mounted) setState(() => _permissionDenied = true);
+        return;
+      }
+      await setRemindersEnabled(db, !enabled);
+      await bridge.enqueue(refill: !enabled);
+      _permissionDenied = false;
+    } on PlatformException {
+      if (mounted) _notify('Could not update reminder settings. Try again.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _changingReminders = false;
+          _refreshReminderStatus();
+        });
+      }
+    }
+  }
+
+  Widget _reminderControl() => FutureBuilder(
+    future: _reminderStatus,
+    builder: (context, snapshot) {
+      final status = snapshot.data;
+      if (status == null) return const SizedBox.shrink();
+      final blocked = !status.allowed && (status.enabled || _permissionDenied);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: PhosphorIcon(
+              PhosphorIconsDuotone.bell,
+              color: colors.muted,
+            ),
+            title: Text(
+              status.enabled
+                  ? 'Turn off due-day reminders'
+                  : 'Enable due-day reminders',
+            ),
+            subtitle: const Text('Around 09:00 local time on the due day'),
+            onTap: _changingReminders
+                ? null
+                : () => _toggleReminders(enabled: status.enabled),
+          ),
+          if (blocked)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: () =>
+                    ref.read(reminderBridgeProvider).openSettings(),
+                child: const Text('Allow reminders in Android settings'),
+              ),
+            ),
+          Divider(height: .7, color: colors.rule),
+        ],
+      );
+    },
+  );
+
+  void _receiveReminder() {
+    final intent = _inbox.current;
+    if (_handlingReminder || intent == null) return;
+    _handlingReminder = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (mounted) await _reviewReminder(intent);
+      } finally {
+        _inbox.finish(intent);
+        _handlingReminder = false;
+        if (mounted) _receiveReminder();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _reviewReminder(ReminderIntent intent) async {
+    final service = ref.read(upcomingServiceProvider);
+    final item = await service.occurrence(intent.id);
+    if (!mounted) return;
+    if (item == null) {
+      _notify('This upcoming item is no longer available.');
+      return;
+    }
+    if (item.status != 'pending') {
+      _notify(_resolution(item));
+      return;
+    }
+    final overview = await service.readOverview(through);
+    if (!mounted) return;
+    final stale = item.revision != intent.revision;
+    final action = stale ? ReminderAction.view : intent.action;
+    await _openItem(
+      overview,
+      item,
+      initialAction: switch (action) {
+        ReminderAction.view => null,
+        ReminderAction.settle => _ItemAction.settle,
+        ReminderAction.changeAmount => _ItemAction.changeAmount,
+        ReminderAction.skip => _ItemAction.skip,
+      },
+      notice: stale
+          ? 'This upcoming item changed. Review its current details.'
+          : null,
+    );
   }
 
   Future<void> _edit(Widget editor) async {
@@ -117,8 +255,10 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
 
   Future<void> _openItem(
     UpcomingOverview overview,
-    UpcomingOccurrence item,
-  ) async {
+    UpcomingOccurrence item, {
+    _ItemAction? initialAction,
+    String? notice,
+  }) async {
     final account = overview.accounts[item.accountId];
     final category = overview.categories[item.categoryId];
     final accountName = account?.name ?? 'Deleted account';
@@ -128,67 +268,22 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
         category == null ||
         account.archived ||
         category.archived;
-    final action = await showModalBottomSheet<_ItemAction>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: colors.surface,
-      barrierColor: colors.onBrass.withValues(alpha: .5),
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                _itemName(item.note, category?.name),
-                style: Theme.of(sheet).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 8),
-              AmountText(Money(item.amountMinor, item.currency), size: 28),
-              const SizedBox(height: 8),
-              Text('Due ${_displayDay(item.dueDay)}'),
-              Text('$accountName, $categoryName'),
-              if (blocked)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    'Reassign this item before posting. You can still skip it.',
-                    style: TextStyle(color: colors.warning),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.brass,
-                  foregroundColor: colors.onBrass,
-                ),
-                onPressed: blocked
-                    ? null
-                    : () => Navigator.pop(sheet, _ItemAction.settle),
-                child: Text(item.kind == 'income' ? 'Received' : 'Paid'),
-              ),
-              TextButton(
-                onPressed: blocked
-                    ? null
-                    : () => Navigator.pop(sheet, _ItemAction.changeAmount),
-                child: const Text('Change amount'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(sheet, _ItemAction.editItem),
-                child: Text(blocked ? 'Reassign' : 'Edit this item'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(sheet, _ItemAction.skip),
-                child: const Text('Skip'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    final action = blocked && initialAction != _ItemAction.skip
+        ? await _showItemDetails(
+            item,
+            accountName,
+            categoryName,
+            blocked,
+            notice,
+          )
+        : initialAction ??
+              await _showItemDetails(
+                item,
+                accountName,
+                categoryName,
+                blocked,
+                notice,
+              );
     if (!mounted || action == null) return;
     switch (action) {
       case _ItemAction.settle:
@@ -220,6 +315,75 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
         await _skip(item);
     }
   }
+
+  Future<_ItemAction?> _showItemDetails(
+    UpcomingOccurrence item,
+    String accountName,
+    String categoryName,
+    bool blocked,
+    String? notice,
+  ) => showModalBottomSheet<_ItemAction>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: colors.surface,
+    barrierColor: colors.onBrass.withValues(alpha: .5),
+    builder: (sheet) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _itemName(item.note, categoryName),
+              style: Theme.of(sheet).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            AmountText(Money(item.amountMinor, item.currency), size: 28),
+            const SizedBox(height: 8),
+            Text('Due ${_displayDay(item.dueDay)}'),
+            Text('$accountName, $categoryName'),
+            if (notice != null) Text(notice),
+            if (blocked)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Reassign this item before posting. You can still skip it.',
+                  style: TextStyle(color: colors.warning),
+                ),
+              ),
+            const SizedBox(height: 12),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.brass,
+                foregroundColor: colors.onBrass,
+              ),
+              onPressed: blocked
+                  ? null
+                  : () => Navigator.pop(sheet, _ItemAction.settle),
+              child: Text(item.kind == 'income' ? 'Received' : 'Paid'),
+            ),
+            TextButton(
+              onPressed: blocked
+                  ? null
+                  : () => Navigator.pop(sheet, _ItemAction.changeAmount),
+              child: const Text('Change amount'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(sheet, _ItemAction.editItem),
+              child: Text(blocked ? 'Reassign' : 'Edit this item'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(sheet, _ItemAction.skip),
+              child: const Text('Skip'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _skip(UpcomingOccurrence item) async {
     final confirmed = await showDialog<bool>(
@@ -324,6 +488,7 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
             onTap: _openSchedules,
           ),
           Divider(height: .7, color: colors.rule),
+          if (_reminderStatus != null) _reminderControl(),
           if (overview.pending.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 28),

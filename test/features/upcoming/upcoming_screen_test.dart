@@ -5,6 +5,10 @@ import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart';
 import 'package:budget_app/features/fx/fx_service.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
+
+import 'dart:async';
+
+import 'package:budget_app/features/upcoming/upcoming_reminders.dart';
 import 'package:budget_app/features/upcoming/upcoming_service.dart';
 import 'package:budget_app/features/upcoming/upcoming_screen.dart';
 import 'package:go_router/go_router.dart';
@@ -105,6 +109,139 @@ void main() {
     await tap(tester, find.text(label).first);
     await tap(tester, find.text(action));
   }
+
+  Future<void> startWithBridge(
+    WidgetTester tester,
+    _ReminderBridge bridge,
+  ) async {
+    addTearDown(bridge.events.close);
+    await tester.binding.setSurfaceSize(const Size(430, 1100));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      fixture.build(
+        ledger: ledger,
+        child: ProviderScope(
+          overrides: [
+            upcomingServiceProvider.overrideWithValue(upcoming),
+            reminderBridgeProvider.overrideWithValue(bridge),
+          ],
+          child: const BudgetApp(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('cold Paid and duplicate warm taps share one settlement form', (
+    tester,
+  ) async {
+    final scheduleId = (await tester.runAsync(() async {
+      final id = await schedule('Reminder bill', 0);
+      await upcoming.materializeThrough(today);
+      return id;
+    }))!;
+    final item = await occurrence(tester, scheduleId);
+    final intent = ReminderIntent(
+      item.id,
+      item.revision,
+      ReminderAction.settle,
+    );
+    final bridge = _ReminderBridge(cold: intent);
+    await startWithBridge(tester, bridge);
+    expect(find.text('Reminder bill'), findsWidgets);
+    expect(find.text('Save'), findsOneWidget);
+    bridge.events.add(intent);
+    await tester.pumpAndSettle();
+    expect(find.text('Save'), findsOneWidget);
+    expect(await entries(tester), isEmpty);
+    await tap(tester, find.text('Save'));
+    expect(await entries(tester), hasLength(1));
+    bridge.events.add(intent);
+    await tester.pumpAndSettle();
+    expect(find.text('Save'), findsNothing);
+    expect(find.text('Paid'), findsWidgets);
+    expect(await entries(tester), hasLength(1));
+  });
+
+  testWidgets(
+    'warm stale Skip reviews the item and current Skip asks for confirmation',
+    (tester) async {
+      final scheduleId = (await tester.runAsync(() async {
+        final id = await schedule('Current bill', 0);
+        await upcoming.materializeThrough(today);
+        return id;
+      }))!;
+      final item = await occurrence(tester, scheduleId);
+      final bridge = _ReminderBridge();
+      await startWithBridge(tester, bridge);
+      bridge.events.add(
+        ReminderIntent(item.id, item.revision + 1, ReminderAction.skip),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Skip this item?'), findsNothing);
+      expect(find.text('Change amount'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Change amount'))).pop();
+      await tester.pumpAndSettle();
+      bridge.events.add(
+        ReminderIntent(item.id, item.revision, ReminderAction.skip),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Skip this item?'), findsOneWidget);
+      expect((await occurrence(tester, scheduleId)).status, 'pending');
+      await tap(tester, find.widgetWithText(FilledButton, 'Skip'));
+      expect((await occurrence(tester, scheduleId)).status, 'skipped');
+      expect(await entries(tester), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'denying reminders keeps Upcoming available and a later opt-in queues refill',
+    (tester) async {
+      final bridge = _ReminderBridge()..allowed = false;
+      await startWithBridge(tester, bridge);
+      await tap(tester, find.text('Upcoming'));
+      await tap(tester, find.text('Enable due-day reminders'));
+      expect(find.text('Allow reminders in Android settings'), findsOneWidget);
+      expect(find.text('No upcoming items yet.'), findsOneWidget);
+      expect(bridge.refills, isEmpty);
+
+      bridge.allowed = true;
+      await tap(tester, find.text('Enable due-day reminders'));
+      expect(find.text('Turn off due-day reminders'), findsOneWidget);
+      expect(bridge.refills, [true]);
+      await tap(tester, find.text('Turn off due-day reminders'));
+      expect(find.text('Enable due-day reminders'), findsOneWidget);
+      expect(bridge.refills, [true, false]);
+    },
+  );
+
+  testWidgets(
+    'archived income reminder opens Reassign, and a missing item is reported',
+    (tester) async {
+      final id = (await tester.runAsync(() async {
+        final id = await schedule('Expected allowance', 0, kind: 'income');
+        await upcoming.materializeThrough(today);
+        await AccountService(fixture.db).archiveAccount(1);
+        return id;
+      }))!;
+      final item = await occurrence(tester, id);
+      final bridge = _ReminderBridge();
+      await startWithBridge(tester, bridge);
+      bridge.events.add(ReminderIntent(999, 0, ReminderAction.view));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This upcoming item is no longer available.'),
+        findsOneWidget,
+      );
+      bridge.events.add(
+        ReminderIntent(item.id, item.revision, ReminderAction.changeAmount),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Reassign'), findsOneWidget);
+      expect(find.text('Save'), findsNothing);
+      expect(await entries(tester), isEmpty);
+    },
+  );
 
   for (final brightness in Brightness.values) {
     testWidgets(
@@ -442,4 +579,28 @@ class _RecordingUpcomingService extends UpcomingService {
       at: at,
     );
   }
+}
+
+class _ReminderBridge implements ReminderAppBridge {
+  _ReminderBridge({this.cold});
+
+  final ReminderIntent? cold;
+  bool allowed = true;
+  final refills = <bool>[];
+  final events = StreamController<ReminderIntent>.broadcast();
+
+  @override
+  bool get supported => true;
+  @override
+  Stream<ReminderIntent> get intents => events.stream;
+  @override
+  Future<ReminderIntent?> initialize() async => cold;
+  @override
+  Future<bool> isAllowed() async => allowed;
+  @override
+  Future<bool> requestPermission() async => allowed;
+  @override
+  Future<void> openSettings() async {}
+  @override
+  Future<void> enqueue({required bool refill}) async => refills.add(refill);
 }

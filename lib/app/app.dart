@@ -1,8 +1,12 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/upcoming/android_upcoming_reminders.dart';
+import '../features/upcoming/upcoming_reminders.dart';
 import '../ui/theme/app_theme.dart';
 import 'providers.dart';
 import 'router.dart';
@@ -19,6 +23,10 @@ class _BudgetAppState extends ConsumerState<BudgetApp>
   late final _router = buildRouter();
   late Future<void> _startup;
   bool _seeded = false;
+  StreamSubscription<ReminderIntent>? _notificationTaps;
+  StreamSubscription<Object?>? _upcomingChanges;
+  bool _reconciling = false;
+  bool _reconcileAgain = false;
 
   @override
   void initState() {
@@ -32,11 +40,66 @@ class _BudgetAppState extends ConsumerState<BudgetApp>
     if (!mounted) return;
     _seeded = true;
     unawaited(ref.read(fxServiceProvider).refreshIfNeeded());
+    final bridge = ref.read(reminderBridgeProvider);
+    if (bridge.supported) unawaited(_initializeReminders(bridge));
+  }
+
+  Future<void> _initializeReminders(ReminderAppBridge bridge) async {
+    _notificationTaps = bridge.intents.listen(_openReminder);
+    try {
+      final cold = await bridge.initialize();
+      if (!mounted) return;
+      if (cold != null) _openReminder(cold);
+      final db = ref.read(databaseProvider);
+      _upcomingChanges = db
+          .tableUpdates(
+            TableUpdateQuery.onAllTables([
+              db.upcomingSchedules,
+              db.upcomingOccurrences,
+            ]),
+          )
+          .listen((_) => unawaited(_queueReminders()));
+      await _queueReminders();
+    } on PlatformException {
+      // Reminder integration must never prevent access to the ledger.
+    }
+  }
+
+  void _openReminder(ReminderIntent intent) {
+    if (!ref.read(reminderInboxProvider).offer(intent)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _router.routeInformationProvider.value.uri.path != '/upcoming') {
+        _router.go('/upcoming');
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _queueReminders() async {
+    final bridge = ref.read(reminderBridgeProvider);
+    if (!bridge.supported) return;
+    _reconcileAgain = true;
+    if (_reconciling) return;
+    _reconciling = true;
+    try {
+      while (mounted && _reconcileAgain) {
+        _reconcileAgain = false;
+        if (await remindersEnabled(ref.read(databaseProvider))) {
+          await bridge.enqueue(refill: await bridge.isAllowed());
+        }
+      }
+    } on PlatformException {
+      // The daily worker or next resume can retry.
+    } finally {
+      _reconciling = false;
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_seeded && state == AppLifecycleState.resumed) {
+      unawaited(_queueReminders());
       unawaited(ref.read(fxServiceProvider).refreshIfNeeded());
     }
   }
@@ -44,6 +107,8 @@ class _BudgetAppState extends ConsumerState<BudgetApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_notificationTaps?.cancel());
+    unawaited(_upcomingChanges?.cancel());
     _router.dispose();
     super.dispose();
   }

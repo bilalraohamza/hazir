@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart' show ThemeMode;
-import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/db/app_database.dart';
+import '../data/db/open_ledger_database.dart';
 import '../features/accounts/account_service.dart';
 import '../features/agent/agent/agent_loop.dart';
 import '../features/agent/agent/context_builder.dart';
@@ -23,10 +24,12 @@ import '../features/fx/fx_service.dart';
 import '../features/fx/rates_api.dart';
 import '../features/ledger/deletion_service.dart';
 import '../features/ledger/ledger_service.dart';
+import '../features/upcoming/android_upcoming_reminders.dart';
+import '../features/upcoming/upcoming_reminders.dart';
 import '../features/upcoming/upcoming_service.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
-  final db = AppDatabase(driftDatabase(name: 'budget'));
+  final db = openLedgerDatabase();
   ref.onDispose(db.close);
   return db;
 });
@@ -51,6 +54,40 @@ final ledgerServiceProvider = Provider<LedgerService>(
   (ref) =>
       LedgerService(ref.watch(databaseProvider), ref.watch(fxServiceProvider)),
 );
+
+final reminderBridgeProvider = Provider<ReminderAppBridge>((ref) {
+  final bridge = AndroidReminderBridge();
+  ref.onDispose(bridge.dispose);
+  return bridge;
+});
+
+final reminderInboxProvider = Provider((ref) {
+  final inbox = ReminderInbox();
+  ref.onDispose(inbox.dispose);
+  return inbox;
+});
+
+class ReminderInbox extends ChangeNotifier {
+  final _pending = <ReminderIntent>[];
+
+  ReminderIntent? get current => _pending.firstOrNull;
+
+  bool offer(ReminderIntent intent) {
+    if (_pending.any(
+      (item) => item.id == intent.id && item.revision == intent.revision,
+    )) {
+      return false;
+    }
+    _pending.add(intent);
+    notifyListeners();
+    return true;
+  }
+
+  void finish(ReminderIntent intent) {
+    _pending.remove(intent);
+    notifyListeners();
+  }
+}
 
 final upcomingClockProvider = Provider<DateTime Function()>(
   (_) => DateTime.now,
