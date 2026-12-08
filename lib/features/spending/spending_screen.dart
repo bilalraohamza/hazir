@@ -12,6 +12,7 @@ import '../../ui/widgets/add_entry_button.dart';
 import '../../ui/widgets/brass_toggle.dart';
 import '../../ui/widgets/tab_header.dart';
 import '../../ui/widgets/category_icons.dart';
+import '../budgets/budget_limit_service.dart';
 import '../entry/entry_form_screen.dart';
 import '../ledger/ledger_service.dart';
 import 'category_entries_screen.dart';
@@ -83,6 +84,12 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
         .watch(_categorySummary((otherView, month)))
         .value;
     final currency = ref.watch(mainCurrencyProvider);
+    final budgets = ref.watch(budgetStatusProvider(month));
+    final budgetRows = budgets.value ?? const <BudgetStatus>[];
+    final waitingForBudgets =
+        view == _CashFlowView.spending &&
+        budgets.value == null &&
+        !budgets.hasError;
 
     final categories = summary.value;
     final main = currency.value;
@@ -160,10 +167,24 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
       scrollKey: PageStorageKey(month),
       minimumScrollExtent: TabHeader.collapseExtent,
       slivers: [
-        if (categories != null && main != null)
-          content(view, categories, main)
+        if (categories != null && main != null && !waitingForBudgets)
+          content(
+            view,
+            categories,
+            main,
+            budgets: view == _CashFlowView.spending ? budgetRows : const [],
+            budgetError: view == _CashFlowView.spending && budgets.hasError,
+          )
         else if (otherCategories != null && main != null)
-          content(otherView, otherCategories, main, status: status)
+          content(
+            otherView,
+            otherCategories,
+            main,
+            budgets: otherView == _CashFlowView.spending
+                ? budgetRows
+                : const [],
+            status: status,
+          )
         else
           SliverToBoxAdapter(
             child: Padding(
@@ -180,12 +201,19 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
     _CashFlowView contentView,
     List<CategorySpend> categories,
     String main, {
+    List<BudgetStatus> budgets = const [],
+    bool budgetError = false,
     String? status,
   }) {
     final isIncome = contentView == _CashFlowView.income;
     final summary = SpendingSummary(categories, mainCurrency: main);
     final total = summary.total;
     final excluded = summary.unconvertedCount;
+    final byCategory = {
+      for (final budget in budgets) budget.category.id: budget,
+    };
+    final spendingIds = {for (final row in categories) row.category.id};
+    final pastMonth = month.isBefore(DateTime(now.year, now.month));
     final rows = <Widget>[
       Text(
         '${contentView.headline} in ${DateFormat('MMMM').format(month)}',
@@ -218,11 +246,24 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
           ),
         ),
       const SizedBox(height: 18),
-      if (categories.isEmpty)
-        empty(contentView)
-      else
-        for (final category in categories)
-          categoryRow(contentView, category, total),
+      if (budgetError) Text('Could not load budget limits.', style: muted),
+      if (categories.isEmpty) empty(contentView),
+      for (final category in categories)
+        categoryRow(
+          contentView,
+          category,
+          total,
+          budget: byCategory[category.category.id],
+        ),
+      for (final budget in budgets)
+        if (!spendingIds.contains(budget.category.id) &&
+            (!budget.category.archived || pastMonth))
+          categoryRow(
+            contentView,
+            CategorySpend(budget.category, Money(0, main), 0, 0),
+            total,
+            budget: budget,
+          ),
       if (isIncome)
         Padding(
           padding: const EdgeInsets.only(top: 14),
@@ -322,8 +363,9 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
   Widget categoryRow(
     _CashFlowView contentView,
     CategorySpend item,
-    Money total,
-  ) => Column(
+    Money total, {
+    BudgetStatus? budget,
+  }) => Column(
     key: ValueKey('${contentView.name}-category-${item.category.id}'),
     children: [
       InkWell(
@@ -387,29 +429,36 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: ColoredBox(
-                        color: colors.rule,
-                        child: SizedBox(
-                          height: 4,
-                          width: double.infinity,
-                          child: FractionallySizedBox(
-                            key: ValueKey(
-                              '${contentView.name}-share-${item.category.id}',
-                            ),
-                            alignment: Alignment.centerLeft,
-                            widthFactor: total.minor == 0
-                                ? 0
-                                : item.total.minor / total.minor,
-                            child: ColoredBox(
-                              color: colors.ink.withValues(alpha: .7),
+                    if (item.count > 0) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: ColoredBox(
+                          color: colors.rule,
+                          child: SizedBox(
+                            height: 4,
+                            width: double.infinity,
+                            child: FractionallySizedBox(
+                              key: ValueKey(
+                                '${contentView.name}-share-${item.category.id}',
+                              ),
+                              alignment: Alignment.centerLeft,
+                              widthFactor: total.minor == 0
+                                  ? 0
+                                  : item.total.minor / total.minor,
+                              child: ColoredBox(
+                                color: colors.ink.withValues(alpha: .7),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
+                    if (budget != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: _BudgetProgress(budget: budget),
+                      ),
                   ],
                 ),
               ),
@@ -426,4 +475,73 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
       Divider(height: .7, thickness: .7, color: colors.rule),
     ],
   );
+}
+
+class _BudgetProgress extends StatelessWidget {
+  const _BudgetProgress({required this.budget});
+
+  final BudgetStatus budget;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.extension<AppColors>()!;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: colors.muted);
+    final percentage = budget.percentage;
+    final reached = budget.highestReachedThreshold;
+    final excluded = budget.unconvertedCount;
+    final amount =
+        '${formatMoney(budget.spent)} of ${formatMoney(budget.limit)}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('Budget', style: theme.textTheme.bodySmall)),
+            if (percentage != null) Text('$percentage%', style: muted),
+          ],
+        ),
+        const SizedBox(height: 3),
+        Text(
+          percentage == null ? '$amount counted' : '$amount used',
+          style: muted,
+        ),
+        const SizedBox(height: 5),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: ColoredBox(
+            color: colors.rule,
+            child: SizedBox(
+              width: double.infinity,
+              height: 4,
+              child: percentage == null
+                  ? null
+                  : FractionallySizedBox(
+                      key: ValueKey(
+                        'spending-budget-fill-${budget.category.id}',
+                      ),
+                      alignment: AlignmentDirectional.centerStart,
+                      widthFactor: percentage
+                          .shift(-2)
+                          .toDouble()
+                          .clamp(0.0, 1.0),
+                      child: ColoredBox(color: colors.brass),
+                    ),
+            ),
+          ),
+        ),
+        if (excluded > 0 || reached != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Text(
+              excluded > 0
+                  ? '$excluded ${excluded == 1 ? 'entry' : 'entries'} awaiting an exchange rate'
+                  : '$reached% level reached',
+              style: muted,
+            ),
+          ),
+      ],
+    );
+  }
 }

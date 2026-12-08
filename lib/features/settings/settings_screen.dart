@@ -10,6 +10,7 @@ import '../../ui/widgets/page_header.dart';
 import '../agent/settings/agent_settings.dart';
 import 'accounts_screen.dart';
 import 'assistant_settings_screen.dart';
+import 'budget_limits_screen.dart';
 import 'categories_screen.dart';
 import 'main_currency_setting.dart';
 
@@ -165,6 +166,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 onTap: () => open(const CategoriesScreen()),
               ),
+              row(
+                key: const ValueKey('settings-budget-limits'),
+                leading: glyph(PhosphorIconsDuotone.gauge),
+                title: const Text('Budget limits'),
+                trailing: value(''),
+                onTap: () => open(const BudgetLimitsScreen()),
+              ),
             ]),
             const SizedBox(height: 24),
             Text(
@@ -251,12 +259,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   );
 
   Widget row({
+    Key? key,
     required Widget title,
     Widget? leading,
     Widget? trailing,
     VoidCallback? onTap,
     bool fitTrailing = false,
   }) => InkWell(
+    key: key,
     onTap: onTap,
     child: Container(
       constraints: const BoxConstraints(minHeight: 50),

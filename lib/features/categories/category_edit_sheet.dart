@@ -76,7 +76,9 @@ class CategoryEditSheetState extends ConsumerState<CategoryEditSheet> {
         surfaceTintColor: colors.surface,
         shadowColor: colors.onBrass,
         title: const Text('Archive this category?'),
-        content: const Text('Existing entries will keep this category.'),
+        content: const Text(
+          'Existing entries and budget limit history will be kept.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
@@ -112,7 +114,7 @@ class CategoryEditSheetState extends ConsumerState<CategoryEditSheet> {
       if (!mounted) return;
       final Category? destination;
       if (details.entryCount == 0) {
-        if (!await confirmEmptyCategory(details.category.name) || !mounted) {
+        if (!await confirmEmptyCategory(details) || !mounted) {
           return;
         }
         destination = null;
@@ -138,11 +140,19 @@ class CategoryEditSheetState extends ConsumerState<CategoryEditSheet> {
     }
   }
 
-  Future<bool> confirmEmptyCategory(String name) async {
-    final copy = categoryDeletionText(name, 0);
+  Widget budgetHistoryWarning(CategoryDeletionDetails details) => Text(
+    'This also deletes the budget limit history for ${details.category.name}.',
+  );
+
+  Future<bool> confirmEmptyCategory(CategoryDeletionDetails details) async {
+    final copy = categoryDeletionText(details.category.name, 0);
     return await deleteSheet<bool>(
           (sheet) => [
             Text(copy.warning, style: text.titleLarge),
+            if (details.hasBudgetHistory) ...[
+              const SizedBox(height: 8),
+              budgetHistoryWarning(details),
+            ],
             const SizedBox(height: 18),
             FilledButton(
               style: deleteButtonStyle(),
@@ -193,6 +203,10 @@ class CategoryEditSheetState extends ConsumerState<CategoryEditSheet> {
         Text('Delete ${details.category.name}?', style: text.titleLarge),
         const SizedBox(height: 12),
         Text(copy.warning),
+        if (details.hasBudgetHistory) ...[
+          const SizedBox(height: 8),
+          budgetHistoryWarning(details),
+        ],
         const SizedBox(height: 8),
         StatefulBuilder(
           builder: (context, select) => Column(
@@ -232,6 +246,15 @@ class CategoryEditSheetState extends ConsumerState<CategoryEditSheet> {
                       },
               ),
               Divider(height: .7, thickness: .7, color: colors.rule),
+              if (destination case final target?
+                  when details.category.kind == 'expense')
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    'The budget limit for ${target.name} stays as it is.',
+                    style: muted,
+                  ),
+                ),
               if (details.destinations.isEmpty)
                 Text(
                   'Add another category of this type or archive this one.',

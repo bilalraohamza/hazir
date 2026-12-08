@@ -33,6 +33,7 @@ typedef CategoryDeletionDetails = ({
   Category category,
   int entryCount,
   List<Category> destinations,
+  bool hasBudgetHistory,
 });
 
 class DeletionService {
@@ -81,10 +82,16 @@ class DeletionService {
                   )
                   ..orderBy([(row) => OrderingTerm.asc(row.id)]))
                 .get();
+        final version =
+            await (_db.select(_db.budgetLimits)
+                  ..where((row) => row.categoryId.equals(id))
+                  ..limit(1))
+                .getSingleOrNull();
         return (
           category: category,
           entryCount: count.length,
           destinations: choices,
+          hasBudgetHistory: version != null,
         );
       });
 

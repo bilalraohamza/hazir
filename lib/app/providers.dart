@@ -16,6 +16,8 @@ import '../features/agent/tools/entry_tools.dart';
 import '../features/agent/tools/read_tools.dart';
 import '../features/agent/tools/settings_tools.dart';
 import '../features/agent/tools/tool_registry.dart';
+import '../features/budgets/budget_limit_service.dart';
+import '../features/budgets/budget_warning_levels.dart';
 import '../features/categories/category_service.dart';
 import '../features/fx/fx_service.dart';
 import '../features/fx/rates_api.dart';
@@ -48,6 +50,24 @@ final ledgerServiceProvider = Provider<LedgerService>(
   (ref) =>
       LedgerService(ref.watch(databaseProvider), ref.watch(fxServiceProvider)),
 );
+
+final budgetLimitServiceProvider = Provider<BudgetLimitService>(
+  (ref) => BudgetLimitService(
+    ref.watch(databaseProvider),
+    ref.watch(ledgerServiceProvider),
+    ref.watch(fxServiceProvider),
+  ),
+);
+
+final budgetStatusProvider = StreamProvider.autoDispose
+    .family<List<BudgetStatus>, DateTime>((ref, month) {
+      return ref.watch(budgetLimitServiceProvider).watchStatus(month);
+    });
+
+final budgetWarningLevelsProvider =
+    StreamProvider.autoDispose<BudgetWarningLevels>(
+      (ref) => watchBudgetWarningLevels(ref.watch(databaseProvider)),
+    );
 
 final mainCurrencyProvider = StreamProvider<String>((ref) {
   final db = ref.watch(databaseProvider);

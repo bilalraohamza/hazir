@@ -4,7 +4,7 @@
 
 **Goal** Add monthly expense-category limits, one-time and recurring Upcoming items, Android reminders, and a shared month-end affordability calculation.
 
-**Baseline** `main` at `cc590d2`, with Plan 2.5 complete. The design is in [the Hazir spec](../specs/2026-11-25-budget-app-design.md), §§6–9. The [Plan 2 agent decisions](2026-11-28-plan-2-agent-chat.md) govern the existing tool and confirmation behavior. The [Plan 2.5 decisions](2026-11-30-plan-2-5-money-history.md) govern calendar months, Cash flow navigation, and missing-rate reporting. Budget and Upcoming layouts are still subject to review.
+**Baseline** `main` at `cc590d2`, with Plan 2.5 complete. The design is in [the Hazir spec](../specs/2026-11-25-budget-app-design.md), §§6–9. The [Plan 2 agent decisions](2026-11-28-plan-2-agent-chat.md) govern the existing tool and confirmation behavior. The [Plan 2.5 decisions](2026-11-30-plan-2-5-money-history.md) govern calendar months, Cash flow navigation, and missing-rate reporting. The budget layout is approved in Task 2. Upcoming layouts are still subject to review.
 
 ## Scope and shared rules
 
@@ -52,9 +52,19 @@
 
 ## Task 2 — Budget controls and Spending progress
 
-**Depends on** Task 1 and a reviewed layout. Extend the Money section in `lib/features/settings/settings_screen.dart` and expense rows in `lib/features/spending/spending_screen.dart`. Use the shared service and store global threshold settings through `Settings`. Keep the pinned month controls and existing category drill-down. Label limit progress separately from share of spending and preserve the Income view.
+**Depends on** Task 1 and the approved layout below. Extend the Money section in `lib/features/settings/settings_screen.dart` and expense rows in `lib/features/spending/spending_screen.dart`. Use the shared service and store global threshold settings through `Settings`. Keep the pinned month controls and existing category drill-down. Label limit progress separately from share of spending and preserve the Income view.
 
-- [ ] Write widget tests for setting and removing a limit, threshold validation, zero-spend and missing-rate display, monthly rollover and preserved history, and unaffected Income rows. Show red, implement, rerun focused and full checks. Suggested commit `feat: budget limits in cash flow and settings`.
+**Approved decisions**
+
+- Settings → Money → Budget limits lists the current month's active expense categories. Each category opens a limit editor with amount, currency, Save, and Remove limit when configured. New limits default to the main currency. Existing limits retain their currency when opened.
+- One Warning levels editor saves all three values in one Settings row, 'budgetWarningThresholds'. The defaults are 50%, 80%, and 100%. Save requires three strictly increasing whole percentages from 1 through 100. Current levels apply to all displayed months immediately. Limits and spending remain tied to the selected month.
+- Spending keeps its existing share of monthly spending bar. A separate Budget line uses the limit currency and shows amounts counted when FX is incomplete, plus the excluded-entry count. Percentage, threshold and progress fill are absent until complete. Above 100%, show the actual percentage with a full bar.
+- Append configured active categories without expenses after the spending rows. Keep Add expense in an empty month. Past months are read-only and retain archived budget history. Current-month archived budget-only rows remain hidden. Preserve pinned controls, category drill-down and the Income view.
+- Archive keeps existing entries and budget history. Delete or move explains the loss of source limit history even with zero entries or a previously removed current limit. The destination keeps its limit and Undo restores the source history and any moved entries. Combining limits is deferred. Save-time feedback and Chat warnings belong to Task 7.
+
+- [x] Write widget tests for setting and removing a limit, threshold validation, zero-spend and missing-rate display, monthly rollover and preserved history, and unaffected Income rows. Show red, implement, rerun focused and full checks. Suggested commit `feat: budget limits in cash flow and settings`.
+
+**Task 2 verification** Eight new widget checks initially failed on the missing Settings controls, missing Spending budget display and missing archive/delete/move history copy. They passed after implementation. The focused budget, Settings and Spending run passed 48 tests. The full suite passed 433 tests with one opt-in live evaluation skipped. The analyzer reported no issues.
 
 ## Task 3 — Upcoming storage, recurrence, and settlement
 

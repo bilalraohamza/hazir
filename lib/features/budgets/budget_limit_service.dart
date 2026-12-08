@@ -6,6 +6,7 @@ import '../../core/money/money.dart';
 import '../../data/db/app_database.dart';
 import '../fx/fx_service.dart';
 import '../ledger/ledger_service.dart';
+import 'budget_warning_levels.dart';
 
 class BudgetStatus {
   const BudgetStatus({
@@ -39,8 +40,6 @@ class BudgetLimitService {
   final LedgerService _ledger;
   final FxService _fx;
   final DateTime Function() _clock;
-
-  static const _thresholds = [100, 80, 50];
 
   Future<void> setLimit(int categoryId, DateTime month, Money amount) async {
     if (amount.minor <= 0) {
@@ -89,6 +88,7 @@ class BudgetLimitService {
 
   Future<List<BudgetStatus>> status(DateTime month) =>
       _db.transaction(() async {
+        final levels = await readBudgetWarningLevels(_db);
         final start = _monthStart(month);
         final end = DateTime(start.year, start.month + 1);
         final effective = await _db
@@ -132,11 +132,7 @@ class BudgetLimitService {
               spent: summary.total,
               unconvertedCount: summary.unconvertedCount,
               percentage: percentage,
-              highestReachedThreshold: percentage == null
-                  ? null
-                  : _thresholds
-                        .where((value) => percentage >= Decimal.fromInt(value))
-                        .firstOrNull,
+              highestReachedThreshold: levels.highestReached(percentage),
             ),
           );
         }
@@ -148,6 +144,7 @@ class BudgetLimitService {
         'SELECT 1',
         readsFrom: {
           _db.budgetLimits,
+          _db.settings,
           _db.categories,
           _db.transactions,
           _db.fxSnapshots,
