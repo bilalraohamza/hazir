@@ -13,8 +13,11 @@ import '../../ui/theme/app_colors.dart';
 import '../../ui/widgets/add_entry_button.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/category_icons.dart';
+import '../../ui/widgets/deletion_feedback.dart';
 import '../../ui/widgets/page_header.dart';
 import '../../ui/widgets/tab_header.dart';
+import '../budgets/budget_save_service.dart';
+import '../budgets/budget_warning_feedback.dart';
 import '../entry/entry_form_screen.dart';
 import '../ledger/ledger_errors.dart';
 import 'android_upcoming_reminders.dart';
@@ -29,11 +32,11 @@ String _displayDay(String day) =>
     DateFormat('EEE d MMM y').format(DateTime.parse(day));
 String _itemName(String? note, String? category) =>
     note == null || note.trim().isEmpty ? category ?? 'Upcoming item' : note;
-String _resolution(UpcomingOccurrence item) => item.status == 'skipped'
-    ? 'Skipped'
-    : item.kind == 'income'
-    ? 'Received'
-    : 'Paid';
+String _resolution(UpcomingOccurrence item) => switch (item.status) {
+  'cancelled' => 'Cancelled',
+  'skipped' => 'Skipped',
+  _ => item.kind == 'income' ? 'Received' : 'Paid',
+};
 
 class UpcomingScreen extends ConsumerStatefulWidget {
   const UpcomingScreen({super.key});
@@ -289,7 +292,7 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
       case _ItemAction.settle:
       case _ItemAction.changeAmount:
         final result = await Navigator.of(context, rootNavigator: true)
-            .push<UpcomingOccurrence>(
+            .push<BudgetSaveResult<UpcomingOccurrence>>(
               MaterialPageRoute(
                 builder: (_) => EntryFormScreen(
                   initialDate: ref.read(upcomingClockProvider)().toLocal(),
@@ -302,7 +305,14 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
                 ),
               ),
             );
-        if (result != null && mounted) _notify(_resolution(result));
+        if (result != null && mounted) {
+          final outcome = _resolution(result.value);
+          if (result.warning case final warning?) {
+            showBudgetCrossing(context, warning, outcome: outcome);
+          } else {
+            _notify(outcome);
+          }
+        }
       case _ItemAction.editItem:
         await _edit(
           UpcomingEditor.item(
@@ -650,6 +660,52 @@ class _SchedulesPage extends ConsumerWidget {
   final DateTime through;
   final void Function(UpcomingOverview, UpcomingSchedule) onEdit;
 
+  Future<void> _stop(
+    BuildContext context,
+    UpcomingService service,
+    UpcomingSchedule schedule,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final preview = await service.previewStop(schedule.id);
+      if (!context.mounted) return;
+      final count = preview.futurePending.length;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Stop recurring schedule?'),
+          content: Text(
+            'Stops from ${_displayDay(preview.tomorrow)}. '
+            '$count generated future dates will be cancelled. '
+            'Today and overdue items stay pending.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Keep schedule'),
+            ),
+            FilledButton(
+              style: deleteButtonStyle(),
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Stop schedule'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !context.mounted) return;
+      await service.stopSchedule(preview);
+      if (context.mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Schedule stopped.')),
+        );
+      }
+    } on LedgerException catch (error) {
+      if (context.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final results = ref.watch(upcomingOverviewProvider(through));
@@ -674,6 +730,8 @@ class _SchedulesPage extends ConsumerWidget {
                   itemBuilder: (_, index) {
                     final schedule = data.schedules[index];
                     final day = data.nextPendingDays[schedule.id];
+                    final recurring = schedule.repeat != UpcomingRepeat.none;
+                    final stopped = recurring && schedule.nextDueDay == null;
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(
@@ -685,7 +743,10 @@ class _SchedulesPage extends ConsumerWidget {
                       subtitle: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(schedule.repeat.label, style: muted),
+                          Text(
+                            stopped ? 'Stopped' : schedule.repeat.label,
+                            style: muted,
+                          ),
                           Text(
                             day == null
                                 ? 'No pending dates'
@@ -695,11 +756,29 @@ class _SchedulesPage extends ConsumerWidget {
                           ),
                         ],
                       ),
-                      trailing: AmountText(
-                        Money(schedule.amountMinor, schedule.currency),
-                        size: 16,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AmountText(
+                            Money(schedule.amountMinor, schedule.currency),
+                            size: 16,
+                          ),
+                          if (recurring && !stopped)
+                            IconButton(
+                              tooltip: 'Stop recurring schedule',
+                              onPressed: () => _stop(
+                                context,
+                                ref.read(upcomingServiceProvider),
+                                schedule,
+                              ),
+                              icon: PhosphorIcon(
+                                PhosphorIconsRegular.x,
+                                color: colors.muted,
+                              ),
+                            ),
+                        ],
                       ),
-                      onTap: () => onEdit(data, schedule),
+                      onTap: stopped ? null : () => onEdit(data, schedule),
                     );
                   },
                 ),

@@ -1,6 +1,7 @@
 import 'package:budget_app/app/app.dart';
 import 'package:budget_app/app/providers.dart';
 import 'package:budget_app/features/accounts/account_service.dart';
+import 'package:budget_app/features/categories/category_service.dart';
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart';
 import 'package:budget_app/features/fx/fx_service.dart';
@@ -69,7 +70,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester, {Brightness? theme}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    Brightness? theme,
+    bool useFixtureClock = false,
+  }) async {
     if (theme != null) {
       await tester.runAsync(
         () => fixture.db
@@ -84,6 +89,7 @@ void main() {
     await tester.pumpWidget(
       fixture.build(
         ledger: ledger,
+        upcomingClock: useFixtureClock ? () => fixture.now : null,
         child: ProviderScope(
           overrides: [upcomingServiceProvider.overrideWithValue(upcoming)],
           child: const BudgetApp(),
@@ -130,6 +136,69 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'manual Stop confirms, cancels future dates, and shows Cancelled in History',
+    (tester) async {
+      final id = (await tester.runAsync(
+        () => schedule('Weekly stop test', -7, repeat: UpcomingRepeat.weekly),
+      ))!;
+      final bridge = _ReminderBridge();
+      await startWithBridge(tester, bridge);
+      await tap(tester, find.text('Upcoming').last);
+      await tap(tester, find.text('Schedules'));
+      await tap(tester, find.byTooltip('Stop recurring schedule'));
+      expect(find.text('Stop recurring schedule?'), findsOneWidget);
+      await tap(tester, find.text('Stop schedule'));
+      expect(
+        (await tester.runAsync(() => upcoming.occurrences(scheduleId: id)))!
+            .map((row) => row.status),
+        [
+          'pending',
+          'pending',
+          'cancelled',
+          'cancelled',
+          'cancelled',
+          'cancelled',
+        ],
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('History'));
+      expect(
+        find.textContaining('Cancelled', findRichText: true),
+        findsWidgets,
+      );
+    },
+  );
+
+  for (final kind in ['expense', 'income']) {
+    testWidgets('old $kind reminder shows Cancelled with no post', (
+      tester,
+    ) async {
+      final id = (await tester.runAsync(() async {
+        final id = await schedule('Cancelled reminder', 0, kind: kind);
+        await upcoming.materializeThrough(today);
+        return id;
+      }))!;
+      final item = await occurrence(tester, id);
+      await tester.runAsync(
+        () => fixture.db.customStatement(
+          "UPDATE upcoming_occurrences SET status = 'cancelled' WHERE id = ?",
+          [item.id],
+        ),
+      );
+      await startWithBridge(
+        tester,
+        _ReminderBridge(
+          cold: ReminderIntent(item.id, item.revision, ReminderAction.settle),
+        ),
+      );
+      expect(find.text('Cancelled'), findsOneWidget);
+      expect(find.text('Save'), findsNothing);
+      expect(await entries(tester), isEmpty);
+    });
   }
 
   testWidgets('cold Paid and duplicate warm taps share one settlement form', (
@@ -318,6 +387,124 @@ void main() {
     },
   );
 
+  testWidgets('Add schedule Expense shows More and saves its selected tile', (
+    tester,
+  ) async {
+    final categories = CategoryService(fixture.db);
+    final archived = await categories.createCategory(
+      name: 'Archived expense',
+      kind: 'expense',
+    );
+    await categories.archiveCategory(archived);
+    final health = await (fixture.db.select(
+      fixture.db.categories,
+    )..where((c) => c.name.equals('Health'))).getSingle();
+    await open(tester);
+    await tap(tester, find.byTooltip('Add schedule'));
+    expect(find.text('Food'), findsOneWidget);
+    expect(find.text('Health'), findsNothing);
+    await tap(tester, find.text('More'));
+    final sheet = find.byType(BottomSheet);
+    final list = tester.widget<ListView>(
+      find.descendant(of: sheet, matching: find.byType(ListView)),
+    );
+    final rows = (list.childrenDelegate as SliverChildListDelegate).children;
+    final labels = rows.whereType<ListTile>().map(
+      (row) => (row.title as Text).data,
+    );
+    expect(labels, contains('New category'));
+    expect(labels, isNot(contains('Archived expense')));
+    final choice = find.descendant(of: sheet, matching: find.text('Health'));
+    await tester.scrollUntilVisible(
+      choice,
+      100,
+      scrollable: find.descendant(of: sheet, matching: find.byType(Scrollable)),
+    );
+    await tap(tester, choice);
+    expect(find.text('Health'), findsOneWidget);
+    final tile = find.ancestor(
+      of: find.text('Health'),
+      matching: find.byType(Material),
+    );
+    final colors = Theme.of(tester.element(find.text('Health')))
+        .extension<AppColors>()!;
+    expect(tester.widgetList<Material>(tile).first.color, colors.brass);
+    await tester.enterText(key('upcoming-editor-amount'), '40');
+    await tap(tester, find.text('Save'));
+    final saved = (await tester.runAsync(
+      () => fixture.db.select(fixture.db.upcomingSchedules).get(),
+    ))!.single;
+    expect((saved.kind, saved.categoryId), ('expense', health.id));
+    expect(await entries(tester), isEmpty);
+  });
+
+  testWidgets('Add schedule switches kinds and saves a new Income tile', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.byTooltip('Add schedule'));
+    await tap(tester, find.text('Groceries'));
+    await tap(tester, find.text('Income'));
+
+    expect(find.text('Groceries'), findsNothing);
+    expect(find.text('From family'), findsOneWidget);
+    final defaultTile = find.text('Scholarship/Stipend');
+    final colors = Theme.of(tester.element(defaultTile))
+        .extension<AppColors>()!;
+    expect(
+      tester
+          .widgetList<Material>(
+            find.ancestor(of: defaultTile, matching: find.byType(Material)),
+          )
+          .first
+          .color,
+      colors.brass,
+    );
+    expect(find.text('More'), findsNothing);
+    await tap(tester, find.text('New'));
+    await tester.enterText(key('category-name'), 'Schedule bonus');
+    await tap(tester, find.text('Save').last);
+    expect(find.text('Schedule bonus'), findsOneWidget);
+    await tester.enterText(key('upcoming-editor-amount'), '50');
+    await tap(tester, find.text('Save'));
+    final saved = (await tester.runAsync(
+      () => fixture.db.select(fixture.db.upcomingSchedules).get(),
+    ))!.single;
+    final bonus = (await tester.runAsync(
+      () => (fixture.db.select(
+        fixture.db.categories,
+      )..where((c) => c.name.equals('Schedule bonus'))).getSingle(),
+    ))!;
+    expect((saved.kind, saved.categoryId), ('income', bonus.id));
+    expect(await entries(tester), isEmpty);
+  });
+
+  testWidgets(
+    'Add schedule Income uses More when there are over eight choices',
+    (tester) async {
+      final categories = CategoryService(fixture.db);
+      for (final name in ['Bonus one', 'Bonus two', 'Bonus three']) {
+        await categories.createCategory(name: name, kind: 'income');
+      }
+      final last = await (fixture.db.select(
+        fixture.db.categories,
+      )..where((c) => c.name.equals('Bonus three'))).getSingle();
+      await open(tester);
+      await tap(tester, find.byTooltip('Add schedule'));
+      await tap(tester, find.text('Income'));
+      expect(find.text('Bonus three'), findsNothing);
+      await tap(tester, find.text('More'));
+      await tap(tester, find.text('Bonus three'));
+      expect(find.text('Bonus three'), findsOneWidget);
+      await tester.enterText(key('upcoming-editor-amount'), '60');
+      await tap(tester, find.text('Save'));
+      final saved = (await tester.runAsync(
+        () => fixture.db.select(fixture.db.upcomingSchedules).get(),
+      ))!.single;
+      expect((saved.kind, saved.categoryId), ('income', last.id));
+    },
+  );
+
   testWidgets(
     'add one-time and recurring schedules and edit the rule from tomorrow only',
     (tester) async {
@@ -349,6 +536,64 @@ void main() {
       expect(weekly[1].dueDay, dateKey(day(7)));
       expect(rows.where((row) => row.note == 'One time'), hasLength(1));
       expect(await entries(tester), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'editing an overdue one-time schedule moves its single affordability deduction',
+    (tester) async {
+      today = fixture.now = DateTime(2026, 12, 12);
+      const name = 'Overdue electricity';
+      final id = (await tester.runAsync(() async {
+        await AccountService(fixture.db)
+            .setOpeningBalance(1, const Money(100000, 'CNY'));
+        return schedule(name, -3);
+      }))!;
+      await open(tester, useFixtureClock: true);
+      expect(find.text('Overdue'), findsOneWidget);
+      expect(find.text(name), findsOneWidget);
+      final original = await occurrence(tester, id);
+      final scope = ProviderScope.containerOf(
+        tester.element(find.byType(UpcomingScreen)),
+      );
+      final affordability = scope.read(affordabilityServiceProvider);
+      final before = (await tester.runAsync(affordability.calculate))!;
+      expect(before.available, const Money(87500, 'CNY'));
+
+      await tap(tester, key('upcoming-schedules'));
+      await tap(tester, find.text(name));
+      expect(find.text('Edit schedule'), findsOneWidget);
+      await tap(tester, find.text('First due date'));
+      await tap(tester, find.byTooltip('Switch to input'));
+      await tester.enterText(find.byType(TextFormField), '12/20/2026');
+      await tap(tester, find.text('OK'));
+      await tap(tester, find.text('Save'));
+      expect(find.text('Edit schedule'), findsNothing);
+      await tap(tester, find.byTooltip('Back'));
+
+      final after = (await tester.runAsync(affordability.calculate))!;
+      final pending = (await tester.runAsync(upcoming.pendingOccurrences))!;
+      await tester.pumpAndSettle();
+      expect(
+        (
+          visibleItems: find.text(name).evaluate().length,
+          overdueHeading: find.text('Overdue').evaluate().length,
+          dates: pending.map((row) => row.dueDay).join(', '),
+          dueMinor: after.knownDue.minor,
+          availableMinor: after.available?.minor,
+          ledgerEntries: (await entries(tester)).length,
+        ),
+        (
+          visibleItems: 1,
+          overdueHeading: 0,
+          dates: '2026-12-20',
+          dueMinor: 12500,
+          availableMinor: 87500,
+          ledgerEntries: 0,
+        ),
+      );
+      expect(pending.single.id, original.id);
+      expect(pending.single.revision, original.revision + 1);
     },
   );
 

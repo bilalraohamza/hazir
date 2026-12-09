@@ -86,14 +86,15 @@ Agent framework
 
 The five tabs are Chat, Wealth, Cash flow, Goals, and Upcoming, in that order. The settings gear sits in the tab header. Chat and the main money lists offer a manual entry action.
 
-Wealth, Cash flow, Goals, and Upcoming use the same header. The large title collapses to a compact pinned header with a hairline divider when the tab has scrollable content and the user scrolls. Goals and Upcoming currently show placeholders, so their headers stay expanded while there is nothing to scroll. Chat keeps a fixed compact header while messages scroll. On Cash flow, the Spending / Income switch and month controls stay pinned above the divider.
+Wealth, Cash flow, Goals, and Upcoming use the same header. The large title collapses to a compact pinned header with a hairline divider when the tab has scrollable content and the user scrolls. Goals and Upcoming use that same header behavior, with collapse when their content scrolls. Chat keeps a fixed compact header while messages scroll. On Cash flow, the Spending / Income switch and month controls stay pinned above the divider.
 
 ### Chat
 
 - The fixed header shows the Chat title and settings gear. Rao's messages appear on the right. Assistant replies appear as text and as cards for saved entries, proposals, and results. The composer shows "What did you spend or earn?" and a send button.
 - Saved entries offer Undo and Edit. Proposals offer confirmation before changes are applied. Confirm, Edit, and Undo preserve the reading position. New messages, replies, and cards bring the latest content into view. History stays on the phone.
-- The composer stays above the keyboard or the tab bar, whichever takes more space. Covered tabs cannot be tapped, and their return does not lift the composer a second time.
-- The affordability work in section 9 includes a planned date and balance overview and a “You can spend” summary. Category limit progress is planned for Plan 3.
+- The composer uses a translucent input pill with a thin outline, a plus inside, a light blur clipped to the pill, and a separate circular Send button. It stays above the keyboard or the tab bar, whichever takes more space. Covered tabs cannot be tapped, and their return does not lift the composer a second time. The latest card clears the composer, and a growing draft preserves the scrolled-back reading position.
+- Chat answers affordability questions on demand and shows the balance, pending bills and what is available through month-end in a figures card. A complete deficit shows the shortfall. Missing rates leave incomplete figures labelled and suppress the purchase verdict.
+- Transaction proposal cards show live confirmation and Undo status. The conversation keeps useful assistant details and hides redundant confirmation wording when displaying the reply.
 
 ### Wealth and account history
 
@@ -107,7 +108,7 @@ Wealth, Cash flow, Goals, and Upcoming use the same header. The large title coll
 - Spending and Income share the selected month. The next-month control is disabled in the current month. Each view shows a converted total and category rows with entry counts and share bars.
 - Tapping a category opens its entries. Editing requires an active account. Deletion asks for confirmation and offers Undo, including for entries on archived accounts. Income excludes opening balances and transfers between Rao's accounts.
 - All entries opens from either view with only the viewed month selected. The old `/spending` route redirects to `/cashflow`.
-- Plan 3 will add category budget limits, progress against those limits, and warnings.
+- Spending shows a labelled Budget line separately from its share bars. A configured active category with no expense appears after the spending rows. Past budget history remains visible for archived categories.
 
 ### All entries
 
@@ -117,14 +118,15 @@ Wealth, Cash flow, Goals, and Upcoming use the same header. The large title coll
 
 ### Goals and Upcoming
 
-- Both tabs use the shared header and currently show placeholders.
+- Both tabs use the shared header. Goals remains a placeholder.
 - Plan 4 will add goals with target amounts, currencies, dates, progress, and the amount needed per month. Users will be able to add or release contributions, edit goals, and delete them.
-- Plan 3 will add one-time and recurring expenses and income with due dates and reminders.
+- Upcoming shows overdue items, today, and the next 30 local calendar days. Schedules also lists dates outside that window, and History records resolved occurrences.
+- Add schedule uses the same active Expense and Income category tiles, More sheet and New category action as manual entry.
 
 ### Settings
 
 - Main currency, theme, account and category management, and Assistant settings including the save threshold are available.
-- Interface language, budget warning thresholds, app lock, backups, and export are planned.
+- Money settings include Budget limits and the three warning levels. Interface language, app lock, backups, and export are planned.
 
 ## 7. Money rules
 
@@ -146,15 +148,16 @@ Categories
 - Income starter list: Scholarship/Stipend, From family, Part-time work, Gift, Refund, Other.
 - The agent must use an existing category if one fits. If none fits, it asks Rao before creating a new one. Categories can be added, renamed and merged in Settings.
 
-Budget limits (planned for Plan 3)
-- Optional monthly limit per expense category, set in any currency and compared in the main currency.
-- Warning thresholds default to 80% and 100%, adjustable in Settings, and shown next to each limit.
-- When an entry crosses a threshold, the agent's reply says so, and the Spending view of Cash flow will show it.
+Budget limits
+- Set an optional expense-category limit in its own currency. The last effective limit carries forward until it is changed or removed. Only the current month is editable, and earlier months keep their effective limits.
+- Count posted expenses in the budget currency. Convert a foreign expense with the snapshot for its local expense day. Missing quotes leave known spending and excluded counts visible, with the percentage and warning withheld.
+- Warning levels default to 50%, 80%, and 100% and are adjustable together in Settings. A committed expense save or edit reports the highest level it crossed. Past-month warnings name the affected month. Manual saves show immediate feedback and Chat shows it on the successful action card.
 
-Recurring and upcoming items (planned for Plan 3)
-- An item has amount, currency, account, category, kind (expense or income), due date and repeat rule (none, weekly, monthly on a day, yearly).
-- All items appear in Upcoming. Expense items due before the end of the month reduce "can I afford it" and "You can spend"; income items never add to them until received (section 9).
-- On the due date a local notification offers Paid, Change amount, Skip. Nothing touches a balance until Rao confirms.
+Recurring and upcoming items
+- An item has an amount, currency, account, category, kind, local due date and repeat rule. A recurring edit applies from tomorrow. Today and prior dates keep the old rule, and missed occurrences stay pending. A monthly repeat retains its original day and clamps on shorter months. An annual February 29 rule uses February 28 in other years.
+- Android reminders are opt-in and inexact around 09:00 local on the due day. The app prepares up to 30 days ahead and uses background refill and app-owned recovery. Missed reminder times leave the obligation pending.
+- Paid, Received, and Change amount open the settlement form. Save records the payment or receipt once. Confirmed Skip resolves a date without posting. Archived references block payment until reassigned and still allow Skip.
+- Cancelling one obligation records Cancelled in History. Stop in Schedules or Chat ends a recurring rule from tomorrow, cancels its generated future pending dates, and preserves today, overdue dates, resolved history, and ledger links. A cancelled date cannot issue a ledger entry through an old notification.
 
 Goals (contributions model, planned for Plan 4)
 - Name, target amount and currency, target date.
@@ -178,7 +181,7 @@ Behavior
 - Never does arithmetic. Every number it states comes from a tool result calculated by the app.
 - Asks a follow-up question when something needed is missing or ambiguous (for example which account, which currency, which category), instead of guessing.
 - Save policy (mixed): a clear entry below the large-amount threshold (default 500 CNY equivalent, adjustable) is saved immediately and shown with Undo and Edit. Entries at or above the threshold, all transfers, and anything where the agent had to infer a value are shown as a proposal and saved only when Rao taps Confirm.
-- Every write is validated by the app before saving (account exists, amount positive, currency matches account, category exists). Invalid tool calls are rejected with an error the agent can act on.
+- Every write is validated by the app before saving (account exists, amount positive, currency matches account, category exists). Invalid tool calls are rejected with an error the agent can act on. Budget and Upcoming writes require confirmation. The app rebuilds the preview at confirmation and waits for a new approval when the target or effect has changed.
 
 Scope: full parity (decided by Rao)
 - The agent can do almost everything the app can do by hand. Every feature exposes tools.
@@ -187,14 +190,14 @@ Scope: full parity (decided by Rao)
 
 Tools (version one; each is a function the app exposes to the model)
 - Transactions: add_expense, add_income, add_transfer, update_transaction, delete_transaction.
-- Accounts: create_account, update_account (rename, mark credit), archive_account.
+- Accounts: create_account, update_account, archive_account. Credit behavior is planned for Plan 4.
 - Categories: create_category (only after Rao agrees), rename_category, merge_categories.
 - Limits: set_budget_limit, remove_budget_limit.
 - Upcoming: add_upcoming_item, update_upcoming_item, delete_upcoming_item, mark_upcoming_paid, skip_upcoming.
-- Goals: create_goal, update_goal, delete_goal, contribute_to_goal, release_from_goal.
-- Debts: lend_money, borrow_money, record_repayment, update_debt, delete_debt.
-- Settings the agent may change: main currency, large-amount threshold, warning thresholds.
-- Read: get_balances, get_spending (by category, period, account), get_transactions (filtered search), get_budget_status, get_upcoming, get_goals, get_debts, get_affordability (amount, currency), get_exchange_rate, get_worth_history.
+- Planned for Plan 4, Goals tools cover creation, changes, contributions, and release.
+- Planned for Plan 4, debt tools cover lending, borrowing, and repayment.
+- The agent may change main currency and the large-entry confirmation threshold. Budget warning levels are edited in Settings.
+- Read: get_balances, get_spending (by category, period, account), get_entries (filtered search), get_budget_status, get_upcoming, get_affordability (amount, currency), and get_exchange_rate. Goal, debt, and worth-history reads are planned.
 - Context helpers: list_accounts, list_categories.
 
 Tool-count risk (builder's call): about 40 tools is a lot for a free model and can lower its accuracy. The builder should measure tool-call accuracy on the test message set; if it drops, group tools by area and send only the relevant group per turn (chosen by a cheap first step), without changing what the agent can do.
@@ -216,7 +219,7 @@ Extensibility
 - Spending and Income are period totals that exclude transfers and opening balances. In All entries, transfers affect In, Out, and Net only when an account is selected. The contribution is the movement on that account's side.
 - All entries converts each applicable movement at its stored snapshot before summing. In and Out can show the converted portions and list excluded currencies. Net is available when both sides are complete.
 - The planned exchange-rate effect will show the change in worth caused by rate changes on non-main-currency balances separately from spending.
-- The planned full affordability calculation and “You can spend X until end of month” summary will use the main-currency balance of active, non-credit accounts. They will subtract money reserved for goals and unpaid expenses and debt payments due by month-end. Expected income and money owed to Rao will count once received.
+- Chat and get_affordability share the main-currency balance of active accounts less overdue and current-month pending expenses, including bills with archived references. They use one latest FX snapshot for balances, bills, and the hypothetical purchase. Expected income counts after receipt. Known subtotals stay visible when a rate is missing, and a definitive difference is withheld. Goals, debt payments, and credit-account treatment are planned for Plan 4.
 
 ## 10. Security, privacy, backup
 
@@ -279,12 +282,12 @@ Patterns
 ## 13. Testing priorities
 
 - Unit tests for all money math: minor units, conversion, transfers with custom rates, balances, budget status, affordability, exchange-rate effect.
-- Unit tests for agent tool validation (rejecting bad calls).
+- Unit tests for agent tool validation, changed proposals, retry-safe settlement, and budget crossings. Migration tests cover populated Plan 2.5 and v8 databases, and rollout checks cover a signed in-place phone upgrade, reminder actions, and matching figures.
 - A small test set of real example messages in English, Chinese and Roman Urdu to check the agent's tool calls with the chosen model.
 
 ## 14. Left to the builder
 
-- Detailed layouts for the planned Goals, Upcoming, and later Settings features, within section 12.
+- Detailed layouts for planned Goals and later Settings features, within section 12.
 - Icon choice per category.
 - Launcher icon design (app name is decided: Hazir, Urdu for "present, at your service").
 - Animation details, kept minimal.

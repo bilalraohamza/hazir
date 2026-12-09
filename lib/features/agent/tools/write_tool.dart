@@ -51,7 +51,8 @@ const _changed = ToolError(
 );
 
 class WriteAction {
-  const WriteAction(this.summary, this.data, this.write);
+  const WriteAction(this.summary, this.data, this.write, {this.resolved});
+  final ToolOk? resolved;
   final String summary;
   final Map<String, Object?> data;
   final Future<ToolOk> Function() write;
@@ -162,7 +163,10 @@ void registerWriteTool(
         'required': required,
       },
       kind: kind,
-      validate: (args) => guarded(() async => ToolOk((await build(args)).$1)),
+      validate: (args) => guarded(() async {
+        final (preview, action) = await build(args);
+        return action.resolved ?? ToolOk(preview);
+      }),
       execute: (preview) => guarded(() async {
         final input = preview['arguments'];
         if (preview['tool'] != name ||
@@ -176,6 +180,7 @@ void registerWriteTool(
         final previewedAt = optionalDate(preview, 'previewed_at');
         if (previewedAt is! DateTime) return invalidPreview;
         final (fresh, action) = await build(input, previewedAt: previewedAt);
+        if (action.resolved case final resolved?) return resolved;
         if (previewChanged(preview, fresh)) return _changed;
         return action.write();
       }),

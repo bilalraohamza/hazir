@@ -81,6 +81,30 @@ void main() {
     );
   }
 
+  test(
+    'Stop holds its confirmed cutoff if midnight passes while applying it',
+    () async {
+      now = DateTime(2026, 1, 31, 23, 59);
+      var reading = 0;
+      final service = UpcomingService(
+        db,
+        ledger,
+        clock: () {
+          return reading++ < 2 ? now : DateTime(2026, 2, 1);
+        },
+      );
+      final id = await service.createSchedule(
+        draft(DateTime(2026, 2, 1)),
+        repeat: UpcomingRepeat.weekly,
+      );
+      final approved = await service.previewStop(id);
+      expect(approved.tomorrow, '2026-02-01');
+      await service.stopSchedule(approved);
+      await service.materializeThrough(DateTime(2026, 3, 1));
+      expect(await service.occurrences(scheduleId: id), isEmpty);
+    },
+  );
+
   test('one-time and weekly local scheduling leaves balances and entries unchanged', () async {
     final before = await ledger.balances();
     final once = await upcoming.createSchedule(draft(now));
@@ -249,6 +273,41 @@ void main() {
       );
     },
   );
+
+  test('rescheduling an overdue one-time item keeps resolved history and retires its old revision', () async {
+    final id = await upcoming.createSchedule(draft(DateTime(2026, 1, 28)));
+    await upcoming.materializeThrough(now);
+    final first = (await upcoming.occurrences(scheduleId: id)).single;
+    final paid = await post(first.id);
+
+    await upcoming.editSchedule(
+      id,
+      draft(DateTime(2026, 2, 2)),
+      repeat: UpcomingRepeat.none,
+    );
+    now = DateTime(2026, 2, 3);
+    await upcoming.materializeThrough(now);
+    final overdue = (await upcoming.pendingOccurrences()).single;
+
+    await upcoming.editSchedule(
+      id,
+      draft(DateTime(2026, 2, 10)),
+      repeat: UpcomingRepeat.none,
+    );
+    await upcoming.materializeThrough(DateTime(2026, 2, 28));
+    await upcoming.materializeThrough(DateTime(2026, 2, 28));
+    final rows = await upcoming.occurrences(scheduleId: id);
+    expect(rows.first, paid);
+    expect(rows.map((row) => (row.id, row.dueDay, row.status)), [
+      (paid.id, '2026-01-28', 'posted'),
+      (overdue.id, '2026-02-10', 'pending'),
+    ]);
+    await expectLater(
+      upcoming.settle(overdue.id, expectedRevision: overdue.revision),
+      throwsA(_ledgerError('stale_occurrence')),
+    );
+    expect(await db.select(db.transactions).get(), hasLength(1));
+  });
 
   test('reassigning one pending occurrence invalidates old actions and retains the schedule', () async {
     final id = await upcoming.createSchedule(

@@ -1,5 +1,7 @@
 import '../../../core/money/money.dart';
 import '../../../data/db/app_database.dart';
+import '../../budgets/budget_limit_service.dart';
+import '../../budgets/budget_save_service.dart';
 import '../../fx/fx_service.dart';
 import '../../ledger/deletion_service.dart';
 import '../../ledger/deletion_texts.dart';
@@ -38,8 +40,16 @@ void registerEntryTools(
   FxService fx,
   AgentSettingsRepository settings, {
   DateTime Function()? clock,
+  BudgetSaveService? budgetSaves,
 }) {
-  final tools = _EntryTools(db, ledger, fx, settings);
+  final saves =
+      budgetSaves ??
+      BudgetSaveService(
+        db,
+        BudgetLimitService(db, ledger, fx, clock: clock),
+        clock: clock,
+      );
+  final tools = _EntryTools(db, ledger, fx, settings, saves);
   for (final kind in ['expense', 'income']) {
     registerWriteTool(
       registry,
@@ -133,11 +143,12 @@ bool isCatchAllCategory(Category? category) =>
         category.name.trim().toLowerCase() == 'other');
 
 class _EntryTools {
-  _EntryTools(this.db, this.ledger, this.fx, this.settings);
+  _EntryTools(this.db, this.ledger, this.fx, this.settings, this.saves);
   final AppDatabase db;
   final LedgerService ledger;
   final FxService fx;
   final AgentSettingsRepository settings;
+  final BudgetSaveService saves;
 
   Future<Map<String, Object?>?> policyAmount(Money amount) async {
     final threshold = await settings.readLargeAmountThreshold();
@@ -315,37 +326,44 @@ class _EntryTools {
       },
       () async {
         final replacement = draft(destination: resolved);
-        final int id;
-        if (old != null) {
-          id = old.id;
-          await ledger.replaceTransaction(id, replacement);
-        } else {
-          id = switch (kind) {
-            'expense' => await ledger.addExpense(
-              accountId: accountId,
-              amount: amount,
-              categoryId: categoryId!,
-              note: note,
-              at: at,
-            ),
-            'income' => await ledger.addIncome(
-              accountId: accountId,
-              amount: amount,
-              categoryId: categoryId!,
-              note: note,
-              at: at,
-            ),
-            _ => await ledger.addTransfer(
-              fromAccountId: accountId,
-              toAccountId: toId!,
-              amount: amount,
-              received: resolved,
-              note: note,
-              at: at,
-            ),
-          };
-        }
-        return ToolOk({'transaction_id': id});
+        final saved = await saves.save(replacement, () async {
+          final int id;
+          if (old != null) {
+            id = old.id;
+            await ledger.replaceTransaction(id, replacement);
+          } else {
+            id = switch (kind) {
+              'expense' => await ledger.addExpense(
+                accountId: accountId,
+                amount: amount,
+                categoryId: categoryId!,
+                note: note,
+                at: at,
+              ),
+              'income' => await ledger.addIncome(
+                accountId: accountId,
+                amount: amount,
+                categoryId: categoryId!,
+                note: note,
+                at: at,
+              ),
+              _ => await ledger.addTransfer(
+                fromAccountId: accountId,
+                toAccountId: toId!,
+                amount: amount,
+                received: resolved,
+                note: note,
+                at: at,
+              ),
+            };
+          }
+          return id;
+        });
+        return ToolOk({
+          'transaction_id': saved.value,
+          if (saved.warning case final warning?)
+            'budget_warning': warning.toJson(),
+        });
       },
     );
   }

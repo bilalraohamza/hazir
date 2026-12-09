@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
@@ -153,63 +154,66 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         top: false,
         child: ValueListenableBuilder<bool>(
           valueListenable: loop.busy,
-          builder: (context, busy, _) => Column(
-            children: [
-              const ChatAffordabilityHeader(
-                key: ValueKey('chat-affordability-summary'),
-              ),
-              Expanded(
-                child: _history(
-                  turns,
-                  colors,
-                  busy: busy,
-                  thinking: loop.isThinking,
+          builder: (context, busy, _) => LayoutBuilder(
+            builder: (context, body) => Column(
+              children: [
+                Expanded(
+                  child: _history(
+                    turns,
+                    colors,
+                    busy: busy,
+                    thinking: loop.isThinking,
+                    bodyHeight: body.maxHeight,
+                  ),
                 ),
-              ),
-              Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.topCenter,
-                children: [
-                  _composer(colors, busy),
-                  if (_copied)
-                    Positioned(
-                      top: -4,
-                      child: IgnorePointer(
-                        child: FractionalTranslation(
-                          translation: const Offset(0, -1),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: colors.surface,
-                              border: Border.all(color: colors.rule, width: .7),
-                              borderRadius: BorderRadius.circular(18),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: colors.ink.withValues(alpha: .14),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
+                Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.topCenter,
+                  children: [
+                    _composer(colors, busy),
+                    if (_copied)
+                      Positioned(
+                        top: -4,
+                        child: IgnorePointer(
+                          child: FractionalTranslation(
+                            translation: const Offset(0, -1),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.surface,
+                                border: Border.all(
+                                  color: colors.rule,
+                                  width: .7,
                                 ),
-                              ],
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 6,
-                                horizontal: 14,
+                                borderRadius: BorderRadius.circular(18),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: colors.ink.withValues(alpha: .14),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
                               ),
-                              child: Text(
-                                'Copied',
-                                style: TextStyle(
-                                  color: colors.ink,
-                                  fontSize: 13,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                  horizontal: 14,
+                                ),
+                                child: Text(
+                                  'Copied',
+                                  style: TextStyle(
+                                    color: colors.ink,
+                                    fontSize: 13,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -221,34 +225,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     AppColors colors, {
     required bool busy,
     required bool thinking,
+    required double bodyHeight,
   }) {
     if (turns.isEmpty && !thinking) return _emptyChat(colors);
-    return NotificationListener<UserScrollNotification>(
-      onNotification: (notification) {
-        if (notification.depth == 0 &&
-            notification.direction != ScrollDirection.idle) {
-          _scroll.releaseReadingPosition();
-        }
-        return false;
-      },
-      child: ChatHistoryList(
-        key: _messageList,
-        controller: _scroll,
-        childrenDelegate: SliverChildBuilderDelegate((context, index) {
-          if (thinking && index == 0) return const _ThinkingLine();
-          final turnIndex = turns.length - 1 - index + (thinking ? 1 : 0);
-          final turn = turns[turnIndex];
-          final date = turn.user.createdAt.toLocal();
-          final previous = turnIndex == 0
-              ? null
-              : turns[turnIndex - 1].user.createdAt.toLocal();
-          return _turn(
-            turn,
-            newest: turnIndex == turns.length - 1,
-            busy: busy,
-            showDay: previous == null || !DateUtils.isSameDay(date, previous),
-          );
-        }, childCount: turns.length + (thinking ? 1 : 0)),
+    return LayoutBuilder(
+      builder: (context, available) => OverflowBox(
+        // Keep the viewport tall enough to paint beneath the composer.
+        // The measured composer height is reserved inside the scroll content.
+        alignment: Alignment.topCenter,
+        minHeight: bodyHeight,
+        maxHeight: bodyHeight,
+        child: NotificationListener<UserScrollNotification>(
+          onNotification: (notification) {
+            if (notification.depth == 0 &&
+                notification.direction != ScrollDirection.idle) {
+              _scroll.releaseReadingPosition();
+            }
+            return false;
+          },
+          child: ChatHistoryList(
+            key: _messageList,
+            controller: _scroll,
+            composerInset: bodyHeight - available.maxHeight,
+            childrenDelegate: SliverChildBuilderDelegate((context, index) {
+              if (thinking && index == 0) return const _ThinkingLine();
+              final turnIndex = turns.length - 1 - index + (thinking ? 1 : 0);
+              final turn = turns[turnIndex];
+              final date = turn.user.createdAt.toLocal();
+              final previous = turnIndex == 0
+                  ? null
+                  : turns[turnIndex - 1].user.createdAt.toLocal();
+              return _turn(
+                turn,
+                newest: turnIndex == turns.length - 1,
+                busy: busy,
+                showDay:
+                    previous == null || !DateUtils.isSameDay(date, previous),
+              );
+            }, childCount: turns.length + (thinking ? 1 : 0)),
+          ),
+        ),
       ),
     );
   }
@@ -326,11 +342,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           if (turn.user.deletedAt == null)
             _message(turn.user, colors, newest: newest, busy: busy),
-          for (final reply in turn.replies)
-            Padding(
-              padding: const EdgeInsets.only(top: 14),
-              child: _message(reply, colors, newest: newest, busy: busy),
-            ),
+          ..._replies(turn, colors, newest: newest, busy: busy),
           for (final action in turn.actions)
             if (action.kind != 'error' || action.status != 'cancelled')
               Padding(
@@ -390,11 +402,37 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  Iterable<Widget> _replies(
+    ChatTurn turn,
+    AppColors colors, {
+    required bool newest,
+    required bool busy,
+  }) sync* {
+    final showStatusOnCards = turn.actions.any(isEntryProposal);
+    for (final reply in turn.replies) {
+      final text = showStatusOnCards
+          ? AssistantText.withoutConfirmationStatus(reply.text)
+          : reply.text;
+      if (text.isEmpty && reply.noChangesNotice != true) continue;
+      yield Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: _message(
+          reply,
+          colors,
+          newest: newest,
+          busy: busy,
+          displayText: text,
+        ),
+      );
+    }
+  }
+
   Widget _message(
     ChatMessage message,
     AppColors colors, {
     required bool newest,
     required bool busy,
+    String? displayText,
   }) {
     final isUser = message.role == 'user';
     final revealed = _revealedMessage == message.id;
@@ -431,7 +469,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ),
           )
-        : AssistantText(message.text, style: TextStyle(color: colors.ink));
+        : AssistantText(
+            displayText ?? message.text,
+            style: TextStyle(color: colors.ink),
+          );
     return TapRegion(
       key: ValueKey('message-${message.id}'),
       onTapOutside: revealed
@@ -505,55 +546,65 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Expanded(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: colors.rule, width: .7),
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Add entry',
-                    onPressed: () => context.push<int>('/entry'),
-                    constraints: const BoxConstraints.tightFor(
-                      width: 44,
-                      height: 44,
-                    ),
-                    icon: PhosphorIcon(
-                      PhosphorIconsRegular.plus,
-                      color: colors.muted,
-                    ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(
+                    alpha: Theme.of(context).brightness == Brightness.dark
+                        ? .84
+                        : .78,
                   ),
-                  Expanded(
-                    child: TextField(
-                      key: const Key('chat-composer'),
-                      controller: _input,
-                      enabled: !busy,
-                      keyboardType: TextInputType.multiline,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.newline,
-                      decoration: InputDecoration(
-                        hintText: 'What did you spend or earn?',
-                        hintStyle: TextStyle(color: colors.muted),
-                        filled: false,
-                        contentPadding: const EdgeInsets.fromLTRB(
-                          0,
-                          11,
-                          13,
-                          11,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: colors.rule, width: .7),
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Add entry',
+                        onPressed: () => context.push<int>('/entry'),
+                        constraints: const BoxConstraints.tightFor(
+                          width: 44,
+                          height: 44,
                         ),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        disabledBorder: InputBorder.none,
+                        icon: PhosphorIcon(
+                          PhosphorIconsRegular.plus,
+                          color: colors.muted,
+                        ),
                       ),
-                    ),
+                      Expanded(
+                        child: TextField(
+                          key: const Key('chat-composer'),
+                          controller: _input,
+                          enabled: !busy,
+                          keyboardType: TextInputType.multiline,
+                          minLines: 1,
+                          maxLines: 4,
+                          textInputAction: TextInputAction.newline,
+                          decoration: InputDecoration(
+                            hintText: 'What did you spend or earn?',
+                            hintStyle: TextStyle(color: colors.muted),
+                            filled: false,
+                            contentPadding: const EdgeInsets.fromLTRB(
+                              0,
+                              11,
+                              13,
+                              11,
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),

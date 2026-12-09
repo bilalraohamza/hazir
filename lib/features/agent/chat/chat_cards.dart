@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:decimal/decimal.dart';
@@ -15,240 +14,11 @@ import '../../../ui/theme/app_colors.dart';
 import '../../../ui/widgets/amount_text.dart';
 import '../../../ui/widgets/category_icons.dart';
 import '../../../ui/widgets/deletion_feedback.dart';
+import '../../budgets/budget_save_service.dart';
 import '../../entry/entry_form_screen.dart';
-import '../../upcoming/affordability_service.dart';
 import '../llm/llm_client.dart';
 import '../llm/llm_errors.dart';
 import 'chat_repository.dart';
-
-/// A separate subscription keeps balance updates independent of Chat turns.
-class ChatAffordabilityHeader extends ConsumerStatefulWidget {
-  const ChatAffordabilityHeader({super.key});
-
-  @override
-  ConsumerState<ChatAffordabilityHeader> createState() =>
-      _ChatAffordabilityHeaderState();
-}
-
-class _ChatAffordabilityHeaderState
-    extends ConsumerState<ChatAffordabilityHeader>
-    with WidgetsBindingObserver {
-  Timer? _midnight;
-
-  DateTime get _now => ref.read(upcomingClockProvider)().toLocal();
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _scheduleMidnight();
-  }
-
-  void _scheduleMidnight() {
-    _midnight?.cancel();
-    final now = _now;
-    final next = DateTime(now.year, now.month, now.day + 1);
-    _midnight = Timer(next.difference(now), _refresh);
-  }
-
-  void _refresh() {
-    ref.invalidate(affordabilitySummaryProvider);
-    _scheduleMidnight();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refresh();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _midnight?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final value = ref.watch(affordabilitySummaryProvider);
-    final colors = Theme.of(context).extension<AppColors>()!;
-    final now = _now;
-    final current = value.hasError ? null : value.value;
-    final summary = DateUtils.isSameDay(current?.day, now) ? current : null;
-    final date = Text(DateFormat('EEE d MMM').format(now));
-    final balance = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          summary?.excludedAccounts.isNotEmpty == true
-              ? 'Known balance'
-              : 'Balance',
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: summary == null
-                ? const Text('…')
-                : _headerAmount(summary.knownBalance),
-          ),
-        ),
-      ],
-    );
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.ground,
-        border: Border(bottom: BorderSide(color: colors.rule, width: .7)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 4, 18, 4),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final scaler = MediaQuery.textScalerOf(context);
-            final compact = constraints.maxWidth < scaler.scale(15) * 22;
-            final style = DefaultTextStyle.of(context).style.copyWith(
-              color: colors.ink,
-              fontSize: compact ? 14 : 16,
-              height: 1.15,
-            );
-            final statusHeight = _statusHeight(
-              context,
-              constraints.maxWidth,
-              style,
-              colors,
-            );
-            final balanceSlot = SizedBox(
-              height: scaler.scale(22),
-              child: Align(
-                alignment: compact
-                    ? AlignmentDirectional.centerStart
-                    : AlignmentDirectional.centerEnd,
-                child: balance,
-              ),
-            );
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                DefaultTextStyle.merge(
-                  style: TextStyle(color: colors.muted, fontSize: 12),
-                  child: compact
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [date, balanceSlot],
-                        )
-                      : Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            date,
-                            const SizedBox(width: 12),
-                            Flexible(child: balanceSlot),
-                          ],
-                        ),
-                ),
-                const SizedBox(height: 4),
-                SizedBox(
-                  height: statusHeight,
-                  child: Align(
-                    alignment: AlignmentDirectional.topStart,
-                    child: Text.rich(
-                      _headline(summary, value.hasError, colors),
-                      style: style,
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  // Reserve enough space for wrapped status copy before the result arrives.
-  static double _statusHeight(
-    BuildContext context,
-    double width,
-    TextStyle style,
-    AppColors colors,
-  ) {
-    final painter = TextPainter(
-      textScaler: MediaQuery.textScalerOf(context),
-      textDirection: Directionality.of(context),
-    );
-    var height = 0.0;
-    for (final copy in [
-      _unavailable('Missing account and bill rates.', colors),
-      _unavailable('Could not load the totals.', colors),
-      const TextSpan(text: 'You can spend ¥1,000,000.00 until 31 Dec'),
-    ]) {
-      painter.text = TextSpan(style: style, children: [copy]);
-      painter.layout(maxWidth: width);
-      if (painter.height > height) height = painter.height;
-    }
-    painter.dispose();
-    return height + 4;
-  }
-
-  static TextSpan _unavailable(String reason, AppColors colors) => TextSpan(
-    children: [
-      const TextSpan(text: 'Month-end amount unavailable\n'),
-      TextSpan(
-        text: reason,
-        style: TextStyle(color: colors.muted, fontSize: 12),
-      ),
-    ],
-  );
-
-  static AmountText _headerAmount(Money value) =>
-      AmountText(value, size: 16, decimalSize: 14, hero: false);
-
-  static TextSpan _headline(
-    AffordabilitySummary? summary,
-    bool hasError,
-    AppColors colors,
-  ) {
-    if (summary == null) {
-      return hasError
-          ? _unavailable('Could not load the totals.', colors)
-          : const TextSpan(text: 'Calculating month-end amount…');
-    }
-    final available = summary.available;
-    if (available == null) {
-      final accounts = summary.excludedAccounts.length;
-      final bills = summary.excludedBills.length;
-      final reason = accounts > 0 && bills > 0
-          ? 'Missing account and bill rates.'
-          : accounts > 1
-          ? 'Missing account rates.'
-          : bills > 1
-          ? 'Missing bill rates.'
-          : accounts == 1
-          ? 'Rate missing for 1 account.'
-          : 'Rate missing for 1 bill.';
-      return _unavailable(reason, colors);
-    }
-    final short = available.isNegative;
-    final through = DateFormat('d MMM').format(summary.through);
-    return TextSpan(
-      children: [
-        TextSpan(text: short ? 'Short by ' : 'You can spend '),
-        WidgetSpan(
-          alignment: PlaceholderAlignment.baseline,
-          baseline: TextBaseline.alphabetic,
-          // WidgetSpan already applies the ambient text scale to its child.
-          child: MediaQuery.withNoTextScaling(
-            child: _headerAmount(
-              Money(available.minor.abs(), available.currency),
-            ),
-          ),
-        ),
-        TextSpan(text: short ? ' through $through' : ' until $through'),
-      ],
-    );
-  }
-}
 
 String _missingRates(int accounts, int bills) {
   final excluded = [
@@ -256,6 +26,26 @@ String _missingRates(int accounts, int bills) {
     if (bills > 0) '$bills ${bills == 1 ? 'bill' : 'bills'}',
   ];
   return 'Exchange rates missing for ${excluded.join(' and ')}.';
+}
+
+Iterable<String> _upcomingPreview(Map<String, Object?> preview) sync* {
+  String details(Map values) => [
+    if (values['amount'] case {'formatted': final String amount}) amount,
+    if (values['due_day'] case final String day) 'due $day',
+    if (values['account_name'] case final String name) name,
+    if (values['category_name'] case final String name) name,
+    if (values['repeat'] case final String repeat when repeat != 'none') repeat,
+    if (values['note'] case final String note when note.isNotEmpty) note,
+  ].join(', ');
+
+  if (preview['before'] case final Map before) {
+    yield 'Before: ${details(before)}';
+  }
+  if (preview['after'] case final Map after) {
+    yield 'After: ${details(after)}';
+  } else if (details(preview) case final line when line.isNotEmpty) {
+    yield line;
+  }
 }
 
 const _addTools = {'add_expense', 'add_income', 'add_transfer'};
@@ -381,7 +171,19 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
     final deleted = live != null && live.receipt == null;
     final struck = deleted || action.status == 'undone';
     final confirmLabel = preview['confirm_label'] as String?;
-    final destructive = confirmLabel != null;
+    final destructive =
+        confirmLabel != null &&
+        action.toolName != 'mark_upcoming_paid' &&
+        action.toolName != 'skip_upcoming';
+    final result = _decode(action.resultJson);
+    final crossing = result['budget_warning'];
+    final outcome = switch (result['status']) {
+      'cancelled' => 'Cancelled',
+      'skipped' => 'Skipped',
+      'stopped' => 'Stopped',
+      'posted' => result['kind'] == 'income' ? 'Received' : 'Paid',
+      _ => null,
+    };
     final assumptions = _assumptionLines(preview).toList();
     final visibleReceipt = entryTool && !destructive
         ? live?.receipt ?? receipt
@@ -415,6 +217,7 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
       'pending' when receipt?.kind == 'transfer' => 'Transfer, needs your OK',
       'pending' => 'Needs your OK',
       _ when deleted => 'Deleted',
+      _ when completed && outcome != null => outcome,
       _ when completed && (!entryTool || action.toolName == 'edit_entry') =>
         'Done',
       'confirmed' => 'Confirmed',
@@ -456,7 +259,17 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
               'formatted': final String updated,
             })
               _muted('Opening balance: $old to $updated', colors),
+          if (crossing case {'message': final String message} when completed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(message, style: TextStyle(color: colors.warning)),
+            ),
           if (pending) ...[
+            if (action.toolName?.contains('upcoming') == true)
+              for (final line in _upcomingPreview(preview))
+                _muted(line, colors),
+            if (preview['old_limit'] case {'formatted': final String amount})
+              _muted('Previous limit $amount', colors),
             for (final line in assumptions) _muted(line, colors),
             if (preview['warning'] case final String warning)
               _muted(warning, colors),
@@ -466,6 +279,11 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
         ],
         actions: [
           if (pending) ...[
+            if (action.toolName?.contains('upcoming') == true)
+              for (final line in _upcomingPreview(preview))
+                _muted(line, colors),
+            if (preview['old_limit'] case {'formatted': final String amount})
+              _muted('Previous limit $amount', colors),
             _plain(
               'Cancel',
               colors,
@@ -621,8 +439,10 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
     final entryId = preview['entry_id'];
     final args = preview['arguments'];
     final rate = args is Map ? args['rate'] : null;
-    final saved = await context.push<int>(
-      entryId is int ? '/entry?edit=$entryId' : '/entry',
+    final saved = await context.push<BudgetSaveResult<int>>(
+      entryId is int
+          ? '/entry?edit=$entryId&budget_result=true'
+          : '/entry?budget_result=true',
       extra: EntryDraft(
         kind: receipt.kind,
         accountId: preview['account_id'] as int?,
@@ -636,7 +456,13 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
         rate: rate is String ? Decimal.tryParse(rate) : null,
       ),
     );
-    if (saved != null) await loop.confirmWithEntry(action.id, saved);
+    if (saved != null) {
+      await loop.confirmWithEntry(
+        action.id,
+        saved.value,
+        warning: saved.warning,
+      );
+    }
   }
 }
 

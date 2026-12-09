@@ -115,6 +115,8 @@ GoRouter buildRouter() => GoRouter(
         return EntryFormScreen(
           key: ValueKey((kind, edit)),
           editTransactionId: edit,
+          returnBudgetResult:
+              state.uri.queryParameters['budget_result'] == 'true',
           initial: draft is EntryDraft ? draft : null,
           initialKind: kind == 'income' || kind == 'transfer'
               ? kind!

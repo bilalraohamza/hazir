@@ -58,22 +58,8 @@ class BudgetLimitService {
 
   Future<void> _writeVersion(int categoryId, DateTime month, Money? limit) =>
       _db.transaction(() async {
+        await validateEdit(categoryId, month);
         final monthStart = _monthStart(month);
-        if (monthStart != _monthStart(_clock())) {
-          throw ArgumentError.value(month, 'month', 'Use the current month');
-        }
-        final category = await (_db.select(
-          _db.categories,
-        )..where((row) => row.id.equals(categoryId))).getSingleOrNull();
-        if (category == null ||
-            category.kind != 'expense' ||
-            category.archived) {
-          throw ArgumentError.value(
-            categoryId,
-            'categoryId',
-            'Use an active expense category',
-          );
-        }
         await _db
             .into(_db.budgetLimits)
             .insertOnConflictUpdate(
@@ -85,6 +71,24 @@ class BudgetLimitService {
               ),
             );
       });
+
+  Future<Category> validateEdit(int categoryId, DateTime month) async {
+    final monthStart = _monthStart(month);
+    if (monthStart != _monthStart(_clock())) {
+      throw ArgumentError.value(month, 'month', 'Use the current month');
+    }
+    final category = await (_db.select(
+      _db.categories,
+    )..where((row) => row.id.equals(categoryId))).getSingleOrNull();
+    if (category == null || category.kind != 'expense' || category.archived) {
+      throw ArgumentError.value(
+        categoryId,
+        'categoryId',
+        'Use an active expense category',
+      );
+    }
+    return category;
+  }
 
   Future<List<BudgetStatus>> status(DateTime month) =>
       _db.transaction(() async {

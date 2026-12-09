@@ -30,7 +30,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      8,
+      9,
     );
     final rows = await (db.select(
       db.categories,
@@ -90,7 +90,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      8,
+      9,
     );
     final migrated = await db
         .customSelect('SELECT * FROM chat_messages ORDER BY id')
@@ -174,7 +174,7 @@ void main() {
       (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
         'user_version',
       ),
-      8,
+      9,
     );
     for (final table in tables) {
       final rows = await db
@@ -220,7 +220,7 @@ void main() {
     final db = AppDatabase(NativeDatabase(file));
     addTearDown(db.close);
     final version = await db.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 8);
+    expect(version.read<int>('user_version'), 9);
     final messages = await db.select(db.chatMessages).get();
     expect(messages.map((row) => (row.id, row.text, row.turnId)), [
       (11, 'Original question', null),
@@ -269,7 +269,7 @@ void main() {
       final version = await upgraded
           .customSelect('PRAGMA user_version')
           .getSingle();
-      expect(version.read<int>('user_version'), 8);
+      expect(version.read<int>('user_version'), 9);
       final account = await upgraded.select(upgraded.accounts).getSingle();
       expect(account.toJson(), containsPair('name', 'Wallet'));
       expect(

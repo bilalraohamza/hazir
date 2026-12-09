@@ -26,6 +26,14 @@ class UpcomingOverview {
   final Map<int, Category> categories;
 }
 
+class UpcomingStopPreview {
+  const UpcomingStopPreview(this.schedule, this.tomorrow, this.futurePending);
+
+  final UpcomingSchedule schedule;
+  final String tomorrow;
+  final List<UpcomingOccurrence> futurePending;
+}
+
 class UpcomingService {
   UpcomingService(this._db, this._ledger, {DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
@@ -44,32 +52,31 @@ class UpcomingService {
     TransactionDraft draft, {
     UpcomingRepeat repeat = UpcomingRepeat.none,
   }) => _db.transaction(() async {
-    await _validateSchedule(draft);
+    await validateSchedule(draft);
     final start = _dayKey(_localDay(draft.at));
     return _db
         .into(_db.upcomingSchedules)
         .insert(_scheduleValues(draft, repeat, start));
   });
 
-  /// Preserve today and earlier dates, including any that were not generated yet.
+  /// Catch up the old rule and preserve its past dates. A pending one-time
+  /// obligation can instead move to a future date.
   Future<void> editSchedule(
     int id,
     TransactionDraft draft, {
     required UpcomingRepeat repeat,
   }) => _db.transaction(() async {
-    final old = await (_db.select(
-      _db.upcomingSchedules,
-    )..where((row) => row.id.equals(id))).getSingleOrNull();
-    if (old == null) {
+    final old = await _schedule(id);
+    if (old.repeat != UpcomingRepeat.none && old.nextDueDay == null) {
       throw const LedgerException(
-        'unknown_schedule',
-        'Choose an existing schedule.',
+        'schedule_stopped',
+        'This recurring schedule has stopped.',
       );
     }
     final today = _localDay(_clock());
     final todayKey = _dayKey(today);
     await _materialize(old, today);
-    await _validateSchedule(draft);
+    await validateSchedule(draft);
 
     final future =
         await (_db.select(_db.upcomingOccurrences)
@@ -81,7 +88,40 @@ class UpcomingService {
               ..orderBy([(row) => OrderingTerm.asc(row.dueDay)]))
             .get();
     final byDay = {for (final row in future) row.dueDay: row};
-    final recurrence = _Recurrence(_localDay(draft.at), repeat);
+    final newDate = _localDay(draft.at);
+    if (old.repeat == UpcomingRepeat.none &&
+        repeat == UpcomingRepeat.none &&
+        old.anchorDay.compareTo(todayKey) <= 0 &&
+        newDate.isAfter(today)) {
+      final pending =
+          await (_db.select(_db.upcomingOccurrences)..where(
+                (row) =>
+                    row.scheduleId.equals(id) &
+                    row.dueDay.equals(old.anchorDay) &
+                    row.status.equals('pending'),
+              ))
+              .getSingleOrNull();
+      if (pending != null) {
+        final day = _dayKey(newDate);
+        if (byDay.containsKey(day)) {
+          throw const LedgerException(
+            'schedule_date_taken',
+            'This schedule already has an item on that date. Choose another date.',
+          );
+        }
+        await _updatePending(
+          pending,
+          _occurrenceValues(id, day, draft, revision: pending.revision + 1),
+        );
+        // The moved row already represents the schedule's only future date.
+        await (_db.update(_db.upcomingSchedules)
+              ..where((row) => row.id.equals(id)))
+            .write(_scheduleValues(draft, repeat, null));
+        return;
+      }
+    }
+
+    final recurrence = _Recurrence(newDate, repeat);
     final tomorrow = today.add(const Duration(days: 1));
     final horizon = future.isEmpty ? today : _storedDay(future.last.dueDay);
     final (days, next) = recurrence.through(
@@ -161,7 +201,7 @@ class UpcomingService {
   Stream<UpcomingOverview> watchOverview(DateTime through) {
     return _db
         .customSelect(
-          'SELECT 1',
+          'SELECT 1 AS upcoming_overview_update',
           readsFrom: {
             _db.upcomingSchedules,
             _db.upcomingOccurrences,
@@ -242,7 +282,7 @@ class UpcomingService {
       note: note,
       at: DateTime.parse(existing.dueDay),
     );
-    await _validateSchedule(replacement);
+    await validateSchedule(replacement);
     return _updatePending(
       existing,
       _occurrenceValues(
@@ -298,6 +338,99 @@ class UpcomingService {
         );
       });
 
+  Future<UpcomingSchedule?> schedule(int id) => (_db.select(
+    _db.upcomingSchedules,
+  )..where((row) => row.id.equals(id))).getSingleOrNull();
+
+  Future<UpcomingSchedule> _schedule(int id) async =>
+      await schedule(id) ??
+      (throw const LedgerException(
+        'unknown_schedule',
+        'Choose an existing schedule.',
+      ));
+
+  /// Also handles a one-time date outside the normal materialization window.
+  Future<UpcomingOccurrence> cancelOneTime(int id) => _db.transaction(() async {
+    final rule = await _schedule(id);
+    if (rule.repeat != UpcomingRepeat.none) {
+      throw const LedgerException(
+        'recurring_schedule',
+        'Choose one occurrence or stop the recurring schedule.',
+      );
+    }
+    if (rule.nextDueDay case final day?) {
+      await _materialize(rule, _storedDay(day));
+    }
+    final item = (await occurrences(scheduleId: id)).firstWhere(
+      (row) => row.dueDay == rule.anchorDay,
+      orElse: () => throw _stale,
+    );
+    return cancelOccurrence(item.id, expectedRevision: item.revision);
+  });
+
+  Future<UpcomingOccurrence> cancelOccurrence(
+    int id, {
+    required int expectedRevision,
+  }) => _db.transaction(() async {
+    final item = await _occurrence(id);
+    if (item.status != 'pending') return item;
+    _checkRevision(item, expectedRevision);
+    return _updatePending(
+      item,
+      const UpcomingOccurrencesCompanion(status: Value('cancelled')),
+    );
+  });
+
+  Future<UpcomingStopPreview> previewStop(int id) => _db.transaction(() async {
+    final rule = await _schedule(id);
+    if (rule.repeat == UpcomingRepeat.none || rule.nextDueDay == null) {
+      throw const LedgerException(
+        'schedule_inactive',
+        'Choose an active recurring schedule.',
+      );
+    }
+    final tomorrow = _dayKey(_localDay(_clock()).add(const Duration(days: 1)));
+    return UpcomingStopPreview(rule, tomorrow, [
+      for (final row in await occurrences(scheduleId: id))
+        if (row.status == 'pending' && row.dueDay.compareTo(tomorrow) >= 0) row,
+    ]);
+  });
+
+  /// The approved date and affected rows must still match before stopping.
+  Future<int> stopSchedule(UpcomingStopPreview approved) =>
+      _db.transaction(() async {
+        final fresh = await previewStop(approved.schedule.id);
+        if (fresh.schedule != approved.schedule ||
+            fresh.tomorrow != approved.tomorrow ||
+            fresh.futurePending.length != approved.futurePending.length ||
+            fresh.futurePending.indexed.any(
+              (row) => row.$2 != approved.futurePending[row.$1],
+            )) {
+          throw const LedgerException(
+            'changed',
+            'This schedule changed. Review the current dates.',
+          );
+        }
+        final through = _storedDay(fresh.tomorrow)
+            .subtract(const Duration(days: 1));
+        await _materialize(fresh.schedule, through);
+        await _db.batch((batch) {
+          for (final row in fresh.futurePending) {
+            batch.update(
+              _db.upcomingOccurrences,
+              const UpcomingOccurrencesCompanion(status: Value('cancelled')),
+              where: (item) => item.id.equals(row.id),
+            );
+          }
+          batch.update(
+            _db.upcomingSchedules,
+            const UpcomingSchedulesCompanion(nextDueDay: Value(null)),
+            where: (rule) => rule.id.equals(fresh.schedule.id),
+          );
+        });
+        return fresh.futurePending.length;
+      });
+
   Future<void> _materialize(UpcomingSchedule schedule, DateTime through) async {
     final cursor = schedule.nextDueDay;
     if (cursor == null || cursor.compareTo(_dayKey(through)) > 0) return;
@@ -324,7 +457,7 @@ class UpcomingService {
     });
   }
 
-  Future<void> _validateSchedule(TransactionDraft draft) async {
+  Future<void> validateSchedule(TransactionDraft draft) async {
     if (draft.kind != 'expense' && draft.kind != 'income') {
       throw const LedgerException(
         'invalid_upcoming_kind',

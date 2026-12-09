@@ -150,7 +150,7 @@ class UpcomingOccurrences extends Table {
     'CHECK (revision >= 0)',
     "CHECK ((status = 'posted' AND transaction_id IS NOT NULL AND "
         'posted_amount_minor IS NOT NULL AND posted_amount_minor > 0 AND posted_at IS NOT NULL) OR '
-        "(status IN ('pending', 'skipped') AND transaction_id IS NULL AND "
+        "(status IN ('pending', 'skipped', 'cancelled') AND transaction_id IS NULL AND "
         'posted_amount_minor IS NULL AND posted_at IS NULL))',
   ];
 }

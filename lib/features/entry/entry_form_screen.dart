@@ -1,10 +1,9 @@
-import 'package:drift/drift.dart' show Variable;
 import 'package:intl/intl.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../budgets/budget_warning_feedback.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/brass_toggle.dart';
-import '../../ui/widgets/category_icons.dart';
 import '../../ui/widgets/money_input.dart';
 import '../../ui/widgets/deletion_feedback.dart';
 
@@ -20,7 +19,7 @@ import '../../core/money/money.dart';
 import '../../data/db/app_database.dart';
 import '../../ui/theme/app_colors.dart';
 import '../ledger/ledger_errors.dart';
-import '../categories/category_edit_sheet.dart';
+import '../categories/entry_category_picker.dart';
 import '../ledger/ledger_service.dart';
 
 class EntryDraft {
@@ -74,12 +73,14 @@ class EntryFormScreen extends ConsumerStatefulWidget {
     this.initialDate,
     this.initial,
     this.settlement,
+    this.returnBudgetResult = false,
   }) : assert(settlement == null || editTransactionId == null);
   final String initialKind;
   final int? editTransactionId;
   final DateTime? initialDate;
   final EntryDraft? initial;
   final EntrySettlement? settlement;
+  final bool returnBudgetResult;
   @override
   ConsumerState<EntryFormScreen> createState() => _EntryFormState();
 }
@@ -93,7 +94,7 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
   late String kind;
   List<Account> accounts = [];
   List<Category> categories = [];
-  final usage = <int, int>{};
+  Map<int, int> usage = const {};
   late Future<Decimal?> quote;
   (String, String, DateTime)? quoteKey;
   final rateFocus = FocusNode();
@@ -138,20 +139,8 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
       db.categories,
     )..where((c) => c.archived.equals(false))).get();
     if (!mounted) return;
-    final now = DateTime.now();
-    final counts = await db
-        .customSelect(
-          'SELECT category_id, COUNT(*) AS uses FROM transactions WHERE category_id IS NOT NULL AND occurred_at BETWEEN ? AND ? GROUP BY category_id',
-          variables: [
-            Variable.withDateTime(now.subtract(const Duration(days: 90))),
-            Variable.withDateTime(now),
-          ],
-        )
-        .get();
+    usage = await loadEntryCategoryUsage(db, DateTime.now());
     if (!mounted) return;
-    for (final row in counts) {
-      usage[row.read<int>('category_id')] = row.read<int>('uses');
-    }
     source = accounts.firstOrNull?.id;
     destination = accounts.where((a) => a.id != source).firstOrNull?.id;
     category = choices.firstOrNull?.id;
@@ -268,7 +257,7 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
     errors.clear();
     action();
   });
-  void finish([int? savedId]) {
+  void finish([Object? savedId]) {
     if (Navigator.of(context).canPop()) {
       if (savedId != null &&
           ModalRoute.of(context)?.settings is Page &&
@@ -288,20 +277,20 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
       errors.clear();
       busy = true;
     });
+    final saves = ref.read(budgetSaveServiceProvider);
     String field = 'Account';
     try {
       if (widget.settlement case final settlement?) {
         final occurrence = settlement.occurrence;
         field = 'Amount';
         final value = Money.parse(amount.text, occurrence.currency);
-        final resolved = await ref
-            .read(upcomingServiceProvider)
-            .settle(
-              occurrence.id,
-              expectedRevision: occurrence.revision,
-              amount: value,
-              at: date,
-            );
+        final resolved = await saves.settle(
+          ref.read(upcomingServiceProvider),
+          occurrence.id,
+          expectedRevision: occurrence.revision,
+          amount: value,
+          at: date,
+        );
         if (mounted) Navigator.of(context).pop(resolved);
         return;
       }
@@ -341,31 +330,43 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         field = 'To account';
         throw const FormatException('Choose a destination account.');
       }
-      final int savedId;
-      if (widget.editTransactionId case final id?) {
-        await ledger.replaceTransaction(id, draft);
-        savedId = id;
-      } else if (transfer) {
-        savedId = await ledger.addTransfer(
-          fromAccountId: a.id,
-          toAccountId: destination!,
-          amount: value,
-          received: incoming,
-          customRate: customRate,
-          note: draft.note,
-          at: date,
-        );
-      } else {
-        final add = kind == 'income' ? ledger.addIncome : ledger.addExpense;
-        savedId = await add(
-          accountId: a.id,
-          amount: value,
-          categoryId: category!,
-          note: draft.note,
-          at: date,
-        );
+      final saved = await saves.save(draft, () async {
+        final int savedId;
+        if (widget.editTransactionId case final id?) {
+          await ledger.replaceTransaction(id, draft);
+          savedId = id;
+        } else if (transfer) {
+          savedId = await ledger.addTransfer(
+            fromAccountId: a.id,
+            toAccountId: destination!,
+            amount: value,
+            received: incoming,
+            customRate: customRate,
+            note: draft.note,
+            at: date,
+          );
+        } else {
+          final add = kind == 'income' ? ledger.addIncome : ledger.addExpense;
+          savedId = await add(
+            accountId: a.id,
+            amount: value,
+            categoryId: category!,
+            note: draft.note,
+            at: date,
+          );
+        }
+        return savedId;
+      });
+      if (mounted) {
+        if (widget.returnBudgetResult) {
+          finish(saved);
+        } else {
+          if (saved.warning case final warning?) {
+            showBudgetCrossing(context, warning);
+          }
+          finish(saved.value);
+        }
       }
-      if (mounted) finish(savedId);
     } on LedgerException catch (e) {
       field = switch (e.code) {
         'non_positive_amount' || 'currency_mismatch' => 'Amount',
@@ -491,53 +492,6 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
   InputDecoration plain(String hint) =>
       InputDecoration.collapsed(hintText: hint, hintStyle: muted);
 
-  Future<int?> choose(
-    String title,
-    Map<int, String> items,
-    int? selected, {
-    bool allowNewCategory = false,
-  }) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    return showModalBottomSheet<int>(
-      context: context,
-      backgroundColor: colors.surface,
-      barrierColor: colors.onBrass.withValues(alpha: .5),
-      useSafeArea: true,
-      builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(title, style: valueStyle),
-            ),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final e in items.entries)
-                    ListTile(
-                      title: Text(e.value, style: valueStyle),
-                      trailing: selected == e.key
-                          ? icon(PhosphorIconsDuotone.check, colors.ink)
-                          : null,
-                      onTap: () => Navigator.pop(sheet, e.key),
-                    ),
-                  if (allowNewCategory)
-                    ListTile(
-                      leading: icon(PhosphorIconsRegular.plus, colors.muted),
-                      title: const Text('New category'),
-                      onTap: () => Navigator.pop(sheet, 0),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget row(String label, Widget value, {VoidCallback? tap}) => InkWell(
     onTap: tap,
     child: Container(
@@ -573,7 +527,7 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         style: valueStyle,
       ),
       tap: () async {
-        final id = await choose(label, {
+        final id = await showEntryChoiceSheet(context, label, {
           for (final a in accounts) a.id: '${a.name}, ${a.currency}',
         }, current?.id);
         if (id != null && mounted) {
@@ -636,132 +590,6 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
                   cursorHeight: 52,
                   style: style,
                   onChanged: (_) => change(syncConversion),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> createCategory() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final db = ref.read(databaseProvider);
-    final id = await CategoryEditSheet.show(context, kind: kind);
-    if (id == null || !mounted) return;
-    final fresh = await (db.select(
-      db.categories,
-    )..where((row) => row.archived.equals(false))).get();
-    if (!mounted) return;
-    change(() {
-      categories = fresh;
-      category = id;
-    });
-  }
-
-  Future<void> moreCategories() async {
-    final id = await choose(
-      'Categories',
-      {for (final c in choices) c.id: c.name},
-      category,
-      allowNewCategory: true,
-    );
-    if (!mounted || id == null) return;
-    if (id == 0) {
-      await createCategory();
-    } else {
-      change(() => category = id);
-    }
-  }
-
-  Widget grid() {
-    final sorted = choices.toList()
-      ..sort((a, b) {
-        final cmp = (usage[b.id] ?? 0).compareTo(usage[a.id] ?? 0);
-        return cmp == 0 ? a.id.compareTo(b.id) : cmp;
-      });
-    final needsMore = sorted.length > 8;
-    final visible = needsMore ? sorted.take(7).toList() : sorted;
-    final selected = choices.where((c) => c.id == category).firstOrNull;
-    if (selected != null && !visible.contains(selected)) visible[6] = selected;
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 4,
-      mainAxisSpacing: 6,
-      crossAxisSpacing: 6,
-      mainAxisExtent: 72,
-      children: [
-        for (final c in visible)
-          tile(
-            c.name,
-            categoryIcon(c.iconKey),
-            c.id == category,
-            () => change(() => category = c.id),
-          ),
-        if (needsMore)
-          tile('More', PhosphorIconsDuotone.dotsThree, false, moreCategories)
-        else if (visible.length < 8)
-          tile(
-            'New',
-            PhosphorIconsRegular.plus,
-            false,
-            createCategory,
-            dashed: true,
-          ),
-      ],
-    );
-  }
-
-  Widget tile(
-    String label,
-    IconData glyph,
-    bool active,
-    VoidCallback tap, {
-    bool dashed = false,
-  }) {
-    final ink = dashed
-        ? colors.muted
-        : active
-        ? colors.onBrass
-        : colors.ink;
-    return CustomPaint(
-      foregroundPainter: dashed ? _DashedTileBorder(colors.muted) : null,
-      child: Material(
-        color: dashed
-            ? colors.ground
-            : active
-            ? colors.brass
-            : colors.surface,
-        shape: RoundedRectangleBorder(
-          side: dashed
-              ? BorderSide.none
-              : BorderSide(
-                  color: active ? colors.brass : colors.rule,
-                  width: .7,
-                ),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: tap,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              icon(glyph, ink),
-              const SizedBox(height: 3),
-              Flexible(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall!
-                        .copyWith(color: ink),
-                  ),
                 ),
               ),
             ],
@@ -978,7 +806,18 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
                             ],
                             if (!transfer) ...[
                               const SizedBox(height: 12),
-                              grid(),
+                              EntryCategoryPicker(
+                                kind: kind,
+                                categories: categories,
+                                usage: usage,
+                                selected: category,
+                                enabled: !busy,
+                                onSelected: (id) => change(() => category = id),
+                                onCreated: (created) => change(() {
+                                  categories.add(created);
+                                  category = created.id;
+                                }),
+                              ),
                               error('Category'),
                             ],
                             if (cross) ...[const SizedBox(height: 12), card()],
@@ -1058,35 +897,4 @@ class _AmountController extends TextEditingController {
       ],
     );
   }
-}
-
-class _DashedTileBorder extends CustomPainter {
-  const _DashedTileBorder(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(
-          (Offset.zero & size).deflate(.5),
-          const Radius.circular(10),
-        ),
-      );
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = .7;
-    final outline = path.computeMetrics().single;
-    for (double start = 0; start < outline.length; start += 6) {
-      canvas.drawPath(
-        outline.extractPath(start, (start + 3).clamp(0, outline.length)),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedTileBorder oldDelegate) =>
-      color != oldDelegate.color;
 }

@@ -12,12 +12,15 @@ import '../features/agent/llm/openai_compatible_client.dart';
 import '../features/agent/policy/save_policy.dart';
 import '../features/agent/settings/agent_settings.dart';
 import '../features/agent/tools/account_tools.dart';
+import '../features/agent/tools/budget_tools.dart';
+import '../features/agent/tools/upcoming_tools.dart';
 import '../features/agent/tools/category_tools.dart';
 import '../features/agent/tools/entry_tools.dart';
 import '../features/agent/tools/read_tools.dart';
 import '../features/agent/tools/settings_tools.dart';
 import '../features/agent/tools/tool_registry.dart';
 import '../features/budgets/budget_limit_service.dart';
+import '../features/budgets/budget_save_service.dart';
 import '../features/budgets/budget_warning_levels.dart';
 import '../features/categories/category_service.dart';
 import '../features/fx/fx_service.dart';
@@ -112,11 +115,6 @@ final affordabilityServiceProvider = Provider<AffordabilityService>(
   ),
 );
 
-final affordabilitySummaryProvider =
-    StreamProvider.autoDispose<AffordabilitySummary>(
-      (ref) => ref.watch(affordabilityServiceProvider).watch(),
-    );
-
 final upcomingOverviewProvider = StreamProvider.autoDispose
     .family<UpcomingOverview, DateTime>((ref, through) {
       return ref.watch(upcomingServiceProvider).watchOverview(through);
@@ -127,6 +125,15 @@ final budgetLimitServiceProvider = Provider<BudgetLimitService>(
     ref.watch(databaseProvider),
     ref.watch(ledgerServiceProvider),
     ref.watch(fxServiceProvider),
+    clock: ref.watch(upcomingClockProvider),
+  ),
+);
+
+final budgetSaveServiceProvider = Provider<BudgetSaveService>(
+  (ref) => BudgetSaveService(
+    ref.watch(databaseProvider),
+    ref.watch(budgetLimitServiceProvider),
+    clock: ref.watch(upcomingClockProvider),
   ),
 );
 
@@ -177,7 +184,29 @@ final toolRegistryProvider = Provider<ToolRegistry>((ref) {
     fx,
     affordability: ref.watch(affordabilityServiceProvider),
   );
-  registerEntryTools(registry, db, ledger, fx, settings);
+  final budgetSaves = ref.watch(budgetSaveServiceProvider);
+  final clock = ref.watch(upcomingClockProvider);
+  registerEntryTools(
+    registry,
+    db,
+    ledger,
+    fx,
+    settings,
+    budgetSaves: budgetSaves,
+  );
+  registerBudgetTools(
+    registry,
+    db,
+    ref.watch(budgetLimitServiceProvider),
+    clock: clock,
+  );
+  registerUpcomingTools(
+    registry,
+    db,
+    ref.watch(upcomingServiceProvider),
+    budgetSaves,
+    clock: clock,
+  );
   registerAccountTools(registry, db);
   registerCategoryTools(registry, db);
   registerSettingsTools(registry, db, settings);

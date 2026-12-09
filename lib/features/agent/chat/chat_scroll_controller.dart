@@ -6,27 +6,35 @@ import 'package:material_ui/material_ui.dart';
 import 'chat_cards.dart';
 
 class ChatHistoryList extends ListView {
-  const ChatHistoryList({
+  ChatHistoryList({
     super.key,
     required ChatScrollController controller,
+    required this.composerInset,
     required super.childrenDelegate,
   }) : _controller = controller,
        super.custom(
          controller: controller,
          reverse: true,
-         padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+         padding: EdgeInsets.fromLTRB(18, 16, 18, 12 + composerInset),
        );
 
   final ChatScrollController _controller;
+  final double composerInset;
 
   @override
-  Widget buildChildLayout(BuildContext context) =>
-      _ChatHistorySliver(delegate: childrenDelegate, controller: _controller);
+  Widget buildChildLayout(BuildContext context) {
+    _controller._composerInset = composerInset;
+    return _ChatHistorySliver(
+      delegate: childrenDelegate,
+      controller: _controller,
+    );
+  }
 }
 
 /// Keeps an existing card in place as other parts of the chat turn change size.
 class ChatScrollController extends ScrollController {
   ({RenderBox box, double distance, double viewportHeight})? _anchor;
+  double _composerInset = 0;
 
   void holdReadingPosition(BuildContext? listContext, Set<int> changingIds) {
     if (listContext is! Element || !hasClients) return;
@@ -86,6 +94,7 @@ class ChatScrollController extends ScrollController {
     physics: physics,
     context: context,
     oldPosition: oldPosition,
+    composerInset: () => _composerInset,
   );
 }
 
@@ -159,8 +168,11 @@ class _ChatScrollPosition extends ScrollPositionWithSingleContext {
     required super.physics,
     required super.context,
     super.oldPosition,
+    required this.composerInset,
   });
 
+  final double Function() composerInset;
+  double? _previousComposerInset;
   double _reservedMin = 0;
 
   void reserveSpaceFor(double target) {
@@ -169,6 +181,19 @@ class _ChatScrollPosition extends ScrollPositionWithSingleContext {
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final inset = composerInset();
+    final insetChange = inset - (_previousComposerInset ?? inset);
+    _previousComposerInset = inset;
+    // In the reversed list, an equal offset change cancels the change in
+    // bottom padding while reading older messages. At the latest end the
+    // padding can grow so the last card always clears the composer.
+    if (hasPixels && pixels > 0 && insetChange.abs() >= .01) {
+      final updated = (pixels + insetChange).clamp(0.0, maxScrollExtent);
+      if ((updated - pixels).abs() >= .01) {
+        correctPixels(updated);
+        return false;
+      }
+    }
     // At the latest end there is no offset to spend on a shrinking card.
     // Keep the corresponding space until scrolling or new content uses it.
     _reservedMin = math.max(_reservedMin, math.min(0, pixels));

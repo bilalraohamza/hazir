@@ -10,6 +10,7 @@ import '../../ui/theme/app_colors.dart';
 import '../../ui/widgets/brass_toggle.dart';
 import '../../ui/widgets/money_input.dart';
 import '../../ui/widgets/page_header.dart';
+import '../categories/entry_category_picker.dart';
 import '../ledger/ledger_errors.dart';
 import '../ledger/ledger_service.dart';
 import 'upcoming_service.dart';
@@ -56,6 +57,10 @@ class _UpcomingEditorState extends ConsumerState<UpcomingEditor> {
   late final categories = widget.overview.categories.values
       .where((category) => !category.archived)
       .toList();
+  late final _categoryUsage = loadEntryCategoryUsage(
+    ref.read(databaseProvider),
+    DateTime.now(),
+  );
   final amount = TextEditingController();
   final note = TextEditingController();
   late String kind;
@@ -335,12 +340,34 @@ class _UpcomingEditorState extends ConsumerState<UpcomingEditor> {
                         id: 'account',
                       ),
                       Divider(height: .7, color: colors.rule),
-                      _picker(
-                        'Category',
-                        category?.name ?? 'Choose category',
-                        _pickCategory,
-                        id: 'category',
-                      ),
+                      if (item == null && widget.schedule == null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: FutureBuilder<Map<int, int>>(
+                            future: _categoryUsage,
+                            builder: (context, snapshot) => EntryCategoryPicker(
+                              kind: kind,
+                              categories: categories,
+                              usage: snapshot.data ?? const {},
+                              selected: categoryId,
+                              enabled: !saving,
+                              onSelected: (value) => setState(() {
+                                categoryId = value;
+                              }),
+                              onCreated: (value) => setState(() {
+                                categories.add(value);
+                                categoryId = value.id;
+                              }),
+                            ),
+                          ),
+                        )
+                      else
+                        _picker(
+                          'Category',
+                          category?.name ?? 'Choose category',
+                          _pickCategory,
+                          id: 'category',
+                        ),
                       Divider(height: .7, color: colors.rule),
                       ListTile(
                         contentPadding: EdgeInsets.zero,

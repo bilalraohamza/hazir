@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../../budgets/budget_save_service.dart';
 import '../../../core/money/money.dart';
 import '../../ledger/deletion_service.dart';
 import '../chat/chat_repository.dart';
@@ -265,6 +266,7 @@ class AgentLoop {
         return validation;
       }
       final preview = (validation as ToolOk).data;
+      if (preview['already_resolved'] == true) return validation;
       final previous = await _findDuplicate(user.id, tool.name, preview);
       if (previous != null && dryRun == null) return previous;
 
@@ -427,7 +429,14 @@ class AgentLoop {
               'invalid_arguments',
               'The action arguments are unavailable.',
             );
-      if (fresh is ToolOk) {
+      if (fresh is ToolOk && fresh.data['already_resolved'] == true) {
+        await _chat.setActionStatus(
+          actionId,
+          'confirmed',
+          transactionId: _transactionId(fresh),
+          resultJson: jsonEncode(fresh.toJson()),
+        );
+      } else if (fresh is ToolOk) {
         await _chat.setActionStatus(
           actionId,
           'failed',
@@ -452,30 +461,36 @@ class AgentLoop {
         resultJson: jsonEncode({'code': error.code, 'message': error.message}),
       );
 
-  Future<void> confirmWithEntry(int actionId, int transactionId) =>
-      _whileIdle(() async {
-        await _chat.transaction(() async {
-          final action = await _chat.action(actionId);
-          if (action == null ||
-              action.kind != 'proposed' ||
-              action.status != 'pending') {
-            return;
-          }
-          if (action.toolName == 'edit_entry') {
-            if (_storedMap(action.argumentsJson)['entry_id'] != transactionId) {
-              return;
-            }
-          } else if (!_newEntryTools.contains(action.toolName)) {
-            return;
-          }
-          await _chat.setActionStatus(
-            actionId,
-            'confirmed',
-            transactionId: transactionId,
-            resultJson: jsonEncode({'transaction_id': transactionId}),
-          );
-        });
-      });
+  Future<void> confirmWithEntry(
+    int actionId,
+    int transactionId, {
+    BudgetCrossing? warning,
+  }) => _whileIdle(() async {
+    await _chat.transaction(() async {
+      final action = await _chat.action(actionId);
+      if (action == null ||
+          action.kind != 'proposed' ||
+          action.status != 'pending') {
+        return;
+      }
+      if (action.toolName == 'edit_entry') {
+        if (_storedMap(action.argumentsJson)['entry_id'] != transactionId) {
+          return;
+        }
+      } else if (!_newEntryTools.contains(action.toolName)) {
+        return;
+      }
+      await _chat.setActionStatus(
+        actionId,
+        'confirmed',
+        transactionId: transactionId,
+        resultJson: jsonEncode({
+          'transaction_id': transactionId,
+          if (warning != null) 'budget_warning': warning.toJson(),
+        }),
+      );
+    });
+  });
 
   Future<void> cancel(int actionId) => _whileIdle(() async {
     await _chat.transaction(() async {
