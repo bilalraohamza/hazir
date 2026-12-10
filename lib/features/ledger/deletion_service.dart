@@ -22,11 +22,17 @@ class DeletionReceipt {
   }
 }
 
+typedef UpcomingAccountLinks = ({
+  List<UpcomingSchedule> schedules,
+  List<UpcomingOccurrence> pending,
+});
+
 typedef AccountDeletionDetails = ({
   Account account,
   int entryCount,
   int transferCount,
   List<String> counterpartNames,
+  UpcomingAccountLinks upcoming,
 });
 
 typedef CategoryDeletionDetails = ({
@@ -36,9 +42,40 @@ typedef CategoryDeletionDetails = ({
   bool hasBudgetHistory,
 });
 
+extension UpcomingAccountLinkState on UpcomingAccountLinks {
+  bool get hasItems => schedules.isNotEmpty || pending.isNotEmpty;
+}
+
+String accountDeletionBlockedMessage(String name) =>
+    'Deletion blocked. $name is used by upcoming items. Your account and entries are intact.';
+
 class DeletionService {
   DeletionService(this._db);
   final AppDatabase _db;
+
+  Future<UpcomingAccountLinks> upcomingAccountLinks(int id) => _db.transaction(
+    () async => (
+      schedules:
+          await (_db.select(_db.upcomingSchedules)
+                ..where(
+                  (row) =>
+                      row.accountId.equals(id) & row.nextDueDay.isNotNull(),
+                )
+                ..orderBy([(row) => OrderingTerm.asc(row.id)]))
+              .get(),
+      pending:
+          await (_db.select(_db.upcomingOccurrences)
+                ..where(
+                  (row) =>
+                      row.accountId.equals(id) & row.status.equals('pending'),
+                )
+                ..orderBy([
+                  (row) => OrderingTerm.asc(row.dueDay),
+                  (row) => OrderingTerm.asc(row.id),
+                ]))
+              .get(),
+    ),
+  );
 
   Future<AccountDeletionDetails> accountDeletionDetails(int id) =>
       _db.transaction(() async {
@@ -63,6 +100,7 @@ class DeletionService {
           entryCount: entries.length,
           transferCount: transfers.length,
           counterpartNames: names,
+          upcoming: await upcomingAccountLinks(id),
         );
       });
 
@@ -139,7 +177,12 @@ class DeletionService {
 
   Future<DeletionReceipt> deleteAccount(int id) => _db.transaction(() async {
     final account = await _account(id);
-    await _checkUpcomingReferences(id, category: false);
+    if ((await upcomingAccountLinks(id)).hasItems) {
+      throw LedgerException(
+        'upcoming_reference',
+        accountDeletionBlockedMessage(account.name),
+      );
+    }
     final transactions =
         await (_db.select(_db.transactions)..where(
               (row) => row.accountId.equals(id) | row.toAccountId.equals(id),
@@ -190,7 +233,7 @@ class DeletionService {
     int? moveToCategoryId,
   }) => _db.transaction(() async {
     final category = await _category(id);
-    await _checkUpcomingReferences(id, category: true);
+    await _checkCategoryUpcomingReferences(id);
     final idColumn = _db.transactions.id;
     final query = _db.selectOnly(_db.transactions)
       ..addColumns([idColumn])
@@ -227,28 +270,23 @@ class DeletionService {
     );
   });
 
-  Future<void> _checkUpcomingReferences(
-    int id, {
-    required bool category,
-  }) async {
-    final reference = category ? 'category_id' : 'account_id';
+  Future<void> _checkCategoryUpcomingReferences(int id) async {
     final row = await _db
         .customSelect(
           """
       SELECT EXISTS (
-        SELECT 1 FROM upcoming_schedules WHERE $reference = ? AND next_due_day IS NOT NULL
+        SELECT 1 FROM upcoming_schedules WHERE category_id = ? AND next_due_day IS NOT NULL
       ) OR EXISTS (
-        SELECT 1 FROM upcoming_occurrences WHERE $reference = ? AND status = 'pending'
+        SELECT 1 FROM upcoming_occurrences WHERE category_id = ? AND status = 'pending'
       ) AS in_use
       """,
           variables: [Variable.withInt(id), Variable.withInt(id)],
         )
         .getSingle();
     if (row.read<int>('in_use') == 0) return;
-    final target = category ? 'category' : 'account';
     throw LedgerException(
       'upcoming_reference',
-      'Reassign active schedules and reassign or resolve pending items in Upcoming before deleting this $target.',
+      'Reassign active schedules and reassign or resolve pending items in Upcoming before deleting this category.',
     );
   }
 

@@ -1116,6 +1116,292 @@ void main() {
     expect(find.text('Edit'), findsNothing);
   });
 
+  testWidgets(
+    'new Upcoming blocker replaces the open Alipay deletion proposal',
+    (tester) async {
+      await open(tester, [
+        () => tool('add_expense', {
+          ...expense('28').toolCalls.single.arguments,
+          'account_id': 2,
+        }),
+        () => reply,
+        () => tool('delete_account', {'account_id': 2}),
+        () => reply,
+      ], fixedClock: true);
+      await submit(tester, 'Lunch from Alipay');
+      await tester.pumpAndSettle();
+      await submit(tester, 'Delete Alipay');
+      await tester.pumpAndSettle();
+      final button = find.text('Delete account and 1 entry');
+      expect(button, findsOneWidget);
+      final scope = ProviderScope.containerOf(tester.element(button));
+      await scope
+          .read(upcomingServiceProvider)
+          .createSchedule(
+            TransactionDraft(
+              kind: 'expense',
+              accountId: 2,
+              categoryId: food.id,
+              amount: const Money(5000, 'CNY'),
+              at: fixture.now,
+            ),
+          );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Deletion blocked. Alipay is used by upcoming items. Your account and entries are intact.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Move Upcoming'), findsOneWidget);
+      expect(find.text('Review items'), findsOneWidget);
+      expect(find.text('Archive account'), findsOneWidget);
+      expect((await entries()).single.accountId, 2);
+      expect(
+        (await fixture.db.select(fixture.db.accounts).get()).any(
+          (a) => a.id == 2,
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  for (final (request, toolName, opensPreview) in [
+    ('Delete Alipay. I use WeChat for groceries.', 'delete_account', false),
+    (
+      'Move Upcoming from Alipay to my WeChat account.',
+      'move_upcoming_account_links',
+      true,
+    ),
+  ]) {
+    testWidgets('Upcoming destination intent: $request', (tester) async {
+      final alipay = (await fixture.db.select(fixture.db.accounts).get())
+          .singleWhere((account) => account.name == 'Alipay');
+      await open(tester, [
+        () => tool(toolName, {
+          'account_id': alipay.id,
+          'to_account_id': wechat.id,
+        }),
+        () => reply,
+      ], fixedClock: true);
+      final scope = providers(tester);
+      final upcoming = scope.read(upcomingServiceProvider);
+      final firstDue = fixture.now.subtract(const Duration(days: 7));
+      await upcoming.createSchedule(
+        TransactionDraft(
+          kind: 'expense',
+          accountId: alipay.id,
+          categoryId: food.id,
+          amount: const Money(5000, 'CNY'),
+          at: firstDue,
+          note: 'Internet bill',
+        ),
+        repeat: UpcomingRepeat.weekly,
+      );
+      await upcoming.materializeThrough(firstDue);
+      await scope
+          .read(ledgerServiceProvider)
+          .addExpense(
+            accountId: alipay.id,
+            categoryId: food.id,
+            amount: const Money(2800, 'CNY'),
+            at: fixture.now,
+          );
+      final schedulesBefore = await fixture.db
+          .select(fixture.db.upcomingSchedules)
+          .get();
+      final occurrencesBefore = await upcoming.occurrences();
+      final entriesBefore = await entries();
+      expect(occurrencesBefore, hasLength(1));
+
+      await submit(tester, request);
+      await tester.pumpAndSettle();
+
+      if (opensPreview) {
+        expect(
+          find.text('Move Upcoming from Alipay to WeChat'),
+          findsOneWidget,
+        );
+        expect(find.text('Confirm move'), findsOneWidget);
+        expect((await latest()).actions.single.status, 'pending');
+      } else {
+        expect(
+          find.text(
+            'Deletion blocked. Alipay is used by upcoming items. Your account and entries are intact.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Move Upcoming'), findsOneWidget);
+        expect(find.text('Confirm move'), findsNothing);
+      }
+      expect(find.text('Delete account and 1 entry'), findsNothing);
+      expect(
+        await fixture.db.select(fixture.db.upcomingSchedules).get(),
+        schedulesBefore,
+      );
+      expect(await upcoming.occurrences(), occurrencesBefore);
+      expect(await entries(), entriesBefore);
+    });
+  }
+
+  for (final destination in [
+    'from picker',
+    'to named destination',
+    'named in a follow-up',
+  ]) {
+    final named = destination == 'to named destination';
+    final followup = destination == 'named in a follow-up';
+    testWidgets(
+      'moves linked Upcoming $destination and reviews deletion separately',
+      (tester) async {
+        await open(tester, [
+          () => tool('add_expense', {
+            ...expense('28').toolCalls.single.arguments,
+            'account_id': 2,
+          }),
+          () => reply,
+          () => tool('delete_account', {
+            'account_id': 2,
+            if (named) 'to_account_id': 1,
+          }),
+          if (followup)
+            () => tool('move_upcoming_account_links', {
+              'account_id': 2,
+              'to_account_id': 1,
+            }),
+          () => reply,
+        ], fixedClock: true);
+        await submit(tester, 'Lunch from Alipay');
+        await tester.pumpAndSettle();
+        final scope = ProviderScope.containerOf(tester.element(composer));
+        final upcoming = scope.read(upcomingServiceProvider);
+        final rule = await upcoming.createSchedule(
+          TransactionDraft(
+            kind: 'expense',
+            accountId: 2,
+            categoryId: food.id,
+            amount: const Money(5000, 'CNY'),
+            at: fixture.now.subtract(const Duration(days: 1)),
+            note: 'Internet bill',
+          ),
+          repeat: UpcomingRepeat.monthly,
+        );
+        await submit(
+          tester,
+          named
+              ? 'Delete Alipay after moving Upcoming to WeChat'
+              : 'Delete Alipay',
+        );
+        await tester.pumpAndSettle();
+        if (!named) {
+          expect(
+            find.text(
+              'Deletion blocked. Alipay is used by upcoming items. Your account and entries are intact.',
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.text('Review items'));
+          await tester.pumpAndSettle();
+          expect(find.text('Internet bill'), findsOneWidget);
+          await tester.tap(find.text('Close'));
+          await tester.pumpAndSettle();
+          if (followup) {
+            await submit(tester, 'WeChat');
+          } else {
+            await tester.tap(find.text('Move Upcoming'));
+            await tester.pumpAndSettle();
+            expect(find.text('Pakistani bank'), findsNothing);
+            await tester.tap(find.widgetWithText(ListTile, 'WeChat'));
+          }
+          await tester.pumpAndSettle();
+        }
+        expect(
+          find.text('Move Upcoming from Alipay to WeChat'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Internet bill, ¥50.00, due'),
+          findsOneWidget,
+        );
+        expect(await upcoming.occurrences(), isEmpty);
+        expect(find.text('Delete account and 1 entry'), findsNothing);
+        if (destination == 'from picker') {
+          await upcoming.createSchedule(
+            TransactionDraft(
+              kind: 'expense',
+              accountId: 2,
+              categoryId: food.id,
+              amount: const Money(2200, 'CNY'),
+              at: fixture.now.add(const Duration(days: 40)),
+              note: 'New bill',
+            ),
+          );
+          await tester.ensureVisible(find.text('Confirm move'));
+          await tester.tap(find.text('Confirm move'));
+          await tester.pumpAndSettle();
+          expect(
+            find.text(
+              'Changed before you confirmed, see the new version below',
+            ),
+            findsOneWidget,
+          );
+          expect(find.textContaining('New bill, ¥22.00'), findsOneWidget);
+          expect((await upcoming.schedule(rule))!.accountId, 2);
+          expect(await upcoming.occurrences(), isEmpty);
+        }
+        await tester.ensureVisible(find.text('Confirm move'));
+        await tester.tap(find.text('Confirm move'));
+        await tester.pumpAndSettle();
+        expect((await upcoming.schedule(rule))!.accountId, 1);
+        expect((await upcoming.occurrences()).single.accountId, 1);
+        expect((await entries()).single.accountId, 2);
+        expect(find.text('Upcoming moved'), findsOneWidget);
+        await tester.tap(find.text('Review deletion'));
+        await tester.pumpAndSettle();
+        expect(find.text('Delete account and 1 entry'), findsOneWidget);
+        expect(await entries(), hasLength(1));
+        if (destination == 'from picker') {
+          await upcoming.createSchedule(
+            TransactionDraft(
+              kind: 'expense',
+              accountId: 2,
+              categoryId: food.id,
+              amount: const Money(1230, 'CNY'),
+              at: fixture.now,
+            ),
+          );
+        }
+        await tester.tap(find.text('Delete account and 1 entry'));
+        await tester.pumpAndSettle();
+        if (destination == 'from picker') {
+          expect(
+            find.text(
+              'Deletion blocked. Alipay is used by upcoming items. Your account and entries are intact.',
+            ),
+            findsWidgets,
+          );
+          expect(find.text('Move Upcoming'), findsWidgets);
+          expect((await entries()).single.accountId, 2);
+          expect(
+            (await fixture.db.select(fixture.db.accounts).get()).any(
+              (a) => a.id == 2,
+            ),
+            isTrue,
+          );
+          return;
+        }
+        expect(await entries(), isEmpty);
+        expect(
+          (await fixture.db.select(fixture.db.accounts).get()).any(
+            (a) => a.id == 2,
+          ),
+          isFalse,
+        );
+        expect((await upcoming.occurrences()).single.accountId, 1);
+      },
+    );
+  }
   testWidgets('a destructive proposal shows the shared warning and label', (
     tester,
   ) async {

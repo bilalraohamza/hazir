@@ -3,6 +3,8 @@ import 'package:drift/drift.dart';
 import '../../core/money/money.dart';
 import '../../data/db/app_database.dart';
 import '../../data/db/tables.dart' show UpcomingRepeat;
+import '../accounts/account_service.dart';
+import '../ledger/deletion_service.dart';
 import '../ledger/ledger_errors.dart';
 import '../ledger/ledger_service.dart';
 
@@ -34,6 +36,35 @@ class UpcomingStopPreview {
   final List<UpcomingOccurrence> futurePending;
 }
 
+class UpcomingAccountMovePreview {
+  const UpcomingAccountMovePreview(
+    this.source,
+    this.destination,
+    this.schedules,
+    this.pending,
+    this.due,
+    this._through,
+  );
+
+  final DateTime _through;
+  final Account source, destination;
+  final List<UpcomingSchedule> schedules;
+  final List<UpcomingOccurrence> pending;
+  final List<({UpcomingSchedule schedule, String day})> due;
+
+  bool get isEmpty => schedules.isEmpty && pending.isEmpty;
+
+  bool matches(UpcomingAccountMovePreview other) =>
+      source.name == other.source.name &&
+      destination.name == other.destination.name &&
+      _same(schedules, other.schedules) &&
+      _same(pending, other.pending) &&
+      _same(due, other.due);
+
+  static bool _same<T>(List<T> a, List<T> b) =>
+      a.length == b.length && a.indexed.every((part) => part.$2 == b[part.$1]);
+}
+
 class UpcomingService {
   UpcomingService(this._db, this._ledger, {DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
@@ -46,6 +77,78 @@ class UpcomingService {
     'stale_occurrence',
     'This upcoming item changed. Review its current details.',
   );
+
+  Future<UpcomingAccountMovePreview> previewAccountMove(
+    int sourceId,
+    int destinationId,
+  ) => _db.transaction(() async {
+    final accounts = AccountService(_db);
+    final source = await accounts.validateAccount(sourceId);
+    final destination = await (_db.select(
+      _db.accounts,
+    )..where((row) => row.id.equals(destinationId))).getSingleOrNull();
+    if (destination == null ||
+        destination.archived ||
+        destination.id == source.id ||
+        destination.currency != source.currency) {
+      throw const LedgerException(
+        'invalid_move_destination',
+        'Choose a different active account in the same currency.',
+      );
+    }
+    final links = await DeletionService(_db).upcomingAccountLinks(sourceId);
+    final today = _localDay(_clock());
+    final due = [
+      for (final schedule in links.schedules)
+        for (final day in _Recurrence(
+          _storedDay(schedule.anchorDay),
+          schedule.repeat,
+        ).through(_storedDay(schedule.nextDueDay!), today).$1)
+          (schedule: schedule, day: day),
+    ];
+    return UpcomingAccountMovePreview(
+      source,
+      destination,
+      links.schedules,
+      links.pending,
+      due,
+      today,
+    );
+  });
+
+  Future<({int schedules, int items})> moveAccountLinks(
+    UpcomingAccountMovePreview approved,
+  ) => _db.transaction(() async {
+    final fresh = await previewAccountMove(
+      approved.source.id,
+      approved.destination.id,
+    );
+    if (!approved.matches(fresh)) {
+      throw const LedgerException(
+        'changed',
+        'Upcoming items changed. Review the updated move.',
+      );
+    }
+    final destinationId = fresh.destination.id;
+    for (final rule in fresh.schedules) {
+      await _materialize(rule, fresh._through);
+      await (_db.update(_db.upcomingSchedules)
+            ..where((row) => row.id.equals(rule.id)))
+          .write(UpcomingSchedulesCompanion(accountId: Value(destinationId)));
+    }
+    final linked = await DeletionService(_db)
+        .upcomingAccountLinks(fresh.source.id);
+    for (final item in linked.pending) {
+      await _updatePending(
+        item,
+        UpcomingOccurrencesCompanion(
+          accountId: Value(destinationId),
+          revision: Value(item.revision + 1),
+        ),
+      );
+    }
+    return (schedules: fresh.schedules.length, items: linked.pending.length);
+  });
 
   /// [draft]'s date is the first local due date.
   Future<int> createSchedule(

@@ -78,3 +78,65 @@ int? _id(Object? value) => switch (value) {
   final String text => int.tryParse(text.trim()),
   _ => null,
 };
+
+/// A model-provided ID is only a candidate. Match it to the user's words.
+bool namesMoveDestination(
+  String message,
+  List<Account> accounts, {
+  required int sourceId,
+  required int destinationId,
+  required bool blockedFollowup,
+}) {
+  final text = message.toLowerCase().replaceAll('’', "'").trim();
+  final source = accounts.where((row) => row.id == sourceId).firstOrNull;
+  final named = accounts.where(
+    (row) =>
+        row.id != sourceId &&
+        !row.archived &&
+        _mentions(text, row.name.toLowerCase()),
+  );
+  if (source == null ||
+      named.length != 1 ||
+      named.single.id != destinationId ||
+      named.single.currency != source.currency) {
+    return false;
+  }
+  if (!blockedFollowup && !_mentions(text, source.name.toLowerCase())) {
+    return false;
+  }
+  final name = named.single.name.toLowerCase();
+  final phrase = name.split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s+');
+  final target =
+      r'(?:(?:the|my)\s+)?'
+      '$phrase'
+      r'(?![\p{L}])';
+  final negative = RegExp(
+    r"(?:\bnot|\bdon't|\bdo not|\bnever|\binstead of)\s+"
+    r'(?:(?:move|reassign|use|pick|choose)\b[^,.!?]*?\s+)?(?:to\s+)?'
+    '$target',
+    unicode: true,
+  );
+  if (negative.hasMatch(text)) return false;
+
+  // A short reply can choose an account when the previous turn was blocked.
+  if (blockedFollowup &&
+      RegExp(
+        r'^(?:please\s+)?(?:(?:to|into|use|choose|pick|destination(?: is|:)?)\s+)?'
+        '$target'
+        r'(?:\s+account)?(?:,?\s+please)?[.!]?$',
+        unicode: true,
+      ).hasMatch(text)) {
+    return true;
+  }
+
+  // Require the destination to belong to the same instruction as the move.
+  return RegExp(
+    r'(?:^|[.!?;\n]\s*)(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?'
+    r'(?:(?:delete|remove)\s+[^.!?;\n]*?(?:,\s*|\b(?:after|and|then|by)\s+))?'
+    r'(?:move|moving|reassign|reassigning)\b[^.!?;\n]*?'
+    r'\b(?:upcoming|items|schedules|bills|them)\b[^.!?;\n]*?'
+    r'\b(?:to|into)\s+'
+    '$target',
+    unicode: true,
+  ).hasMatch(text);
+}

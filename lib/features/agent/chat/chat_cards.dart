@@ -13,6 +13,8 @@ import '../../../ui/theme/app_colors.dart';
 import '../../../ui/widgets/amount_text.dart';
 import '../../../ui/widgets/category_icons.dart';
 import '../../../ui/widgets/deletion_feedback.dart';
+import '../../../ui/widgets/upcoming_account_review.dart';
+import '../../ledger/ledger_errors.dart';
 import '../../budgets/budget_save_service.dart';
 import '../../entry/entry_form_screen.dart';
 import '../llm/llm_client.dart';
@@ -112,6 +114,14 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
     }
 
     final preview = _decode(action.argumentsJson);
+    final result = _decode(action.resultJson);
+    if (action.toolName == 'delete_account' &&
+        result['code'] == 'upcoming_reference') {
+      return _blockedAccount(colors, preview, result);
+    }
+    if (action.toolName == 'move_upcoming_account_links') {
+      return _accountMove(colors, preview, result);
+    }
     final completed = action.status == 'saved' || action.status == 'confirmed';
     final entryTool =
         _addTools.contains(action.toolName) || action.toolName == 'edit_entry';
@@ -130,7 +140,6 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
         confirmLabel != null &&
         action.toolName != 'mark_upcoming_paid' &&
         action.toolName != 'skip_upcoming';
-    final result = _decode(action.resultJson);
     final crossing = result['budget_warning'];
     final outcome = switch (result['status']) {
       'cancelled' => 'Cancelled',
@@ -302,6 +311,203 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
       ),
     );
   }
+
+  Widget _blockedAccount(
+    AppColors colors,
+    Map<String, Object?> preview,
+    Map<String, Object?> result,
+  ) {
+    final source = preview['account_id'] as int?;
+    return _card(
+      colors,
+      status: _status(colors, action.createdAt, 'Deletion blocked'),
+      body: [Text(_failureText(result))],
+      actions: [
+        if (source != null) ...[
+          _filled(
+            'Move Upcoming',
+            colors,
+            widget.busy ? null : () => _pickDestination(source),
+          ),
+          _plain('Review items', colors, () => _reviewItems(source)),
+          _plain(
+            'Archive account',
+            colors,
+            widget.busy ? null : () => _propose('archive_account', source),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _accountMove(
+    AppColors colors,
+    Map<String, Object?> preview,
+    Map<String, Object?> result,
+  ) {
+    final source = preview['account_id'] as int?;
+    final pending = action.status == 'pending';
+    final confirmed = action.status == 'confirmed';
+    return _card(
+      colors,
+      status: _status(
+        colors,
+        action.createdAt,
+        pending
+            ? (_confirming ? 'Confirming…' : 'Needs your OK')
+            : confirmed
+            ? 'Upcoming moved'
+            : action.status == 'failed'
+            ? _failureText(result)
+            : 'Cancelled',
+        check: confirmed,
+      ),
+      body: [
+        Text(preview['summary'] as String? ?? 'Move Upcoming'),
+        if (pending) ...[
+          const Text('Active schedules'),
+          ..._moveRows(preview['schedules'], colors, schedule: true),
+          const Text('Pending items'),
+          ..._moveRows(preview['pending'], colors),
+          _muted(
+            'This changes where the items are posted. Account balances stay the same.',
+            colors,
+          ),
+        ],
+      ],
+      actions: [
+        if (pending) ...[
+          _plain(
+            'Cancel',
+            colors,
+            widget.busy
+                ? null
+                : () => ref.read(agentLoopProvider).cancel(action.id),
+          ),
+          _filled('Confirm move', colors, widget.busy ? null : _confirm),
+        ],
+        if (confirmed && source != null) ...[
+          _plain(
+            'Archive account',
+            colors,
+            widget.busy ? null : () => _propose('archive_account', source),
+          ),
+          _filled(
+            'Review deletion',
+            colors,
+            widget.busy ? null : () => _propose('delete_account', source),
+          ),
+        ],
+        if (source != null && result['code'] == 'invalid_move_destination')
+          _plain(
+            'Choose another account',
+            colors,
+            widget.busy ? null : () => _pickDestination(source),
+          ),
+      ],
+    );
+  }
+
+  Iterable<Widget> _moveRows(
+    Object? rows,
+    AppColors colors, {
+    bool schedule = false,
+  }) sync* {
+    if (rows is! List || rows.isEmpty) {
+      yield _muted('None', colors);
+      return;
+    }
+    for (final row in rows.whereType<Map>()) {
+      final note = row['note'] as String?;
+      final label = note == null || note.isEmpty
+          ? (row['kind'] == 'income' ? 'Expected income' : 'Expense')
+          : note;
+      final amount = _formatPreviewMoney(row['amount']);
+      final date = schedule ? row['next_due_day'] : row['due_day'];
+      final recurrence = schedule && row['repeat'] != 'none'
+          ? ', ${row['repeat']}'
+          : '';
+      yield _muted(
+        '$label, $amount, ${schedule ? 'next due' : 'due'} $date$recurrence',
+        colors,
+      );
+    }
+  }
+
+  Future<void> _propose(String tool, int source, {int? destination}) async {
+    widget.onTransactionAction?.call();
+    final error = await ref
+        .read(agentLoopProvider)
+        .proposeAccountFollowup(
+          action.turnId,
+          tool,
+          source,
+          destinationId: destination,
+        );
+    if (mounted && error != null) _accountActionError(error.message);
+  }
+
+  Future<void> _pickDestination(int source) async {
+    try {
+      final account = await ref
+          .read(accountServiceProvider)
+          .validateAccount(source);
+      final db = ref.read(databaseProvider);
+      final accounts = (await db.select(db.accounts).get())
+          .where(
+            (row) =>
+                row.id != source &&
+                !row.archived &&
+                row.currency == account.currency,
+          )
+          .toList();
+      if (!mounted) return;
+      final colors = Theme.of(context).extension<AppColors>()!;
+      final selected = await showModalBottomSheet<int>(
+        context: context,
+        useSafeArea: true,
+        backgroundColor: colors.surface,
+        builder: (sheet) => ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.all(18),
+          children: [
+            Text(
+              'Move Upcoming to',
+              style: Theme.of(sheet).textTheme.titleLarge,
+            ),
+            if (accounts.isEmpty)
+              const ListTile(title: Text('No eligible accounts')),
+            for (final row in accounts)
+              ListTile(
+                title: Text(row.name),
+                subtitle: Text(row.currency),
+                onTap: () => Navigator.pop(sheet, row.id),
+              ),
+          ],
+        ),
+      );
+      if (selected != null && mounted) {
+        await _propose(
+          'move_upcoming_account_links',
+          source,
+          destination: selected,
+        );
+      }
+    } on LedgerException catch (error) {
+      if (mounted) _accountActionError(error.message);
+    }
+  }
+
+  Future<void> _reviewItems(int source) async {
+    final links = await ref
+        .read(deletionServiceProvider)
+        .upcomingAccountLinks(source);
+    if (mounted) await showUpcomingAccountReview(context, links);
+  }
+
+  void _accountActionError(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
 
   Widget _answer(AppColors colors) {
     final result = _decode(action.resultJson);

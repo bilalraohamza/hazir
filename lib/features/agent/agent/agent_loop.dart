@@ -132,6 +132,7 @@ class AgentLoop {
         }
 
         messages.add(AssistantMessage(response.text, response.toolCalls));
+        var accountReviewShown = false;
         for (final call in response.toolCalls) {
           final result = await _runTool(user, call);
           dryRun?.onResult(call, result);
@@ -139,6 +140,12 @@ class AgentLoop {
             ToolMessage(call.id, call.name, jsonEncode(result.toJson())),
           );
           if (result is ToolError) {
+            if ((call.name == 'delete_account' ||
+                    call.name == 'move_upcoming_account_links') &&
+                result.code == 'upcoming_reference') {
+              accountReviewShown = true;
+              continue;
+            }
             final failedCall = (call.name, call.rawArguments);
             if (failedCall == lastFailedCall) {
               await _recordToolFailure(user.id);
@@ -147,8 +154,15 @@ class AgentLoop {
             lastFailedCall = failedCall;
           } else {
             lastFailedCall = null;
+            if ((call.name == 'delete_account' ||
+                    call.name == 'move_upcoming_account_links') &&
+                result is ToolOk &&
+                result.data['status'] == 'waiting_for_confirmation') {
+              accountReviewShown = true;
+            }
           }
         }
+        if (accountReviewShown) return;
       }
       await _recordToolFailure(user.id);
     } on LlmException catch (error) {
@@ -166,19 +180,29 @@ class AgentLoop {
       SystemMessage(systemPrompt(await _context.build())),
     ];
     final history = await _chat.historyBefore(user.id, 8);
-    final actionLinesByTurn = <int, List<String>>{};
+    final turnsWithReplies = {
+      for (final message in history)
+        if (message.role == 'assistant') message.turnId,
+    };
+    final describedTurns = <int>{};
     for (final message in history) {
-      if (message.role == 'user') {
+      final isUser = message.role == 'user';
+      final turnId = isUser ? message.id : message.turnId!;
+      if (isUser) {
         messages.add(UserMessage(message.text));
-        continue;
+        if (turnsWithReplies.contains(turnId)) continue;
       }
-      final turnId = message.turnId!;
-      final actionLines = actionLinesByTurn[turnId] ??= _savedLines(
-        await _chat.actionsForTurn(turnId),
-      );
-      messages.add(
-        AssistantMessage([message.text, ...actionLines].join('\n'), const []),
-      );
+      final actionLines = describedTurns.add(turnId)
+          ? _historyActionLines(await _chat.actionsForTurn(turnId))
+          : const <String>[];
+      if (!isUser || actionLines.isNotEmpty) {
+        messages.add(
+          AssistantMessage(
+            [if (!isUser) message.text, ...actionLines].join('\n'),
+            const [],
+          ),
+        );
+      }
     }
     if (retrying) {
       final actionLines = _savedLines(await _chat.actionsForTurn(user.id));
@@ -194,19 +218,61 @@ class AgentLoop {
     return messages;
   }
 
+  List<String> _historyActionLines(List<ChatAction> actions) => [
+    for (final action in actions)
+      if (_accountOutcome(action) case final outcome?)
+        outcome
+      else if (_completed.contains(action.status))
+        _savedLine(action),
+  ];
+
+  String? _accountOutcome(ChatAction action) {
+    final preview = _storedMap(action.argumentsJson);
+    final account = preview['account_name'];
+    final destination = preview['to_account_name'];
+    final result = _storedMap(action.resultJson);
+    if (account is! String) return null;
+    if (action.toolName == 'move_upcoming_account_links' &&
+        destination is String) {
+      return switch (action.status) {
+        'confirmed' =>
+          '[done: Moved Upcoming items from $account to $destination. This action did not delete $account.]',
+        'pending' =>
+          '[pending: Move Upcoming items from $account to $destination awaits confirmation.]',
+        _ =>
+          '[${action.status}: Move Upcoming items from $account to $destination.]',
+      };
+    }
+    if (action.toolName != 'delete_account') return null;
+    return switch (action.status) {
+      'confirmed' => '[done: Deleted $account and its entries.]',
+      'pending' =>
+        '[pending: Deletion of $account is awaiting confirmation. The account and its entries are intact.]',
+      'failed' when result['code'] == 'upcoming_reference' =>
+        "${result['message']} You can name an active account in the same currency to move the Upcoming items to.",
+      _ => '[${action.status}: Deletion of $account.]',
+    };
+  }
+
   List<String> _savedLines(List<ChatAction> actions) => [
     for (final action in actions)
-      if (_completed.contains(action.status))
-        '[done: ${_savedSummary(action)}'
-            '${action.transactionId == null ? '' : '; internal entry id ${action.transactionId}'}]',
+      if (_completed.contains(action.status)) _savedLine(action),
   ];
+
+  String _savedLine(ChatAction action) =>
+      '[done: ${_savedSummary(action)}'
+      '${action.transactionId == null ? '' : '; internal entry id ${action.transactionId}'}]';
 
   String _savedSummary(ChatAction action) =>
       (_storedMap(action.argumentsJson)['summary'] as String?) ??
       action.toolName ??
       'Completed action';
 
-  Future<ToolResult> _runTool(ChatMessage user, ToolCall call) async {
+  Future<ToolResult> _runTool(
+    ChatMessage user,
+    ToolCall call, {
+    bool destinationPicked = false,
+  }) async {
     final tool = _tools.byName(call.name);
     if (tool == null) {
       return const ToolError(
@@ -243,6 +309,22 @@ class AgentLoop {
     }
 
     final args = {...call.arguments};
+    if (tool.name == 'move_upcoming_account_links' &&
+        !destinationPicked &&
+        !await _userChoseDestination(user, args)) {
+      final deletion = _tools.byName('delete_account');
+      final blocked = await deletion?.validate?.call({
+        'account_id': args['account_id'],
+      });
+      if (blocked is ToolError && blocked.code == 'upcoming_reference') {
+        await _chat.transaction(() => _recordBlockedDeletion(user.id, blocked));
+        return blocked;
+      }
+      return const ToolError(
+        'move_destination_required',
+        'Name an active account in the same currency, or choose one in Chat.',
+      );
+    }
     if (_newEntryTools.contains(tool.name)) {
       // Keep the default date stable when the same turn is retried.
       args['at'] ??= user.createdAt.toLocal().toIso8601String();
@@ -263,6 +345,22 @@ class AgentLoop {
       final validation = await tool.validate!(args);
       if (validation is ToolError) {
         dryRun?.onValidation(call, validation, null);
+        if (tool.name == 'delete_account' &&
+            validation.code == 'upcoming_reference') {
+          if (args['to_account_id'] != null) {
+            final move = await _runTool(
+              user,
+              ToolCall(
+                id: call.id,
+                name: 'move_upcoming_account_links',
+                arguments: args,
+                rawArguments: jsonEncode(args),
+              ),
+            );
+            if (move is ToolOk) return move;
+          }
+          await _recordBlockedDeletion(user.id, validation);
+        }
         return validation;
       }
       final preview = (validation as ToolOk).data;
@@ -304,6 +402,43 @@ class AgentLoop {
     });
   }
 
+  Future<bool> _userChoseDestination(
+    ChatMessage user,
+    Map<String, Object?> args,
+  ) async {
+    final source = int.tryParse(args['account_id'].toString());
+    final destination = int.tryParse(args['to_account_id'].toString());
+    if (source == null || destination == null) return false;
+    final accounts = await _context.accounts();
+    if (namesMoveDestination(
+      user.text,
+      accounts,
+      sourceId: source,
+      destinationId: destination,
+      blockedFollowup: false,
+    )) {
+      return true;
+    }
+    final previous = (await _chat.historyBefore(
+      user.id,
+      8,
+    )).where((message) => message.role == 'user').lastOrNull;
+    if (previous == null) return false;
+    final lastAction = (await _chat.actionsForTurn(previous.id)).lastOrNull;
+    final blocked =
+        lastAction?.toolName == 'delete_account' &&
+        _storedMap(lastAction?.resultJson)['code'] == 'upcoming_reference' &&
+        _storedMap(lastAction?.argumentsJson)['account_id'] == source;
+    return blocked &&
+        namesMoveDestination(
+          user.text,
+          accounts,
+          sourceId: source,
+          destinationId: destination,
+          blockedFollowup: true,
+        );
+  }
+
   Future<ToolOk?> _findDuplicate(
     int turnId,
     String name,
@@ -315,7 +450,15 @@ class AgentLoop {
         continue;
       }
       final stored = _storedMap(action.argumentsJson);
-      if (!sameJsonValue(stored['arguments'], preview['arguments'])) continue;
+      final matches = name == 'move_upcoming_account_links'
+          ? const [
+              'account_id',
+              'to_account_id',
+              'schedules',
+              'pending',
+            ].every((field) => sameJsonValue(stored[field], preview[field]))
+          : sameJsonValue(stored['arguments'], preview['arguments']);
+      if (!matches) continue;
       return action.status == 'pending'
           ? _pendingResult(stored)
           : ToolOk(_storedMap(action.resultJson));
@@ -373,6 +516,57 @@ class AgentLoop {
     );
     await _recordError(turnId, 'tool_failed');
   });
+
+  Future<ToolError?> proposeAccountFollowup(
+    int turnId,
+    String toolName,
+    int accountId, {
+    int? destinationId,
+  }) async {
+    ToolError? error;
+    await _whileIdle(() async {
+      final args = <String, Object?>{
+        'account_id': accountId,
+        'to_account_id': ?destinationId,
+      };
+      final result = await _runTool(
+        await _chat.userMessage(turnId),
+        ToolCall(
+          id: 'account_followup',
+          name: toolName,
+          arguments: args,
+          rawArguments: jsonEncode(args),
+        ),
+        destinationPicked: destinationId != null,
+      );
+      if (result is ToolError && result.code != 'upcoming_reference') {
+        error = result;
+      }
+    });
+    return error;
+  }
+
+  Future<void> _recordBlockedDeletion(int turnId, ToolError error) async {
+    final accountId = error.details['account_id'];
+    final actions = await _chat.actionsForTurn(turnId);
+    if (actions.any(
+      (action) =>
+          action.toolName == 'delete_account' &&
+          action.status == 'failed' &&
+          _storedMap(action.resultJson)['code'] == 'upcoming_reference' &&
+          _storedMap(action.argumentsJson)['account_id'] == accountId,
+    )) {
+      return;
+    }
+    await _chat.addAction(
+      turnId: turnId,
+      toolName: 'delete_account',
+      kind: 'proposed',
+      status: 'failed',
+      argumentsJson: jsonEncode(error.details),
+      resultJson: jsonEncode({'code': error.code, 'message': error.message}),
+    );
+  }
 
   Future<void> confirm(int actionId) => _whileIdle(() => _confirm(actionId));
 

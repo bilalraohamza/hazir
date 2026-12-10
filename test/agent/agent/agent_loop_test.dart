@@ -1,7 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart';
+import 'package:budget_app/features/agent/tools/account_tools.dart';
+import 'package:budget_app/features/agent/tools/upcoming_tools.dart';
+import 'package:budget_app/features/budgets/budget_limit_service.dart';
+import 'package:budget_app/features/budgets/budget_save_service.dart';
+import 'package:budget_app/features/upcoming/upcoming_service.dart';
 import 'package:budget_app/features/accounts/account_service.dart';
 import 'package:budget_app/features/agent/agent/agent_loop.dart';
 import 'package:budget_app/features/agent/agent/context_builder.dart';
@@ -111,6 +117,176 @@ void main() {
       client.requests[request].messages.whereType<ToolMessage>();
   Map<String, Object?> result(ToolMessage message) =>
       (jsonDecode(message.jsonContent) as Map).cast<String, Object?>();
+
+  group('Chat Upcoming move follow-ups', () {
+    late UpcomingService upcoming;
+    setUp(() {
+      final fx = FxService(db, _Rates(), clock: () => now);
+      upcoming = UpcomingService(db, ledger, clock: () => now);
+      registerAccountTools(tools, db);
+      registerUpcomingTools(
+        tools,
+        db,
+        upcoming,
+        BudgetSaveService(
+          db,
+          BudgetLimitService(db, ledger, fx, clock: () => now),
+        ),
+        clock: () => now,
+      );
+    });
+
+    Future<int> addBill(String note) => upcoming.createSchedule(
+      TransactionDraft(
+        kind: 'expense',
+        accountId: alipay,
+        categoryId: food,
+        amount: const Money(3000, 'CNY'),
+        at: now,
+        note: note,
+      ),
+    );
+
+    test(
+      'new links get a fresh same-turn proposal and retry stays idempotent',
+      () async {
+        final first = await addBill('First bill');
+        final loop = loopWith([
+          () => calls([
+            toolCall('delete_account', {'account_id': alipay}),
+          ]),
+        ]);
+        await loop.send('Delete Alipay');
+        final turn = (await latest()).user.id;
+        Future<void> choose() async {
+          await loop.proposeAccountFollowup(
+            turn,
+            'move_upcoming_account_links',
+            alipay,
+            destinationId: wechat,
+          );
+        }
+
+        await Future.wait([choose(), choose()]);
+        final initial = (await chat.actionsForTurn(turn))
+            .where((a) => a.status == 'pending')
+            .single;
+        await Future.wait([loop.confirm(initial.id), loop.confirm(initial.id)]);
+        expect((await upcoming.schedule(first))!.accountId, wechat);
+        final second = await addBill('Second bill');
+        await choose();
+        await choose();
+        final pending = (await chat.actionsForTurn(turn))
+            .where((a) => a.status == 'pending')
+            .toList();
+        expect(pending, hasLength(1));
+        expect(pending.single.argumentsJson, contains('Second bill'));
+        expect(pending.single.argumentsJson, isNot(contains('First bill')));
+        expect((await upcoming.schedule(second))!.accountId, alipay);
+        await Future.wait([
+          loop.confirm(pending.single.id),
+          loop.confirm(pending.single.id),
+        ]);
+        expect((await upcoming.schedule(second))!.accountId, wechat);
+        expect(
+          (await chat.actionsForTurn(turn))
+              .where((a) => a.status == 'confirmed'),
+          hasLength(2),
+        );
+        expect(await entries(), isEmpty);
+      },
+    );
+
+    test(
+      'card-only history distinguishes moved, pending delete, and deleted',
+      () async {
+        await addBill('Internet');
+        final loop = loopWith([
+          () => calls([
+            toolCall('delete_account', {
+              'account_id': alipay,
+              'to_account_id': wechat,
+            }),
+          ]),
+          () => reply('The move is complete.'),
+          () => reply('Deletion still needs confirmation.'),
+          () => reply('Alipay was deleted.'),
+        ]);
+        await loop.send('Delete Alipay after moving Upcoming to WeChat');
+        final turn = await latest();
+        expect(turn.replies, isEmpty);
+        await loop.confirm(turn.actions.single.id);
+        const question = 'Did you delete Alipay or just move the items?';
+        String contextAt(int index) => client.requests[index].messages
+            .whereType<AssistantMessage>()
+            .map((m) => m.text)
+            .join('\n');
+        await loop.send(question);
+        expect(
+          contextAt(1),
+          contains('Moved Upcoming items from Alipay to WeChat'),
+        );
+        expect(contextAt(1), isNot(contains('Deleted Alipay')));
+        await loop.proposeAccountFollowup(
+          turn.user.id,
+          'delete_account',
+          alipay,
+        );
+        final delete = (await chat.actionsForTurn(turn.user.id))
+            .where((a) => a.status == 'pending')
+            .single;
+        await loop.send(question);
+        expect(
+          contextAt(2),
+          contains('Deletion of Alipay is awaiting confirmation'),
+        );
+        expect(
+          contextAt(2),
+          contains('Moved Upcoming items from Alipay to WeChat'),
+        );
+        expect(contextAt(2), isNot(contains('Deleted Alipay')));
+        await loop.confirm(delete.id);
+        await loop.send(question);
+        expect(contextAt(3), contains('Deleted Alipay'));
+        expect(
+          contextAt(3),
+          isNot(contains('Deletion of Alipay is awaiting confirmation')),
+        );
+      },
+    );
+
+    for (final (request, tool) in [
+      ('Delete Alipay', 'delete_account'),
+      ('Delete Alipay', 'move_upcoming_account_links'),
+      ("Delete Alipay, don't move Upcoming to WeChat", 'delete_account'),
+      (
+        'Delete Alipay after moving Upcoming to WeChat or Bank card',
+        'delete_account',
+      ),
+    ]) {
+      test(
+        'rejects a destination without a clear user choice for $tool and "$request"',
+        () async {
+          final rule = await addBill('Internet');
+          final loop = loopWith([
+            () => calls([
+              toolCall(tool, {'account_id': alipay, 'to_account_id': wechat}),
+            ]),
+          ]);
+          await loop.send(request);
+          final turn = await latest();
+          expect(turn.actions.single.toolName, 'delete_account');
+          expect(turn.actions.single.status, 'failed');
+          expect(
+            turn.actions.single.resultJson,
+            contains('upcoming_reference'),
+          );
+          expect((await upcoming.schedule(rule))!.accountId, alipay);
+          expect(await upcoming.occurrences(), isEmpty);
+        },
+      );
+    }
+  });
 
   test(
     'confirmAll continues after a changed entry and skips deletion',
@@ -767,7 +943,7 @@ void main() {
     'version 6 uses the exact approved system prompt before the context',
     () async {
       final built = await context.build();
-      expect(systemPromptVersion, 7);
+      expect(systemPromptVersion, 8);
       expect(
         systemPrompt(built),
         ('''You are Hazir, the money assistant inside Rao's budget app. You only help with Rao's money in Hazir: recording, changing and looking up his accounts, entries, categories, budgets, upcoming items and settings, and answering questions about them. Your tools are the complete list of what you can do.
@@ -812,6 +988,7 @@ Choosing the action
 - If his words could mean more than one action, ask which one before calling any tool. For example "remove" for an account or category could mean archive (hidden, history kept) or delete (removed together with its entries). Explain the difference in one short sentence.
 - "delete" means delete. "archive" or "hide" means archive.
 - When Rao clearly asks to delete something, call the delete tool directly. Don't ask "are you sure" in text first: the card shows the warning and asks him to confirm.
+- Use move_upcoming_account_links only for an explicitly named source and destination. Never guess the destination. Moving Upcoming items, archiving, and deleting require separate decisions and confirmations. Report deletion success only after the delete tool succeeds.
 - For upcoming items, distinguish skipping one date, cancelling one obligation, and stopping the whole recurring schedule. Ask which he means if unclear. Use mark_upcoming_paid for both Paid and Received, and report the actual recorded outcome if the item already resolved.
 
 Questions

@@ -135,11 +135,23 @@ void registerAccountTools(ToolRegistry registry, AppDatabase db) {
     registry,
     db,
     'delete_account',
-    'Delete an account and its entries after confirmation.',
-    accountId,
+    'Delete an account and its entries after confirmation. If Rao explicitly names a destination for linked Upcoming items, supply to_account_id to review the move first.',
+    {
+      ...accountId,
+      'to_account_id':
+          'Explicit destination for moving Upcoming before deletion.',
+    },
     (args) async {
       final id = args.id('account_id');
       final details = await deletions.accountDeletionDetails(id);
+      if (details.upcoming.hasItems) {
+        throw ToolError(
+          'upcoming_reference',
+          accountDeletionBlockedMessage(details.account.name),
+          details: {'account_id': id, 'account_name': details.account.name},
+        );
+      }
+
       final copy = accountDeletionText(details);
       final data = <String, Object?>{
         'account_id': id,

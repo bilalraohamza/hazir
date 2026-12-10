@@ -77,6 +77,16 @@ void registerUpcomingTools(
     freezeEntryDate: freezeDate,
   );
   write(
+    'move_upcoming_account_links',
+    'Move all active schedules and pending Upcoming items from one account to an explicitly chosen active account in the same currency. Requires confirmation. Does not delete the source account or transfer money.',
+    {
+      'account_id': 'Source account ID.',
+      'to_account_id': 'Explicitly chosen destination account ID.',
+    },
+    tools.moveAccountLinks,
+    required: ['account_id', 'to_account_id'],
+  );
+  write(
     'add_upcoming_item',
     'Schedule an expense or expected income without posting it.',
     _fields,
@@ -191,6 +201,54 @@ class _UpcomingTools {
         'schedule_id': await service.createSchedule(draft, repeat: repeat),
       }),
     );
+  }
+
+  Future<WriteAction> moveAccountLinks(WriteArgs args) async {
+    final assumed = args.input['assumed'];
+    if (assumed is List &&
+        (assumed.contains('to_account_id') || assumed.contains('account_id'))) {
+      throw const ToolError(
+        'invalid_move_destination',
+        'Choose the source and destination before moving Upcoming items.',
+      );
+    }
+    final preview = await service.previewAccountMove(
+      args.id('account_id'),
+      args.id('to_account_id'),
+    );
+    if (preview.isEmpty) {
+      throw const ToolError(
+        'no_upcoming_links',
+        'There are no Upcoming items left to move.',
+      );
+    }
+    final summary =
+        'Move Upcoming from ${preview.source.name} to ${preview.destination.name}';
+    final data = <String, Object?>{
+      'account_id': preview.source.id,
+      'account_name': preview.source.name,
+      'to_account_id': preview.destination.id,
+      'to_account_name': preview.destination.name,
+      'confirm_label': 'Confirm move',
+      'schedules': [
+        for (final rule in preview.schedules)
+          {..._rule(rule), 'next_due_day': rule.nextDueDay},
+      ],
+      'pending': [
+        for (final item in preview.pending) _item(item),
+        for (final date in preview.due)
+          {..._rule(date.schedule), 'due_day': date.day, 'status': 'pending'},
+      ],
+    };
+    return _action(summary, data, () async {
+      final moved = await service.moveAccountLinks(preview);
+      return ToolOk({
+        ...data,
+        'status': 'moved',
+        'schedule_count': moved.schedules,
+        'item_count': moved.items,
+      });
+    });
   }
 
   Future<WriteAction> edit(WriteArgs args) async {

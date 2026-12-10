@@ -9,11 +9,12 @@ import '../../ui/theme/app_colors.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/money_input.dart';
 import '../../ui/widgets/deletion_feedback.dart';
+import '../../ui/widgets/upcoming_account_review.dart';
 import '../ledger/deletion_service.dart';
 import '../ledger/deletion_texts.dart';
 import '../ledger/ledger_errors.dart';
 
-enum _DeleteAccountAction { delete, archive }
+enum _DeleteAccountAction { delete, archive, reviewUpcoming }
 
 class AccountEditSheet extends ConsumerStatefulWidget {
   const AccountEditSheet({super.key, this.account});
@@ -153,11 +154,17 @@ class _AccountEditSheetState extends ConsumerState<AccountEditSheet> {
       final deletion = ref.read(deletionServiceProvider);
       final details = await deletion.accountDeletionDetails(widget.account!.id);
       if (!mounted) return;
+      if (details.upcoming.hasItems) {
+        await _showBlockedDeletion(details);
+        return;
+      }
       final action = await confirmDeletion(details);
       if (!mounted || action == null) return;
       final id = details.account.id;
       final undo = deletionUndoFor(context);
       switch (action) {
+        case _DeleteAccountAction.reviewUpcoming:
+          return;
         case _DeleteAccountAction.archive:
           await ref.read(accountServiceProvider).archiveAccount(id);
         case _DeleteAccountAction.delete:
@@ -173,9 +180,48 @@ class _AccountEditSheetState extends ConsumerState<AccountEditSheet> {
       }
       if (mounted) Navigator.pop(context);
     } on LedgerException catch (error) {
-      if (mounted) setState(() => errors['Account'] = error.message);
+      if (!mounted) return;
+      if (error.code == 'upcoming_reference') {
+        final details = await ref
+            .read(deletionServiceProvider)
+            .accountDeletionDetails(widget.account!.id);
+        if (mounted) await _showBlockedDeletion(details);
+      } else {
+        setState(() => errors['Account'] = error.message);
+      }
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _showBlockedDeletion(AccountDeletionDetails details) async {
+    final action = await showModalBottomSheet<_DeleteAccountAction>(
+      context: context,
+      useSafeArea: true,
+      backgroundColor: colors.surface,
+      builder: (sheet) => ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(18),
+        children: [
+          Text(accountDeletionBlockedMessage(details.account.name)),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(sheet, _DeleteAccountAction.reviewUpcoming),
+            child: const Text('Review Upcoming'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(sheet, _DeleteAccountAction.archive),
+            child: const Text('Archive account'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == _DeleteAccountAction.reviewUpcoming) {
+      await showUpcomingAccountReview(context, details.upcoming);
+    } else if (action == _DeleteAccountAction.archive) {
+      setState(() => busy = false);
+      await archive();
     }
   }
 

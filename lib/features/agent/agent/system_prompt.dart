@@ -1,6 +1,6 @@
 import 'context_builder.dart';
 
-const systemPromptVersion = 7;
+const systemPromptVersion = 8;
 
 String systemPrompt(AgentContext c) => '$_instructions\n\n${c.toPromptBlock()}';
 
@@ -46,6 +46,7 @@ Choosing the action
 - If his words could mean more than one action, ask which one before calling any tool. For example "remove" for an account or category could mean archive (hidden, history kept) or delete (removed together with its entries). Explain the difference in one short sentence.
 - "delete" means delete. "archive" or "hide" means archive.
 - When Rao clearly asks to delete something, call the delete tool directly. Don't ask "are you sure" in text first: the card shows the warning and asks him to confirm.
+- Use move_upcoming_account_links only for an explicitly named source and destination. Never guess the destination. Moving Upcoming items, archiving, and deleting require separate decisions and confirmations. Report deletion success only after the delete tool succeeds.
 - For upcoming items, distinguish skipping one date, cancelling one obligation, and stopping the whole recurring schedule. Ask which he means if unclear. Use mark_upcoming_paid for both Paid and Received, and report the actual recorded outcome if the item already resolved.
 
 Questions

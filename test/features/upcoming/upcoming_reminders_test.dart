@@ -1,9 +1,16 @@
 import 'dart:async';
 
+import 'package:budget_app/core/money/money.dart';
+import 'package:budget_app/features/fx/fx_service.dart';
+import 'package:budget_app/features/ledger/ledger_errors.dart';
+import 'package:budget_app/features/ledger/ledger_service.dart';
 import 'package:budget_app/features/upcoming/upcoming_reminders.dart';
+import 'package:budget_app/features/upcoming/upcoming_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+
+import '../../app/shell_fixture.dart';
 
 class FakeScheduler implements ReminderScheduler {
   bool allowed = true;
@@ -88,6 +95,72 @@ void main() {
     expect(scheduler.cancelled, contains(2));
   });
 
+  test('account move replaces the future alarm and rejects the old settlement action', () async {
+    final fixture = ShellFixture();
+    addTearDown(fixture.db.close);
+    await fixture.db.seedIfEmpty();
+    final ledger = LedgerService(
+      fixture.db,
+      FxService(fixture.db, fixture.api),
+    );
+    final upcoming = UpcomingService(
+      fixture.db,
+      ledger,
+      clock: () => DateTime(2026, 12, 8),
+    );
+    for (final day in [8, 9]) {
+      await upcoming.createSchedule(
+        TransactionDraft(
+          kind: 'expense',
+          accountId: 1,
+          categoryId: 1,
+          amount: const Money(1250, 'CNY'),
+          at: DateTime(2026, 12, day),
+        ),
+      );
+    }
+    final worker = ReminderReconciler(
+      scheduler,
+      location: () async => zone,
+      clock: () => now,
+      load: (through) async {
+        await upcoming.materializeThrough(through);
+        return [
+          for (final row in await upcoming.pendingOccurrences())
+            item(row.id, row.dueDay, revision: row.revision),
+        ];
+      },
+    );
+    await worker.run();
+    final alarms = scheduler.alarms.values.toList();
+    expect(alarms, hasLength(2));
+    final old = ReminderIntent.parse(alarms.last.payload, 'settle')!;
+    now = tz.TZDateTime(zone, 2026, 12, 8, 9, 1);
+    await upcoming.moveAccountLinks(await upcoming.previewAccountMove(1, 2));
+    await worker.run();
+    expect(scheduler.alarms.keys, [old.id]);
+    final fresh = ReminderIntent.parse(
+      scheduler.alarms[old.id]!.payload,
+      'settle',
+    )!;
+    expect(fresh.revision, old.revision + 1);
+    await expectLater(
+      upcoming.settle(old.id, expectedRevision: old.revision),
+      throwsA(
+        isA<LedgerException>().having(
+          (e) => e.code,
+          'code',
+          'stale_occurrence',
+        ),
+      ),
+    );
+    expect(await fixture.db.select(fixture.db.transactions).get(), isEmpty);
+    await upcoming.settle(fresh.id, expectedRevision: fresh.revision);
+    expect(
+      (await fixture.db.select(fixture.db.transactions).get()).single.accountId,
+      2,
+    );
+  });
   test('a reboot before nine re-arms an unchanged cached request', () async {
     await reconciler.run();
     scheduler.scheduled.clear();

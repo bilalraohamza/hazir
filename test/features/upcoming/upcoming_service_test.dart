@@ -472,6 +472,133 @@ void main() {
     },
   );
 
+  group('moving account Upcoming links', () {
+    Future<int> linkedRule() => upcoming.createSchedule(
+      draft(DateTime(2026, 1, 17)),
+      repeat: UpcomingRepeat.weekly,
+    );
+
+    test(
+      'rejects a cross-currency move without changing persisted rows',
+      () async {
+        final id = await linkedRule();
+        await upcoming.materializeThrough(DateTime(2026, 1, 24));
+        final before = await upcoming.occurrences();
+        final rule = await upcoming.schedule(id);
+        await ledger.addExpense(
+          accountId: 1,
+          categoryId: 1,
+          amount: const Money(1000, 'CNY'),
+        );
+        final entries = await db.select(db.transactions).get();
+        final candidate = await upcoming.previewAccountMove(1, 2);
+        final pkr = await AccountService(db).validateAccount(5);
+        final invalid = UpcomingAccountMovePreview(
+          candidate.source,
+          pkr,
+          candidate.schedules,
+          candidate.pending,
+          candidate.due,
+          now,
+        );
+        await expectLater(
+          upcoming.moveAccountLinks(invalid),
+          throwsA(_ledgerError('invalid_move_destination')),
+        );
+        expect(await upcoming.schedule(id), rule);
+        expect(await upcoming.occurrences(), before);
+        expect(await db.select(db.transactions).get(), entries);
+      },
+    );
+
+    test(
+      'previews missed dates without writes and moves only source links',
+      () async {
+        final resolvedId = await oneOff();
+        final original = await get(resolvedId);
+        final resolved = await upcoming.skip(
+          resolvedId,
+          expectedRevision: original.revision,
+        );
+        final rule = await linkedRule();
+        await upcoming.materializeThrough(DateTime(2026, 1, 24));
+        final first = (await upcoming.occurrences(scheduleId: rule)).first;
+        await upcoming.editOccurrence(
+          first.id,
+          expectedRevision: first.revision,
+          accountId: 3,
+          categoryId: 1,
+          amount: const Money(12500, 'CNY'),
+          note: 'Bill',
+        );
+        final old = (await upcoming.occurrences(scheduleId: rule)).last;
+        final preview = await upcoming.previewAccountMove(1, 2);
+        expect(preview.schedules.map((r) => r.id), [rule]);
+        expect(preview.pending.map((r) => r.id), [old.id]);
+        expect(preview.due.map((r) => r.day), ['2026-01-31']);
+        expect(await upcoming.occurrences(scheduleId: rule), hasLength(2));
+        expect((await upcoming.schedule(rule))!.nextDueDay, '2026-01-31');
+        final result = await upcoming.moveAccountLinks(preview);
+        expect(result, (schedules: 1, items: 2));
+        expect((await get(old.id)).revision, old.revision + 1);
+        expect((await get(first.id)).accountId, 3);
+        expect(await get(resolvedId), resolved);
+        await expectLater(
+          upcoming.settle(old.id, expectedRevision: old.revision),
+          throwsA(_ledgerError('stale_occurrence')),
+        );
+        expect(await db.select(db.transactions).get(), isEmpty);
+        expect((await upcoming.schedule(rule))!.anchorDay, '2026-01-17');
+        await upcoming.materializeThrough(DateTime(2026, 2, 7));
+        final rows = await upcoming.occurrences(scheduleId: rule);
+        expect(rows.skip(1).map((r) => r.accountId), [2, 2, 2]);
+        await upcoming.settle(old.id, expectedRevision: old.revision + 1);
+        expect((await db.select(db.transactions).get()).single.accountId, 2);
+      },
+    );
+
+    test(
+      'changed links or an archived destination require a fresh move',
+      () async {
+        final rule = await linkedRule();
+        final preview = await upcoming.previewAccountMove(1, 2);
+        await upcoming.createSchedule(draft(DateTime(2026, 2, 15)));
+        await expectLater(
+          upcoming.moveAccountLinks(preview),
+          throwsA(_ledgerError('changed')),
+        );
+        final fresh = await upcoming.previewAccountMove(1, 2);
+        await AccountService(db).archiveAccount(2);
+        await expectLater(
+          upcoming.moveAccountLinks(fresh),
+          throwsA(_ledgerError('invalid_move_destination')),
+        );
+        expect((await upcoming.schedule(rule))!.accountId, 1);
+        expect(await upcoming.occurrences(), isEmpty);
+      },
+    );
+
+    test(
+      'rolls back materialization and writes after a partial failure',
+      () async {
+        final rule = await linkedRule();
+        final preview = await upcoming.previewAccountMove(1, 2);
+        await db.customStatement("""
+        CREATE TRIGGER reject_link_move BEFORE UPDATE OF account_id ON upcoming_occurrences
+        WHEN NEW.account_id = 2 BEGIN SELECT RAISE(ABORT, 'Injected failure'); END
+        """);
+        await expectLater(
+          upcoming.moveAccountLinks(preview),
+          throwsA(anything),
+        );
+        expect((await upcoming.schedule(rule))!.accountId, 1);
+        expect((await upcoming.schedule(rule))!.nextDueDay, '2026-01-17');
+        expect(await upcoming.occurrences(), isEmpty);
+        expect(await db.select(db.transactions).get(), isEmpty);
+      },
+    );
+  });
+
   test('hard delete blocks active and pending references even when moving ledger entries', () async {
     final future = DateTime(2026, 3, 1);
     final schedule = await upcoming.createSchedule(

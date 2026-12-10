@@ -1,6 +1,7 @@
 import 'package:budget_app/app/providers.dart';
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart';
+import 'package:budget_app/features/ledger/ledger_service.dart';
 import 'package:budget_app/features/wealth/wealth_screen.dart';
 import 'package:budget_app/ui/widgets/amount_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -283,6 +284,66 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(amount(const Money(-125, 'CNY')), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'Wealth blocks account deletion and still lets the user archive it',
+    (tester) async {
+      await open(tester);
+      final scope = providers(tester);
+      final upcoming = scope.read(upcomingServiceProvider);
+      await waitFor(
+        tester,
+        upcoming
+            .createSchedule(
+              TransactionDraft(
+                kind: 'expense',
+                accountId: 2,
+                categoryId: 1,
+                amount: const Money(1200, 'CNY'),
+                at: DateTime(2027, 1, 1),
+              ),
+            )
+            .then((_) {}),
+      );
+      final ledger = scope.read(ledgerServiceProvider);
+      await waitFor(
+        tester,
+        ledger
+            .addExpense(
+              accountId: 2,
+              categoryId: 1,
+              amount: const Money(100, 'CNY'),
+            )
+            .then((_) {}),
+      );
+      await tester.tap(find.text('Alipay'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete account'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Deletion blocked. Alipay is used by upcoming items. Your account and entries are intact.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Delete account and 1 entry'), findsNothing);
+      await tester.tap(find.text('Archive account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Archive').last);
+      await tester.pumpAndSettle();
+      expect(
+        (await ledger.balances())
+            .singleWhere((row) => row.account.id == 2)
+            .account
+            .archived,
+        isTrue,
+      );
+      expect((await ledger.entries(accountId: 2)).single.amountMinor, 100);
+      expect((await upcoming.schedule(1))!.accountId, 2);
     },
   );
 

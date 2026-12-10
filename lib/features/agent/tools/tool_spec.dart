@@ -45,13 +45,14 @@ class ToolOk extends ToolResult {
 }
 
 class ToolError extends ToolResult {
-  const ToolError(this.code, this.message);
+  const ToolError(this.code, this.message, {this.details = const {}});
 
   final String code;
   final String message;
+  final Map<String, Object?> details;
 
   @override
   Map<String, Object?> toJson() => {
-    'error': {'code': code, 'message': message},
+    'error': {'code': code, 'message': message, ...details},
   };
 }
