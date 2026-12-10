@@ -18,8 +18,10 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
   final double titleSpacing;
   final List<Widget> actions;
 
+  static const toolbarHeight = 56.0;
+
   @override
-  Size get preferredSize => const Size.fromHeight(56);
+  Size get preferredSize => const Size.fromHeight(toolbarHeight);
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +45,7 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
       actions: [
         if (onBack == null) ...[
           const HeaderSettingsButton(),
-          const SizedBox(width: 6),
+          const SizedBox(width: HeaderSettingsButton.trailingInset),
         ],
         ...actions,
       ],
@@ -54,11 +56,14 @@ class PageHeader extends StatelessWidget implements PreferredSizeWidget {
 class HeaderSettingsButton extends StatelessWidget {
   const HeaderSettingsButton({super.key});
 
+  static const extent = 48.0;
+  static const trailingInset = 6.0;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
     return SizedBox.square(
-      dimension: 48,
+      dimension: extent,
       child: IconButton(
         tooltip: 'Settings',
         onPressed: () => context.push('/settings'),

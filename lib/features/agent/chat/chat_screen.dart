@@ -26,7 +26,7 @@ const _examples = [
 ];
 
 final _turnsProvider = StreamProvider.autoDispose(
-  (ref) => ref.watch(chatRepositoryProvider).watchTurns(),
+  (ref) => ref.watch(chatRepositoryProvider).watchTurns(includeReceipts: true),
 );
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -350,6 +350,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 padding: const EdgeInsets.only(top: 8),
                 child: ChatActionCard(
                   action: action,
+                  liveReceipt: turn.receiptsByAction[action.id],
                   userText: turn.user.deletedAt == null ? turn.user.text : null,
                   newest: newest,
                   busy: busy,

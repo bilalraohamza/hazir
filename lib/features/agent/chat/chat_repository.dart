@@ -6,16 +6,26 @@ import 'assistant_text_cleanup.dart';
 export '../../../data/db/app_database.dart'
     show ChatAction, ChatMessage, ChatMessageText;
 
+typedef ChatReceipt = ({
+  Transaction entry,
+  String account,
+  String? destination,
+  String? category,
+  String? iconKey,
+});
+
 class ChatTurn {
   const ChatTurn({
     required this.user,
     required this.actions,
     required this.replies,
+    this.receiptsByAction = const {},
   });
 
   final ChatMessage user;
   final List<ChatAction> actions;
   final List<ChatMessage> replies;
+  final Map<int, ChatReceipt> receiptsByAction;
 }
 
 bool isEntryProposal(ChatAction action) =>
@@ -45,14 +55,29 @@ class ChatRepository {
             ..where((row) => row.id.equals(turnId) & row.role.equals('user')))
           .getSingle();
 
-  Stream<List<ChatTurn>> watchTurns({int limit = 100}) {
+  Stream<List<ChatTurn>> watchTurns({
+    int limit = 100,
+    bool includeReceipts = false,
+  }) {
     RangeError.checkNotNegative(limit, 'limit');
     final messages = _db.chatMessages;
     final actions = _db.chatActions;
-    // Drift shares watched queries by SQL and parameters, so use a chat-specific
-    // SQL key to keep this subscription separate from the ledger's watch query.
+    final entries = _db.transactions;
+    final accounts = _db.accounts;
+    final categories = _db.categories;
+    // Drift shares watched queries by SQL and parameters. Use separate keys
+    // for the history with live receipts, plain history, and ledger watches.
     return _db
-        .customSelect('SELECT 1 AS chat_update', readsFrom: {messages, actions})
+        .customSelect(
+          includeReceipts
+              ? 'SELECT 1 AS chat_receipts_update'
+              : 'SELECT 1 AS chat_update',
+          readsFrom: {
+            messages,
+            actions,
+            if (includeReceipts) ...[entries, accounts, categories],
+          },
+        )
         .watch()
         .asyncMap(
           (_) => _db.transaction(() async {
@@ -98,12 +123,34 @@ class ChatRepository {
                         (row) => OrderingTerm.asc(row.id),
                       ]))
                     .get();
+            // Resolve receipt existence before mounting any cards. A card's
+            // height must not depend on whether a scrolling row was rebuilt.
+            final destination = _db.alias(accounts, 'receipt_destination');
             final rows =
-                await (_db.select(actions)
-                      ..where((row) => row.turnId.isInQuery(recentIds))
+                await (_db.select(actions).join([
+                        if (includeReceipts) ...[
+                          leftOuterJoin(
+                            entries,
+                            entries.id.equalsExp(actions.transactionId),
+                          ),
+                          leftOuterJoin(
+                            accounts,
+                            accounts.id.equalsExp(entries.accountId),
+                          ),
+                          leftOuterJoin(
+                            destination,
+                            destination.id.equalsExp(entries.toAccountId),
+                          ),
+                          leftOuterJoin(
+                            categories,
+                            categories.id.equalsExp(entries.categoryId),
+                          ),
+                        ],
+                      ])
+                      ..where(actions.turnId.isInQuery(recentIds))
                       ..orderBy([
-                        (row) => OrderingTerm.asc(row.createdAt),
-                        (row) => OrderingTerm.asc(row.id),
+                        OrderingTerm.asc(actions.createdAt),
+                        OrderingTerm.asc(actions.id),
                       ]))
                     .get();
             final repliesByTurn = <int, List<ChatMessage>>{};
@@ -111,8 +158,22 @@ class ChatRepository {
             for (final reply in replies) {
               repliesByTurn.putIfAbsent(reply.turnId!, () => []).add(reply);
             }
-            for (final action in rows) {
+            final receiptsByTurn = <int, Map<int, ChatReceipt>>{};
+            for (final row in rows) {
+              final action = row.readTable(actions);
               actionsByTurn.putIfAbsent(action.turnId, () => []).add(action);
+              if (!includeReceipts) continue;
+              final entry = row.readTableOrNull(entries);
+              final account = row.readTableOrNull(accounts);
+              if (entry == null || account == null) continue;
+              final category = row.readTableOrNull(categories);
+              receiptsByTurn.putIfAbsent(action.turnId, () => {})[action.id] = (
+                entry: entry,
+                account: account.name,
+                destination: row.readTableOrNull(destination)?.name,
+                category: category?.name,
+                iconKey: category?.iconKey,
+              );
             }
             return [
               for (final user in users)
@@ -120,6 +181,7 @@ class ChatRepository {
                   user: user,
                   actions: actionsByTurn[user.id] ?? const [],
                   replies: repliesByTurn[user.id] ?? const [],
+                  receiptsByAction: receiptsByTurn[user.id] ?? const {},
                 ),
             ];
           }),

@@ -589,6 +589,123 @@ void main() {
     }
 
     testWidgets(
+      'scrolling toward newer turns keeps a visible reply moving with the swipe',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 850);
+        addTearDown(tester.view.reset);
+
+        late int referenceId;
+        late int receiptsId;
+        for (var index = 27; index >= 0; index--) {
+          final id = await chat.addUser('Sample turn $index');
+          await chat.addAssistant(
+            id,
+            List.filled(
+              [2, 6, 3, 1][index % 4],
+              'This line of the review describes a few expenses grouped by category.',
+            ).join('\n\n'),
+          );
+          if (index == 18) referenceId = id;
+          if (index != 17) continue;
+          receiptsId = id;
+          for (var card = 0; card < 5; card++) {
+            await chat.addAction(
+              turnId: id,
+              kind: 'saved',
+              status: 'saved',
+              toolName: 'add_expense',
+              transactionId: 1000 + card,
+              argumentsJson: jsonEncode({
+                'kind': 'expense',
+                'amount': {'minor': 2800, 'currency': 'CNY'},
+                'note': 'Deleted sample receipt $card',
+                'category_id': food.id,
+                'category_name': 'Food',
+                'account_name': 'WeChat',
+              }),
+            );
+          }
+        }
+
+        await open(tester, []);
+        final scroll = position(tester);
+        // Scroll past the target so the newer receipt turn must be built again
+        // as the user comes back. Use the real oldest turn to establish an edge.
+        final oldest = find.text('Sample turn 27');
+        for (
+          var step = 0;
+          step < 28 && oldest.hitTestable().evaluate().isEmpty;
+          step++
+        ) {
+          scroll.jumpTo(math.min(scroll.pixels + 310, scroll.maxScrollExtent));
+          await tester.pumpAndSettle();
+        }
+        expect(oldest.hitTestable(), findsOneWidget);
+        final reference = find.byKey(ValueKey(referenceId));
+        final receipts = find.ancestor(
+          of: find.text('Sample turn 17'),
+          matching: find.byKey(ValueKey(receiptsId)),
+        );
+        final viewport = tester.getRect(chatHistory);
+        final samples = <({double top, double height, double pixels})>[];
+        var sawReceipts = false;
+
+        void sample() {
+          if (receipts.evaluate().isNotEmpty) {
+            sawReceipts =
+                sawReceipts || tester.getRect(receipts).overlaps(viewport);
+          }
+          if (reference.evaluate().isEmpty) return;
+          final rect = tester.getRect(reference);
+          if (!rect.overlaps(viewport)) return;
+          samples.add((
+            top: rect.top,
+            height: rect.height,
+            pixels: scroll.pixels,
+          ));
+        }
+
+        // Time each movement so Drift can resolve newly mounted cards between
+        // frames. Continue sampling the same turn through each ballistic tail.
+        for (var swipe = 0; swipe < 16 && !sawReceipts; swipe++) {
+          final start = Offset(viewport.center.dx, viewport.bottom - 180);
+          final gesture = await tester.startGesture(start);
+          for (var frame = 0; frame < 12; frame++) {
+            await gesture.moveBy(const Offset(0, -14));
+            await tester.pump(const Duration(milliseconds: 16));
+            sample();
+          }
+          await gesture.up();
+          for (var frame = 0; frame < 43; frame++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            sample();
+          }
+        }
+        await tester.pumpAndSettle();
+
+        expect(samples.length, greaterThan(10));
+        for (var i = 1; i < samples.length; i++) {
+          final before = samples[i - 1];
+          final after = samples[i];
+          expect(after.height, closeTo(before.height, .01));
+          expect(
+            after.top - before.top,
+            lessThanOrEqualTo(.5),
+            reason:
+                'Reply moved down between $before and $after during an upward swipe',
+          );
+        }
+        expect(
+          sawReceipts,
+          isTrue,
+          reason: 'The swipe must cross the receipt turn',
+        );
+        expect(samples.last.top, lessThan(samples.first.top - 40));
+      },
+    );
+
+    testWidgets(
       'a balance update preserves the scrolled-back reading position',
       (tester) async {
         await openPair(tester);

@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:decimal/decimal.dart';
-import 'package:drift/drift.dart' show Variable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -50,50 +49,6 @@ Iterable<String> _upcomingPreview(Map<String, Object?> preview) sync* {
 
 const _addTools = {'add_expense', 'add_income', 'add_transfer'};
 
-final _receiptProvider = StreamProvider.autoDispose
-    .family<({_Receipt? receipt}), int>((ref, id) {
-      final db = ref.watch(databaseProvider);
-      return db
-          .customSelect(
-            '''
-    SELECT t.kind, t.amount_minor, t.currency, t.to_amount_minor, t.to_currency,
-           t.note, t.occurred_at, a.name AS account_name,
-           dest.name AS destination_name, c.name AS category_name, c.icon_key
-      FROM transactions t
-      JOIN accounts a ON a.id = t.account_id
-      LEFT JOIN accounts dest ON dest.id = t.to_account_id
-      LEFT JOIN categories c ON c.id = t.category_id
-     WHERE t.id = ?
-  ''',
-            variables: [Variable.withInt(id)],
-            readsFrom: {db.transactions, db.accounts, db.categories},
-          )
-          .watchSingleOrNull()
-          .map((row) {
-            if (row == null) return (receipt: null);
-            final receivedMinor = row.readNullable<int>('to_amount_minor');
-            final receivedCurrency = row.readNullable<String>('to_currency');
-            return (
-              receipt: _Receipt(
-                kind: row.read<String>('kind'),
-                amount: Money(
-                  row.read<int>('amount_minor'),
-                  row.read<String>('currency'),
-                ),
-                received: receivedMinor == null || receivedCurrency == null
-                    ? null
-                    : Money(receivedMinor, receivedCurrency),
-                note: row.readNullable<String>('note'),
-                at: row.read<DateTime>('occurred_at'),
-                account: row.read<String>('account_name'),
-                destination: row.readNullable<String>('destination_name'),
-                category: row.readNullable<String>('category_name'),
-                iconKey: row.readNullable<String>('icon_key'),
-              ),
-            );
-          });
-    });
-
 final _categoryIconProvider = StreamProvider.autoDispose.family<String?, int>((
   ref,
   id,
@@ -111,10 +66,12 @@ class ChatActionCard extends ConsumerStatefulWidget {
     required this.userText,
     required this.newest,
     required this.busy,
+    this.liveReceipt,
     this.onTransactionAction,
   });
 
   final ChatAction action;
+  final ChatReceipt? liveReceipt;
   final String? userText;
   final bool newest, busy;
   final VoidCallback? onTransactionAction;
@@ -164,11 +121,9 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
         : null;
     final receipt = _Receipt.fromPreview(preview, iconKey: iconKey);
     final id = action.transactionId;
-    final liveReceipt = entryTool && completed && id != null
-        ? ref.watch(_receiptProvider(id))
-        : null;
-    final live = liveReceipt?.value;
-    final deleted = live != null && live.receipt == null;
+    final hasSavedReceipt = entryTool && completed && id != null;
+    final live = hasSavedReceipt ? widget.liveReceipt : null;
+    final deleted = hasSavedReceipt && live == null;
     final struck = deleted || action.status == 'undone';
     final confirmLabel = preview['confirm_label'] as String?;
     final destructive =
@@ -185,9 +140,8 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
       _ => null,
     };
     final assumptions = _assumptionLines(preview).toList();
-    final visibleReceipt = entryTool && !destructive
-        ? live?.receipt ?? receipt
-        : null;
+    final resolvedReceipt = live == null ? receipt : _Receipt.fromLive(live);
+    final visibleReceipt = entryTool && !destructive ? resolvedReceipt : null;
     final (icon, entity) = switch (action.toolName) {
       'set_main_currency' || 'set_large_amount_threshold' => (
         PhosphorIconsDuotone.gearSix,
@@ -314,15 +268,12 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
               destructive: destructive,
             ),
           ],
-          // Keep the new footer in place while the live receipt loads.
-          if (completed &&
-              id != null &&
-              (live?.receipt != null || liveReceipt?.isLoading == true)) ...[
+          if (id != null && live != null) ...[
             if (_addTools.contains(action.toolName))
               _plain(
                 'Undo',
                 colors,
-                busy || live?.receipt == null
+                busy
                     ? null
                     : () async {
                         if (loop.busy.value) return;
@@ -339,7 +290,7 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
             _plain(
               'Edit',
               colors,
-              busy || live?.receipt == null
+              busy
                   ? null
                   : () {
                       widget.onTransactionAction?.call();
@@ -885,6 +836,25 @@ class _Receipt {
     this.category,
     this.iconKey,
   });
+
+  factory _Receipt.fromLive(ChatReceipt live) {
+    final entry = live.entry;
+    final receivedMinor = entry.toAmountMinor;
+    final receivedCurrency = entry.toCurrency;
+    return _Receipt(
+      kind: entry.kind,
+      amount: Money(entry.amountMinor, entry.currency),
+      received: receivedMinor == null || receivedCurrency == null
+          ? null
+          : Money(receivedMinor, receivedCurrency),
+      note: entry.note,
+      at: entry.occurredAt,
+      account: live.account,
+      destination: live.destination,
+      category: live.category,
+      iconKey: live.iconKey,
+    );
+  }
 
   static _Receipt? fromPreview(
     Map<String, Object?> preview, {

@@ -1,9 +1,14 @@
+import 'package:budget_app/app/providers.dart';
+import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/features/agent/chat/chat_screen.dart';
+import 'package:budget_app/features/ledger/ledger_service.dart';
 import 'package:budget_app/features/entry/entry_form_screen.dart';
 import 'package:budget_app/features/settings/settings_screen.dart';
 import 'package:budget_app/features/spending/spending_screen.dart';
 import 'package:budget_app/features/wealth/wealth_screen.dart';
 import 'package:budget_app/ui/theme/app_colors.dart';
+import 'package:budget_app/ui/widgets/tab_header.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -143,29 +148,88 @@ void main() {
   });
 
   testWidgets(
-    'expanded tabs align their gear and Chat keeps its fixed header',
+    'all tab gears align with Chat below the status bar through collapse',
     (tester) async {
+      const statusBar = 27.0;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(430, 550);
+      tester.view.viewPadding = const FakeViewPadding(top: statusBar);
+      tester.view.padding = const FakeViewPadding(top: statusBar);
+      addTearDown(tester.view.reset);
       await start(tester);
+
+      final scope = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      final today = scope.read(upcomingClockProvider)();
+      final upcoming = scope.read(upcomingServiceProvider);
+      for (var day = 1; day <= 12; day++) {
+        await upcoming.createSchedule(
+          TransactionDraft(
+            kind: 'expense',
+            accountId: 1,
+            categoryId: 1,
+            amount: const Money(2500, 'CNY'),
+            at: DateTime(today.year, today.month, today.day + day),
+          ),
+        );
+      }
+
       final gear = find.byTooltip('Settings');
       final chatCenter = tester.getCenter(gear);
-      expect(
-        find.descendant(
-          of: find.byType(ChatScreen),
-          matching: find.text('Chat'),
-        ),
-        findsOneWidget,
-      );
-      expect(tester.getSize(gear), const Size(48, 48));
-      await tester.tap(find.text('Wealth').last);
-      await tester.pumpAndSettle();
-      final expandedCenter = tester.getCenter(gear);
-      expect(expandedCenter.dx, chatCenter.dx);
-      expect(expandedCenter.dy, greaterThan(chatCenter.dy));
-      for (final tab in ['Cash flow', 'Goals', 'Upcoming']) {
+      expect(chatCenter.dy - statusBar, 28);
+      Future<void> checkGear(String state) async {
+        expect(tester.getCenter(gear), chatCenter, reason: state);
+        expect(tester.getSize(gear), const Size(48, 48));
+        expect(gear.hitTestable(), findsOneWidget);
+        await tester.tap(gear);
+        await tester.pumpAndSettle();
+        expect(find.byType(SettingsScreen), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      await checkGear('Chat');
+      for (final tab in ['Wealth', 'Cash flow', 'Goals', 'Upcoming']) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
-        expect(tester.getCenter(gear), expandedCenter, reason: tab);
-        expect(tester.getSize(gear), const Size(48, 48));
+        final header = find.byType(TabHeader);
+        final title = find.descendant(of: header, matching: find.text(tab));
+        expect(tester.widget<Text>(title).style!.fontSize, 30);
+        await checkGear('$tab expanded');
+
+        final scroll = find.ancestor(
+          of: header,
+          matching: find.byType(CustomScrollView),
+        );
+        await tester.dragFrom(
+          tester.getTopLeft(scroll) + const Offset(105, 235),
+          const Offset(0, -160),
+        );
+        await tester.pumpAndSettle();
+        if (tab == 'Goals') {
+          expect(tester.widget<Text>(title).style!.fontSize, 30);
+          expect(tester.getCenter(gear), chatCenter);
+          continue;
+        }
+        expect(tester.widget<Text>(title).style!.fontSize, closeTo(19, .01));
+        await checkGear('$tab collapsed');
+
+        if (tab == 'Cash flow') {
+          final income = find.descendant(
+            of: header,
+            matching: find.text('Income'),
+          );
+          expect(income.hitTestable(), findsOneWidget);
+          await tester.tap(income);
+          await tester.pumpAndSettle();
+          expect(find.textContaining('Earned in '), findsOneWidget);
+          final previous = find.byTooltip('Previous month');
+          expect(previous.hitTestable(), findsOneWidget);
+          await tester.tap(previous);
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('Next month').hitTestable(), findsOneWidget);
+        }
       }
     },
   );
@@ -249,8 +313,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Text>(title).style!.fontSize, 19);
     final collapsedGear = tester.getCenter(find.byTooltip('Settings'));
-    expect(collapsedGear.dy, lessThan(expandedGear.dy));
-    expect(collapsedGear.dx, expandedGear.dx);
+    expect(collapsedGear, expandedGear);
     expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
   });
 

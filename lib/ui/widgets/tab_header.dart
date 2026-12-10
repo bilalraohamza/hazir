@@ -9,7 +9,7 @@ class TabHeader extends StatelessWidget {
   final String title;
   final PreferredSizeWidget? pinnedBottom;
 
-  static const _compactHeight = 56.0;
+  static const _compactHeight = PageHeader.toolbarHeight;
   static const _expandedHeight = 80.0;
   static const collapseExtent = _expandedHeight - _compactHeight;
 
@@ -47,7 +47,7 @@ class TabHeader extends StatelessWidget {
                 top: topInset,
                 bottom: bottomHeight,
                 start: 18,
-                end: 6,
+                end: HeaderSettingsButton.trailingInset,
               ),
               child: Row(
                 children: [
@@ -68,7 +68,15 @@ class TabHeader extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const HeaderSettingsButton(),
+                  const Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        top: (_compactHeight - HeaderSettingsButton.extent) / 2,
+                      ),
+                      child: HeaderSettingsButton(),
+                    ),
+                  ),
                 ],
               ),
             ),
