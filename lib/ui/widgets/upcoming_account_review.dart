@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/money/money.dart';
 import '../../features/ledger/deletion_service.dart';
+import '../../features/plan/plan_section.dart';
 import '../theme/app_colors.dart';
 
 Future<void> showUpcomingAccountReview(
@@ -53,7 +54,7 @@ Future<void> showUpcomingAccountReview(
       TextButton(
         onPressed: () {
           Navigator.pop(sheet);
-          context.go('/upcoming');
+          context.go(PlanSection.upcoming.location);
         },
         child: const Text('Open Upcoming'),
       ),

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/plan/plan_section.dart';
 import '../features/upcoming/android_upcoming_reminders.dart';
 import '../features/upcoming/upcoming_reminders.dart';
 import '../ui/theme/app_theme.dart';
@@ -20,7 +21,9 @@ class BudgetApp extends ConsumerStatefulWidget {
 
 class _BudgetAppState extends ConsumerState<BudgetApp>
     with WidgetsBindingObserver {
-  late final _router = buildRouter();
+  late final _navigation = AppNavigationObserver(_scheduleReminderReview);
+  late final _router = buildRouter(observer: _navigation);
+  bool _reminderReviewScheduled = false;
   late Future<void> _startup;
   bool _seeded = false;
   StreamSubscription<ReminderIntent>? _notificationTaps;
@@ -32,6 +35,7 @@ class _BudgetAppState extends ConsumerState<BudgetApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _router.routerDelegate.addListener(_scheduleReminderReview);
     _startup = _initialize();
   }
 
@@ -66,11 +70,33 @@ class _BudgetAppState extends ConsumerState<BudgetApp>
   }
 
   void _openReminder(ReminderIntent intent) {
-    if (!ref.read(reminderInboxProvider).offer(intent)) return;
+    if (ref.read(reminderInboxProvider).offer(intent)) {
+      _scheduleReminderReview();
+    }
+  }
+
+  void _scheduleReminderReview() {
+    if (!mounted ||
+        _reminderReviewScheduled ||
+        ref.read(reminderInboxProvider).current == null) {
+      return;
+    }
+    _reminderReviewScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
-          _router.routeInformationProvider.value.uri.path != '/upcoming') {
-        _router.go('/upcoming');
+      _reminderReviewScheduled = false;
+      if (!mounted) return;
+      final inbox = ref.read(reminderInboxProvider);
+      if (inbox.current == null) return;
+      final uri = _router.routerDelegate.currentConfiguration.uri;
+      if (_navigation.closeSchedulesForReminder() ||
+          _navigation.blocksReminder(uri)) {
+        return;
+      }
+      if (uri.path != PlanSection.path ||
+          PlanSection.fromUri(uri) != PlanSection.upcoming) {
+        _router.go(PlanSection.upcoming.location);
+      } else {
+        inbox.reviewAvailable();
       }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -109,6 +135,7 @@ class _BudgetAppState extends ConsumerState<BudgetApp>
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_notificationTaps?.cancel());
     unawaited(_upcomingChanges?.cancel());
+    _router.routerDelegate.removeListener(_scheduleReminderReview);
     _router.dispose();
     super.dispose();
   }

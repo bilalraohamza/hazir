@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -10,16 +11,15 @@ import '../../app/providers.dart';
 import '../../core/money/money.dart';
 import '../../data/db/app_database.dart';
 import '../../ui/theme/app_colors.dart';
-import '../../ui/widgets/add_entry_button.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/category_icons.dart';
 import '../../ui/widgets/deletion_feedback.dart';
 import '../../ui/widgets/page_header.dart';
-import '../../ui/widgets/tab_header.dart';
 import '../budgets/budget_save_service.dart';
 import '../budgets/budget_warning_feedback.dart';
 import '../entry/entry_form_screen.dart';
 import '../ledger/ledger_errors.dart';
+import '../plan/plan_section.dart';
 import 'android_upcoming_reminders.dart';
 import 'upcoming_editor.dart';
 import 'upcoming_reminders.dart';
@@ -39,7 +39,12 @@ String _resolution(UpcomingOccurrence item) => switch (item.status) {
 };
 
 class UpcomingScreen extends ConsumerStatefulWidget {
-  const UpcomingScreen({super.key});
+  const UpcomingScreen({super.key, required this.active, required this.layout});
+
+  static const schedulesRouteName = 'upcoming-schedules';
+
+  final bool active;
+  final Widget Function(BuildContext, List<Widget>, VoidCallback?) layout;
 
   @override
   ConsumerState<UpcomingScreen> createState() => _UpcomingScreenState();
@@ -51,6 +56,7 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
   late Future<void> window;
   Timer? midnight;
   bool historyOpen = false;
+  bool _opened = false;
   late final ReminderInbox _inbox;
   Future<({bool enabled, bool allowed})>? _reminderStatus;
   bool _handlingReminder = false;
@@ -63,9 +69,19 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _refreshWindow();
     _inbox = ref.read(reminderInboxProvider)..addListener(_receiveReminder);
-    _receiveReminder();
+    if (widget.active) _openOverview();
+  }
+
+  @override
+  void didUpdateWidget(UpcomingScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !_opened) _openOverview();
+  }
+
+  void _openOverview() {
+    _opened = true;
+    _refreshWindow();
     _refreshReminderStatus();
   }
 
@@ -79,7 +95,7 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (_opened && state == AppLifecycleState.resumed) {
       setState(() {
         _refreshWindow();
         _refreshReminderStatus();
@@ -173,36 +189,45 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
     },
   );
 
+  bool get _canReviewReminder {
+    if (!mounted || !widget.active) return false;
+    final uri = GoRouter.of(context).routerDelegate.currentConfiguration.uri;
+    return uri.path == PlanSection.path &&
+        PlanSection.fromUri(uri) == PlanSection.upcoming &&
+        !Navigator.of(context).canPop() &&
+        !Navigator.of(context, rootNavigator: true).canPop();
+  }
+
   void _receiveReminder() {
     final intent = _inbox.current;
-    if (_handlingReminder || intent == null) return;
+    if (_handlingReminder || intent == null || !widget.active) return;
     _handlingReminder = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      var reviewed = false;
       try {
-        if (mounted) await _reviewReminder(intent);
+        if (_canReviewReminder) reviewed = await _reviewReminder(intent);
       } finally {
-        _inbox.finish(intent);
         _handlingReminder = false;
-        if (mounted) _receiveReminder();
+        if (reviewed) _inbox.finish(intent);
       }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _reviewReminder(ReminderIntent intent) async {
+  Future<bool> _reviewReminder(ReminderIntent intent) async {
     final service = ref.read(upcomingServiceProvider);
+    // Wait for the overview first, then read the occurrence just before opening it.
+    final overview = await service.readOverview(through);
     final item = await service.occurrence(intent.id);
-    if (!mounted) return;
+    if (!_canReviewReminder) return false;
     if (item == null) {
       _notify('This upcoming item is no longer available.');
-      return;
+      return true;
     }
     if (item.status != 'pending') {
       _notify(_resolution(item));
-      return;
+      return true;
     }
-    final overview = await service.readOverview(through);
-    if (!mounted) return;
     final stale = item.revision != intent.revision;
     final action = stale ? ReminderAction.view : intent.action;
     await _openItem(
@@ -218,6 +243,7 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
           ? 'This upcoming item changed. Review its current details.'
           : null,
     );
+    return true;
   }
 
   Future<void> _edit(Widget editor) async {
@@ -231,6 +257,7 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
   void _openSchedules() {
     Navigator.of(context, rootNavigator: true).push<void>(
       MaterialPageRoute(
+        settings: const RouteSettings(name: UpcomingScreen.schedulesRouteName),
         builder: (_) => _SchedulesPage(
           through: through,
           onEdit: (overview, schedule) => _edit(
@@ -554,22 +581,20 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
 
   @override
   Widget build(BuildContext context) {
-    final overview = ref.watch(upcomingOverviewProvider(through));
+    final overview = widget.active
+        ? ref.watch(upcomingOverviewProvider(through))
+        : null;
+    // Keep the Plan header mounted while entering, leaving, or loading Upcoming.
     return FutureBuilder<void>(
-      future: window,
-      builder: (_, generation) {
+      future: widget.active ? window : null,
+      builder: (context, generation) {
+        if (overview == null) return widget.layout(context, const [], null);
         final data = overview.value;
         final ready =
             data != null && generation.connectionState == ConnectionState.done;
-        return AddEntryScaffold(
-          header: const TabHeader(title: 'Upcoming'),
-          addTooltip: 'Add schedule',
-          onAdd: data == null
-              ? null
-              : () => _edit(
-                  UpcomingEditor.schedule(today: today, overview: data),
-                ),
-          slivers: [
+        return widget.layout(
+          context,
+          [
             if (generation.hasError || overview.hasError)
               SliverToBoxAdapter(
                 child: Column(
@@ -589,6 +614,11 @@ class _UpcomingScreenState extends ConsumerState<UpcomingScreen>
                 child: Center(child: Text('Loading upcoming items…')),
               ),
           ],
+          data == null
+              ? null
+              : () => _edit(
+                  UpcomingEditor.schedule(today: today, overview: data),
+                ),
         );
       },
     );

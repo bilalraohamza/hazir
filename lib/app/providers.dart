@@ -83,9 +83,10 @@ class ReminderInbox extends ChangeNotifier {
       return false;
     }
     _pending.add(intent);
-    notifyListeners();
     return true;
   }
+
+  void reviewAvailable() => notifyListeners();
 
   void finish(ReminderIntent intent) {
     _pending.remove(intent);

@@ -84,9 +84,9 @@ Agent framework
 
 ## 6. Screens
 
-The five tabs are Chat, Wealth, Cash flow, Goals, and Upcoming, in that order. The settings gear sits in the tab header. Chat and the main money lists offer a manual entry action.
+The four tabs are Chat, Wealth, Cash flow, and Plan, in that order. Hazir opens on Chat. The settings gear sits in the tab header. Chat and the main money lists offer a manual entry action.
 
-Wealth, Cash flow, Goals, and Upcoming use the same header. The large title collapses to a compact pinned header with a hairline divider when the tab has scrollable content and the user scrolls. Goals and Upcoming use that same header behavior, with collapse when their content scrolls. Chat keeps a fixed compact header while messages scroll. On Cash flow, the Spending / Income switch and month controls stay pinned above the divider.
+Wealth, Cash flow, and Plan use the same header. The large title collapses to a compact pinned header with a hairline divider as the user scrolls. Chat keeps a fixed compact header while messages scroll. Cash flow pins the Spending / Income switch and month controls. Plan pins its section switch above the divider.
 
 ### Chat
 
@@ -116,12 +116,14 @@ Wealth, Cash flow, Goals, and Upcoming use the same header. The large title coll
 - In, Out, and Net cover the full filtered result. The screen shows which currencies were excluded when rates are unavailable. Entry rows keep their original currency.
 - Select all captures the entries that match when it is tapped. Confirmed bulk deletion removes the captured entries together. If one is missing or has stopped matching when the delete is confirmed, the batch is rejected and the selection refreshes. Undo is available for eight seconds after deletion and restores the original entries.
 
-### Goals and Upcoming
+### Plan
 
-- Both tabs use the shared header. Goals remains a placeholder.
-- Plan 4 will add goals with target amounts, currencies, dates, progress, and the amount needed per month. Users will be able to add or release contributions, edit goals, and delete them.
-- Upcoming shows overdue items, today, and the next 30 local calendar days. Schedules also lists dates outside that window, and History records resolved occurrences.
-- Add schedule uses the same active Expense and Income category tiles, More sheet and New category action as manual entry.
+- The pinned switch offers Budgets, Upcoming, and Savings goals. The first visit opens Budgets. Returning from another bottom tab restores the last selected section. Back from Plan's Settings, schedule, editor, or settlement screens returns to the section they opened from.
+- Budgets links to the existing category budget editor, which is also available in Settings. Savings goals shows a placeholder.
+- Upcoming shows overdue items, today, and the next 30 local calendar days. Schedules also lists dates outside that window, and History records resolved occurrences. Add schedule uses the same active Expense and Income category tiles, More sheet, and New category action as manual entry.
+- Plan opens at `/plan`. Legacy `/goals` and `/upcoming` links go to `/plan?section=savings` and `/plan?section=upcoming` respectively. Open Upcoming in the account review sheet selects Upcoming directly.
+- Android reminders open Plan's Upcoming section. While an editor is open, queued taps preserve the draft and deduplicate by occurrence and revision. After the editor closes, Hazir rechecks the occurrence. It reviews current details for stale actions and shows the recorded outcome for a resolved occurrence. Opening a reminder never posts a ledger entry.
+- Moving budget editing into Plan, overall monthly limits, account-linked goals, per-item reminder settings, and due-date edits on individual occurrences are planned.
 
 ### Settings
 

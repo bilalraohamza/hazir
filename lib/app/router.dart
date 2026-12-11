@@ -7,6 +7,8 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 import '../features/agent/chat/chat_screen.dart';
 import '../features/entry/entry_form_screen.dart';
 import '../features/history/all_entries_screen.dart';
+import '../features/plan/plan_screen.dart';
+import '../features/plan/plan_section.dart';
 import '../features/settings/assistant_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/spending/spending_screen.dart';
@@ -14,13 +16,11 @@ import '../features/upcoming/upcoming_screen.dart';
 import '../features/wealth/account_history_screen.dart';
 import '../features/wealth/wealth_screen.dart';
 import '../ui/theme/app_colors.dart';
-import '../ui/widgets/placeholder_tab.dart';
 
 const _chatPath = '/chat';
 const _wealthPath = '/wealth';
 const _cashFlowPath = '/cashflow';
-const _goalsPath = '/goals';
-const _upcomingPath = '/upcoming';
+const _accountHistoryRouteName = 'account-history';
 
 const _tabs = [
   (
@@ -42,30 +42,67 @@ const _tabs = [
     screen: SpendingScreen(),
   ),
   (
-    path: _goalsPath,
-    label: 'Goals',
-    icon: PhosphorIconsDuotone.flagBanner,
-    screen: PlaceholderTab(
-      'Goals',
-      message: 'Save toward things like a laptop or a trip home. Coming in a later update.',
-    ),
-  ),
-  (
-    path: _upcomingPath,
-    label: 'Upcoming',
+    path: PlanSection.path,
+    label: 'Plan',
     icon: PhosphorIconsDuotone.calendarDots,
-    screen: UpcomingScreen(),
+    screen: null,
   ),
 ];
 
-GoRouter buildRouter() => GoRouter(
+/// Tracks the root and active branch so reminder routing can wait for editors.
+class AppNavigationObserver extends NavigatorObserver {
+  AppNavigationObserver(this.onChange);
+
+  final VoidCallback onChange;
+  final _branchKeys = <String, GlobalKey<NavigatorState>>{};
+  Route<dynamic>? _rootTop;
+
+  bool closeSchedulesForReminder() {
+    final root = navigator;
+    if (root == null ||
+        _rootTop?.settings.name != UpcomingScreen.schedulesRouteName) {
+      return false;
+    }
+    root.pop();
+    return true;
+  }
+
+  GlobalKey<NavigatorState> _keyFor(String path) =>
+      _branchKeys.putIfAbsent(path, GlobalKey<NavigatorState>.new);
+
+  bool blocksReminder(Uri uri) {
+    // Account History can yield to a reminder, but an editor above it cannot.
+    final rootIsBlocked =
+        navigator?.canPop() == true &&
+        _rootTop?.settings.name != _accountHistoryRouteName;
+    return rootIsBlocked ||
+        _branchKeys[uri.path]?.currentState?.canPop() == true;
+  }
+
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    if (topRoute.navigator == navigator) _rootTop = topRoute;
+    onChange();
+  }
+}
+
+GoRouter buildRouter({AppNavigationObserver? observer}) => GoRouter(
+  observers: [?observer],
   initialLocation: _chatPath,
   routes: [
     StatefulShellRoute.indexedStack(
       branches: [
         for (final tab in _tabs)
           StatefulShellBranch(
-            routes: [GoRoute(path: tab.path, builder: (_, _) => tab.screen)],
+            navigatorKey: observer?._keyFor(tab.path),
+            routes: [
+              GoRoute(
+                path: tab.path,
+                builder: (_, state) =>
+                    tab.screen ??
+                    PlanScreen(section: PlanSection.fromUri(state.uri)),
+              ),
+            ],
           ),
       ],
       builder: (context, _, shell) => Scaffold(
@@ -80,10 +117,19 @@ GoRouter buildRouter() => GoRouter(
     ),
     GoRoute(
       path: '/account/:id',
+      name: _accountHistoryRouteName,
       builder: (_, state) {
         final id = int.tryParse(state.pathParameters['id'] ?? '');
         return AccountHistoryScreen(key: ValueKey(id), accountId: id ?? -1);
       },
+    ),
+    GoRoute(
+      path: '/goals',
+      redirect: (_, state) => PlanSection.savings.redirectFrom(state.uri),
+    ),
+    GoRoute(
+      path: '/upcoming',
+      redirect: (_, state) => PlanSection.upcoming.redirectFrom(state.uri),
     ),
     GoRoute(
       path: '/spending',

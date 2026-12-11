@@ -6,6 +6,7 @@ import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart';
 import 'package:budget_app/features/fx/fx_service.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
+import 'package:budget_app/features/wealth/account_history_screen.dart';
 
 import 'dart:async';
 
@@ -70,6 +71,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> selectUpcoming(WidgetTester tester) async {
+    await tap(tester, find.text('Plan'));
+    await tap(tester, find.text('Upcoming'));
+  }
+
   Future<void> open(
     WidgetTester tester, {
     Brightness? theme,
@@ -97,7 +103,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tap(tester, find.text('Upcoming'));
+    await selectUpcoming(tester);
   }
 
   Future<UpcomingOccurrence> occurrence(WidgetTester tester, int id) async =>
@@ -146,7 +152,7 @@ void main() {
       ))!;
       final bridge = _ReminderBridge();
       await startWithBridge(tester, bridge);
-      await tap(tester, find.text('Upcoming').last);
+      await selectUpcoming(tester);
       await tap(tester, find.text('Schedules'));
       await tap(tester, find.byTooltip('Stop recurring schedule'));
       expect(find.text('Stop recurring schedule?'), findsOneWidget);
@@ -232,6 +238,166 @@ void main() {
     expect(await entries(tester), hasLength(1));
   });
 
+  testWidgets('warm reminder switches Plan from Savings goals to Upcoming', (
+    tester,
+  ) async {
+    final id = (await tester.runAsync(() async {
+      final id = await schedule('Warm reminder bill', 0);
+      await upcoming.materializeThrough(today);
+      return id;
+    }))!;
+    final item = await occurrence(tester, id);
+    final bridge = _ReminderBridge();
+    await startWithBridge(tester, bridge);
+    final router = GoRouter.of(tester.element(find.text('Chat').first));
+    router.go('/upcoming');
+    await tester.pumpAndSettle();
+    router.go('/plan?section=savings');
+    await tester.pumpAndSettle();
+    bridge.events.add(
+      ReminderIntent(item.id, item.revision, ReminderAction.view),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      router.routeInformationProvider.value.uri.toString(),
+      '/plan?section=upcoming',
+    );
+    expect(find.text('Warm reminder bill'), findsWidgets);
+    expect(find.text('Change amount'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Change amount'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Change amount'), findsNothing);
+    expect(await entries(tester), isEmpty);
+  });
+
+  testWidgets('warm reminder opens Upcoming directly from Account History', (
+    tester,
+  ) async {
+    final id = (await tester.runAsync(() async {
+      final id = await schedule('Account History reminder bill', 0);
+      await upcoming.materializeThrough(today);
+      return id;
+    }))!;
+    final item = await occurrence(tester, id);
+    final bridge = _ReminderBridge();
+    await startWithBridge(tester, bridge);
+    try {
+      await tap(tester, find.text('Wealth').last);
+      await tap(tester, find.text('WeChat'));
+      final history = find.byType(AccountHistoryScreen);
+      expect(history, findsOneWidget);
+      final router = GoRouter.of(tester.element(history));
+
+      final intent = ReminderIntent(
+        item.id,
+        item.revision,
+        ReminderAction.view,
+      );
+      bridge.events.add(intent);
+      bridge.events.add(intent);
+      await tester.pumpAndSettle();
+
+      expect(
+        router.routeInformationProvider.value.uri.toString(),
+        '/plan?section=upcoming',
+      );
+      expect(history, findsNothing);
+      final review = find.byType(BottomSheet);
+      expect(review, findsOneWidget);
+      expect(
+        find.descendant(
+          of: review,
+          matching: find.text('Account History reminder bill'),
+        ),
+        findsOneWidget,
+      );
+      expect(await entries(tester), isEmpty);
+
+      Navigator.of(tester.element(review)).pop();
+      await tester.pumpAndSettle();
+      expect(review, findsNothing);
+      expect(find.byType(UpcomingScreen), findsOneWidget);
+      expect(find.text('Change amount'), findsNothing);
+      expect((await occurrence(tester, id)).status, 'pending');
+      expect(await entries(tester), isEmpty);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  for (final save in [false, true]) {
+    testWidgets(
+      'queues duplicate reminder until schedule draft closes via ${save ? 'Save' : 'Cancel'}',
+      (tester) async {
+        final id = (await tester.runAsync(() async {
+          final id = await schedule('Queued reminder bill', 0);
+          await upcoming.materializeThrough(today);
+          return id;
+        }))!;
+        final item = await occurrence(tester, id);
+        final bridge = _ReminderBridge();
+        await startWithBridge(tester, bridge);
+        final router = GoRouter.of(tester.element(find.text('Chat').first));
+        router.go('/upcoming');
+        await tester.pumpAndSettle();
+        if (save) {
+          await tap(tester, find.byTooltip('Add schedule'));
+        } else {
+          await tap(tester, find.text('Schedules'));
+          await tap(tester, find.text('Queued reminder bill'));
+        }
+        final note = key('upcoming-editor-note');
+        await tester.ensureVisible(note);
+        await tester.enterText(note, 'Keep this draft');
+        await tester.enterText(key('upcoming-editor-amount'), '50');
+        final intent = ReminderIntent(
+          item.id,
+          item.revision,
+          ReminderAction.settle,
+        );
+        bridge.events.add(intent);
+        bridge.events.add(intent);
+        await tester.pumpAndSettle();
+        expect(note, findsOneWidget);
+        expect(
+          tester.widget<TextField>(note).controller!.text,
+          'Keep this draft',
+        );
+        expect(find.text('Queued reminder bill'), findsNothing);
+        expect(await entries(tester), isEmpty);
+
+        // Edit the reminder's target while the draft still owns the screen.
+        await tester.runAsync(
+          () => fixture.db.customStatement(
+            'UPDATE upcoming_occurrences SET revision = revision + 1 WHERE id = ?',
+            [item.id],
+          ),
+        );
+        if (save) {
+          await tap(tester, find.text('Save'));
+        } else {
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+        }
+        expect(
+          find.text('This upcoming item changed. Review its current details.'),
+          findsOneWidget,
+        );
+        expect(find.text('Change amount'), findsOneWidget);
+        expect(find.text('Save'), findsNothing);
+        Navigator.of(tester.element(find.text('Change amount'))).pop();
+        await tester.pumpAndSettle();
+        expect(find.text('Change amount'), findsNothing);
+        expect(
+          find.text('Keep this draft'),
+          save ? findsOneWidget : findsNothing,
+        );
+        expect((await occurrence(tester, id)).status, 'pending');
+        expect(await entries(tester), isEmpty);
+      },
+    );
+  }
+
   testWidgets(
     'warm stale Skip reviews the item and current Skip asks for confirmation',
     (tester) async {
@@ -268,7 +434,7 @@ void main() {
     (tester) async {
       final bridge = _ReminderBridge()..allowed = false;
       await startWithBridge(tester, bridge);
-      await tap(tester, find.text('Upcoming'));
+      await selectUpcoming(tester);
       await tap(tester, find.text('Enable due-day reminders'));
       expect(find.text('Allow reminders in Android settings'), findsOneWidget);
       expect(find.text('No upcoming items yet.'), findsOneWidget);
@@ -318,7 +484,10 @@ void main() {
       (tester) async {
         await open(tester, theme: brightness);
         final router = GoRouter.of(tester.element(find.byType(UpcomingScreen)));
-        expect(router.routeInformationProvider.value.uri.path, '/upcoming');
+        expect(
+          router.routeInformationProvider.value.uri.toString(),
+          '/plan?section=upcoming',
+        );
         expect(find.text('No upcoming items yet.'), findsOneWidget);
         expect(key('upcoming-schedules'), findsOneWidget);
         expect(find.byTooltip('Add schedule'), findsOneWidget);

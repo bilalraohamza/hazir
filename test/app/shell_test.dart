@@ -3,11 +3,13 @@ import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/features/agent/chat/chat_screen.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
 import 'package:budget_app/features/entry/entry_form_screen.dart';
+import 'package:budget_app/features/settings/budget_limits_screen.dart';
 import 'package:budget_app/features/settings/settings_screen.dart';
 import 'package:budget_app/features/spending/spending_screen.dart';
 import 'package:budget_app/features/wealth/wealth_screen.dart';
 import 'package:budget_app/ui/theme/app_colors.dart';
 import 'package:budget_app/ui/widgets/tab_header.dart';
+import 'package:budget_app/ui/widgets/upcoming_account_review.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -108,6 +110,135 @@ void main() {
     expect(find.textContaining('Spent in '), findsOneWidget);
   });
 
+  testWidgets(
+    'Plan navigation defaults to Budgets and restores the selected section',
+    (tester) async {
+      await start(tester);
+      final router = GoRouter.of(tester.element(find.byType(ChatScreen)));
+      final bar = tester
+          .widgetList<Scaffold>(find.byType(Scaffold))
+          .firstWhere((scaffold) => scaffold.bottomNavigationBar != null)
+          .bottomNavigationBar!;
+      final labels = find.descendant(
+        of: find.byWidget(bar),
+        matching: find.byType(Text),
+      );
+      expect(tester.widgetList<Text>(labels).map((text) => text.data), [
+        'Chat',
+        'Wealth',
+        'Cash flow',
+        'Plan',
+      ]);
+
+      await tester.tap(find.text('Plan').last);
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.toString(), '/plan');
+      expect(find.text('Manage budget limits'), findsOneWidget);
+      await tester.tap(find.text('Manage budget limits'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BudgetLimitsScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Manage budget limits'), findsOneWidget);
+
+      await tester.tap(find.text('Upcoming'));
+      await tester.pumpAndSettle();
+      expect(find.text('No upcoming items yet.'), findsOneWidget);
+      expect(find.byTooltip('Add schedule'), findsOneWidget);
+      await tester.tap(find.text('Savings goals'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Save toward things'), findsOneWidget);
+      expect(find.byTooltip('Add schedule'), findsNothing);
+      await tester.tap(find.text('Wealth').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Plan'));
+      await tester.pumpAndSettle();
+      expect(
+        router.routeInformationProvider.value.uri.toString(),
+        '/plan?section=savings',
+      );
+      expect(find.textContaining('Save toward things'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Plan legacy links and account review select the intended section',
+    (tester) async {
+      await start(tester);
+      final chat = tester.element(find.byType(ChatScreen));
+      final router = GoRouter.of(chat);
+      router.go('/goals?source=bookmark');
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/plan');
+      expect(router.routeInformationProvider.value.uri.queryParameters, {
+        'source': 'bookmark',
+        'section': 'savings',
+      });
+      expect(find.textContaining('Save toward things'), findsOneWidget);
+
+      router.go('/upcoming');
+      await tester.pumpAndSettle();
+      expect(
+        router.routeInformationProvider.value.uri.toString(),
+        '/plan?section=upcoming',
+      );
+      expect(find.text('No upcoming items yet.'), findsOneWidget);
+
+      router.go('/chat');
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(ChatScreen));
+      showUpcomingAccountReview(context, (schedules: [], pending: []));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Upcoming'));
+      await tester.pumpAndSettle();
+      expect(
+        router.routeInformationProvider.value.uri.toString(),
+        '/plan?section=upcoming',
+      );
+      expect(find.text('No upcoming items yet.'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets('Plan switch keeps stable labels in ${brightness.name}', (
+      tester,
+    ) async {
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.binding.setSurfaceSize(const Size(360, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await start(tester);
+      await tester.tap(find.text('Plan'));
+      await tester.pumpAndSettle();
+      final header = find.byType(TabHeader);
+      final labels = ['Budgets', 'Upcoming', 'Savings goals'];
+      Finder label(String text) =>
+          find.descendant(of: header, matching: find.text(text));
+      final rects = labels.map((text) => tester.getRect(label(text))).toList();
+      final gearCenter = tester.getCenter(find.byTooltip('Settings'));
+      final indicator = find.byKey(const Key('brass-toggle-indicator'));
+      final originalIndicator = tester.element(indicator);
+      for (final text in labels.skip(1)) {
+        final start = tester.getCenter(indicator).dx;
+        await tester.tap(label(text));
+        await tester.pump();
+        expect(tester.element(indicator), same(originalIndicator));
+        expect(tester.getCenter(indicator).dx, start);
+        expect(labels.map((value) => tester.getRect(label(value))), rects);
+        await tester.pump(const Duration(milliseconds: 80));
+        final midway = tester.getCenter(indicator).dx;
+        expect(midway, greaterThan(start));
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(indicator).dx, greaterThan(midway));
+        expect(labels.map((value) => tester.getRect(label(value))), rects);
+        expect(tester.getCenter(find.byTooltip('Settings')), gearCenter);
+      }
+    });
+  }
+
   testWidgets('Chat opens full-screen entry and accepts a transfer link', (
     tester,
   ) async {
@@ -116,7 +247,7 @@ void main() {
     await tester.pumpAndSettle();
     final entry = find.byType(EntryFormScreen);
     expect(tester.widget<EntryFormScreen>(entry).initialKind, 'expense');
-    expect(find.text('Upcoming'), findsNothing);
+    expect(find.text('Plan'), findsNothing);
     GoRouter.of(tester.element(entry)).go('/entry?kind=transfer');
     await tester.pumpAndSettle();
     expect(tester.widget<EntryFormScreen>(entry).initialKind, 'transfer');
@@ -190,9 +321,13 @@ void main() {
       }
 
       await checkGear('Chat');
-      for (final tab in ['Wealth', 'Cash flow', 'Goals', 'Upcoming']) {
+      for (final tab in ['Wealth', 'Cash flow', 'Plan']) {
         await tester.tap(find.text(tab).last);
         await tester.pumpAndSettle();
+        if (tab == 'Plan') {
+          await tester.tap(find.text('Upcoming'));
+          await tester.pumpAndSettle();
+        }
         final header = find.byType(TabHeader);
         final title = find.descendant(of: header, matching: find.text(tab));
         expect(tester.widget<Text>(title).style!.fontSize, 30);
@@ -207,11 +342,7 @@ void main() {
           const Offset(0, -160),
         );
         await tester.pumpAndSettle();
-        if (tab == 'Goals') {
-          expect(tester.widget<Text>(title).style!.fontSize, 30);
-          expect(tester.getCenter(gear), chatCenter);
-          continue;
-        }
+
         expect(tester.widget<Text>(title).style!.fontSize, closeTo(19, .01));
         await checkGear('$tab collapsed');
 
@@ -233,22 +364,6 @@ void main() {
       }
     },
   );
-
-  for (final (tab, copy) in [
-    (
-      'Goals',
-      'Save toward things like a laptop or a trip home. Coming in a later update.',
-    ),
-    ('Upcoming', 'No upcoming items yet.'),
-  ]) {
-    testWidgets('$tab has its own title and initial copy', (tester) async {
-      await start(tester);
-      await tester.tap(find.text(tab).last);
-      await tester.pumpAndSettle();
-      expect(find.text(tab), findsNWidgets(2));
-      expect(find.text(copy), findsOneWidget);
-    });
-  }
 
   testWidgets(
     'Wealth and Cash flow align their add buttons and open preset kinds',
@@ -332,10 +447,7 @@ void main() {
           )
           .first;
       final button = tester.getRect(addButton);
-      expect(
-        button.bottom,
-        lessThan(tester.getTopLeft(find.text('Upcoming')).dy),
-      );
+      expect(button.bottom, lessThan(tester.getTopLeft(find.text('Plan')).dy));
       expect(tester.getRect(lastRow).bottom, lessThanOrEqualTo(button.top));
     },
   );
