@@ -119,16 +119,16 @@ Wealth, Cash flow, and Plan use the same header. The large title collapses to a 
 ### Plan
 
 - The pinned switch offers Budgets, Upcoming, and Savings goals. The first visit opens Budgets. Returning from another bottom tab restores the last selected section. Back from Plan's Settings, schedule, editor, or settlement screens returns to the section they opened from.
-- Budgets links to the existing category budget editor, which is also available in Settings. Savings goals shows a placeholder.
+- Budgets shows overall spending and the overall limit above category limits. The month selector opens past months for review. The current view advances at the local month boundary and on resume. A selected past month stays open and read-only. In the current month the shared add button offers All expenses or Category, and a saved limit can be edited or removed from its row. Without an overall limit, show spending and No overall limit. Savings goals shows a placeholder.
 - Upcoming shows overdue items, today, and the next 30 local calendar days. Schedules also lists dates outside that window, and History records resolved occurrences. Add schedule uses the same active Expense and Income category tiles, More sheet, and New category action as manual entry.
 - Plan opens at `/plan`. Legacy `/goals` and `/upcoming` links go to `/plan?section=savings` and `/plan?section=upcoming` respectively. Open Upcoming in the account review sheet selects Upcoming directly.
 - Android reminders open Plan's Upcoming section. While an editor is open, queued taps preserve the draft and deduplicate by occurrence and revision. After the editor closes, Hazir rechecks the occurrence. It reviews current details for stale actions and shows the recorded outcome for a resolved occurrence. Opening a reminder never posts a ledger entry.
-- Moving budget editing into Plan, overall monthly limits, account-linked goals, per-item reminder settings, and due-date edits on individual occurrences are planned.
+- Account-linked goals, per-item reminder settings, and due-date edits on individual occurrences are planned.
 
 ### Settings
 
 - Main currency, theme, account and category management, and Assistant settings including the save threshold are available.
-- Money settings include Budget limits and the three warning levels. Interface language, app lock, backups, and export are planned.
+- Budget alerts in Money settings edits the three shared warning levels. Interface language, app lock, backups, and export are planned.
 
 ## 7. Money rules
 
@@ -151,9 +151,10 @@ Categories
 - The agent must use an existing category if one fits. If none fits, it asks Rao before creating a new one. Categories can be added, renamed and merged in Settings.
 
 Budget limits
-- Set an optional expense-category limit in its own currency. The last effective limit carries forward until it is changed or removed. Only the current month is editable, and earlier months keep their effective limits.
-- Count posted expenses in the budget currency. Convert a foreign expense with the snapshot for its local expense day. Missing quotes leave known spending and excluded counts visible, with the percentage and warning withheld.
-- Warning levels default to 50%, 80%, and 100% and are adjustable together in Settings. A committed expense save or edit reports the highest level it crossed. Past-month warnings name the affected month. Manual saves show immediate feedback and Chat shows it on the successful action card.
+- An overall monthly spending limit and category limits are independent. A posted expense counts toward the overall total and its category total, including in the overall total when it has no category limit or category ID. Income, transfers, and pending Upcoming items are excluded.
+- A first overall limit defaults to the main currency and offers a currency picker. Editing opens in the stored currency. The last effective limit and currency carry forward until changed or removed. Only the current month is editable, and earlier months keep their effective limits.
+- Convert a foreign expense with the snapshot for its local expense day. Plan and Chat show known spending and excluded counts when quotes are missing and omit the affected percentage, threshold, and amount left. Cash flow keeps category budget lines.
+- Warning levels default to 50%, 80%, and 100% and are adjustable together in Settings. A successful expense save, edit, or settlement reports one warning at the highest threshold crossed across complete scopes. If both cross the same highest threshold, the message names both. Backdated warnings name the affected month. Manual saves show immediate feedback and Chat shows it on the successful action card.
 
 Recurring and upcoming items
 - An item has an amount, currency, account, category, kind, local due date and repeat rule. A recurring edit applies from tomorrow. Today and prior dates keep the old rule, and missed occurrences stay pending. A monthly repeat retains its original day and clamps on shorter months. An annual February 29 rule uses February 28 in other years.
@@ -194,7 +195,7 @@ Tools (version one; each is a function the app exposes to the model)
 - Transactions: add_expense, add_income, add_transfer, update_transaction, delete_transaction.
 - Accounts: create_account, update_account, archive_account. Credit behavior is planned for Plan 4.
 - Categories: create_category (only after Rao agrees), rename_category, merge_categories.
-- Limits: set_budget_limit, remove_budget_limit.
+- Limits: set_budget_limit and remove_budget_limit for an explicitly selected overall scope or an expense category. Confirm the scope, effective month, currency, and old and new limits. A changed preview needs a new confirmation. When the model assumes the scope of a set or remove request, Chat asks “All expenses or a specific category?” before offering a confirmation.
 - Upcoming: add_upcoming_item, update_upcoming_item, delete_upcoming_item, mark_upcoming_paid, skip_upcoming.
 - Planned for Plan 4, Goals tools cover creation, changes, contributions, and release.
 - Planned for Plan 4, debt tools cover lending, borrowing, and repayment.

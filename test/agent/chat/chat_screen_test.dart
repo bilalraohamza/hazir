@@ -425,6 +425,111 @@ void main() {
     },
   );
 
+  for (final remove in [false, true]) {
+    testWidgets(
+      'Chat clarifies an assumed scope before ${remove ? 'removing' : 'setting'} a budget',
+      (tester) async {
+        final name = remove ? 'remove_budget_limit' : 'set_budget_limit';
+        const oldLimit = Money(70000, 'CNY');
+        const requestedLimit = Money(50000, 'CNY');
+        final args = {
+          'scope': 'overall',
+          if (!remove) ...{'amount': '500', 'currency': 'CNY'},
+        };
+        await open(tester, [
+          () => tool(name, {
+            ...args,
+            'assumed': ['scope'],
+          }),
+          () => tool(name, args),
+          () => reply,
+        ], fixedClock: true);
+        final budgets = providers(tester).read(budgetLimitServiceProvider);
+        if (remove) await budgets.setOverallLimit(fixture.now, oldLimit);
+
+        await submit(
+          tester,
+          remove ? 'Remove my budget' : 'Set my budget to ¥500',
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('All expenses or a specific category?'),
+          findsOneWidget,
+        );
+        expect(find.byType(ChatActionCard), findsNothing);
+        expect((await latest()).actions, isEmpty);
+        expect(
+          await budgets.overallLimit(fixture.now),
+          remove ? oldLimit : null,
+        );
+        expect(await entries(), isEmpty);
+
+        await submit(tester, 'All expenses');
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm'), findsOneWidget);
+        expect(
+          await budgets.overallLimit(fixture.now),
+          remove ? oldLimit : null,
+        );
+        await tester.tap(find.text('Confirm'));
+        await tester.pumpAndSettle();
+        expect(
+          await budgets.overallLimit(fixture.now),
+          remove ? null : requestedLimit,
+        );
+      },
+    );
+  }
+
+  testWidgets('overall limit changes require fresh Chat confirmation', (
+    tester,
+  ) async {
+    await open(tester, [
+      () => tool('set_budget_limit', {
+        'scope': 'overall',
+        'amount': '100',
+        'currency': 'CNY',
+      }),
+      () => reply,
+    ], fixedClock: true);
+    final budgets = providers(tester).read(budgetLimitServiceProvider);
+    await submit(tester, 'Set my overall spending limit to 100 CNY');
+    await tester.pumpAndSettle();
+    expect(find.text('All expenses, CNY'), findsOneWidget);
+    expect(find.text('No previous limit'), findsOneWidget);
+    expect(await budgets.overallLimit(fixture.now), isNull);
+
+    await budgets.setOverallLimit(fixture.now, const Money(7000, 'CNY'));
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(await budgets.overallLimit(fixture.now), const Money(7000, 'CNY'));
+    final pending = find.ancestor(
+      of: find.text('Confirm'),
+      matching: find.byType(ChatActionCard),
+    );
+    expect(
+      find.descendant(
+        of: pending,
+        matching: find.text('Previous limit ¥70.00'),
+      ),
+      findsOneWidget,
+    );
+    expect((await latest()).actions.map((row) => row.status), [
+      'failed',
+      'pending',
+    ]);
+
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(await budgets.overallLimit(fixture.now), const Money(10000, 'CNY'));
+    expect((await latest()).actions.map((row) => row.status), [
+      'failed',
+      'confirmed',
+    ]);
+    expect(await entries(), isEmpty);
+  });
+
   for (final (amount, confirm, threshold) in [
     ('50', false, 50),
     ('500', true, 100),
@@ -441,9 +546,14 @@ void main() {
       await scope
           .read(budgetLimitServiceProvider)
           .setLimit(food.id, fixture.now, const Money(10000, 'CNY'));
+      await scope
+          .read(budgetLimitServiceProvider)
+          .setOverallLimit(fixture.now, const Money(10000, 'CNY'));
       await submit(tester);
       await tester.pumpAndSettle();
-      final warning = find.textContaining('budget reached $threshold%');
+      final warning = find.text(
+        'Overall and Food budgets reached $threshold%.',
+      );
       if (confirm) {
         expect(warning, findsNothing);
         await tester.tap(find.text('Confirm'));

@@ -943,7 +943,7 @@ void main() {
     'version 6 uses the exact approved system prompt before the context',
     () async {
       final built = await context.build();
-      expect(systemPromptVersion, 8);
+      expect(systemPromptVersion, 9);
       expect(
         systemPrompt(built),
         ('''You are Hazir, the money assistant inside Rao's budget app. You only help with Rao's money in Hazir: recording, changing and looking up his accounts, entries, categories, budgets, upcoming items and settings, and answering questions about them. Your tools are the complete list of what you can do.
@@ -993,7 +993,9 @@ Choosing the action
 
 Questions
 - For questions about balances, spending, entries, rates or whether Rao can afford something, call the read tools and answer in one or two sentences.
-- For budget questions use get_budget_status. For upcoming dates use get_upcoming, including when you need to identify a schedule or one due occurrence.
+- For budget questions use get_budget_status and report its exact figures. If entries were excluded, state the known spending and excluded count without guessing a percentage or remaining amount.
+- For limit changes, ask whether the limit applies to all expenses or a category if unclear. Send scope overall only for an explicitly selected overall limit, or use category_id for a category.
+- For upcoming dates use get_upcoming, including when you need to identify a schedule or one due occurrence.
 - If a result says partial or rates_missing, or a budget reports excluded entries, explain the missing rates. Do not give a definite affordability verdict or budget percentage from incomplete figures.
 - Budget crossing feedback is shown on the successful action card. Do not repeat it unless Rao asks.
 

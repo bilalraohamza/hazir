@@ -3,7 +3,6 @@ import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/features/agent/chat/chat_screen.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
 import 'package:budget_app/features/entry/entry_form_screen.dart';
-import 'package:budget_app/features/settings/budget_limits_screen.dart';
 import 'package:budget_app/features/settings/settings_screen.dart';
 import 'package:budget_app/features/spending/spending_screen.dart';
 import 'package:budget_app/features/wealth/wealth_screen.dart';
@@ -133,13 +132,13 @@ void main() {
       await tester.tap(find.text('Plan').last);
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.toString(), '/plan');
-      expect(find.text('Manage budget limits'), findsOneWidget);
-      await tester.tap(find.text('Manage budget limits'));
+      expect(find.text('No overall limit'), findsOneWidget);
+      await tester.tap(find.byTooltip('Add budget limit'));
       await tester.pumpAndSettle();
-      expect(find.byType(BudgetLimitsScreen), findsOneWidget);
-      await tester.pageBack();
+      expect(find.text('All expenses'), findsOneWidget);
+      Navigator.of(tester.element(find.text('All expenses'))).pop();
       await tester.pumpAndSettle();
-      expect(find.text('Manage budget limits'), findsOneWidget);
+      expect(find.text('No overall limit'), findsOneWidget);
 
       await tester.tap(find.text('Upcoming'));
       await tester.pumpAndSettle();

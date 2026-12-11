@@ -3517,6 +3517,281 @@ class BudgetLimitsCompanion extends UpdateCompanion<BudgetLimit> {
   }
 }
 
+class $OverallBudgetLimitsTable extends OverallBudgetLimits
+    with TableInfo<$OverallBudgetLimitsTable, OverallBudgetLimit> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OverallBudgetLimitsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _monthMeta = const VerificationMeta('month');
+  @override
+  late final GeneratedColumn<String> month = GeneratedColumn<String>(
+    'month',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _amountMinorMeta = const VerificationMeta(
+    'amountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> amountMinor = GeneratedColumn<int>(
+    'amount_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _currencyMeta = const VerificationMeta(
+    'currency',
+  );
+  @override
+  late final GeneratedColumn<String> currency = GeneratedColumn<String>(
+    'currency',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [month, amountMinor, currency];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'overall_budget_limits';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<OverallBudgetLimit> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('month')) {
+      context.handle(
+        _monthMeta,
+        month.isAcceptableOrUnknown(data['month']!, _monthMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_monthMeta);
+    }
+    if (data.containsKey('amount_minor')) {
+      context.handle(
+        _amountMinorMeta,
+        amountMinor.isAcceptableOrUnknown(
+          data['amount_minor']!,
+          _amountMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('currency')) {
+      context.handle(
+        _currencyMeta,
+        currency.isAcceptableOrUnknown(data['currency']!, _currencyMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {month};
+  @override
+  OverallBudgetLimit map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OverallBudgetLimit(
+      month: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}month'],
+      )!,
+      amountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount_minor'],
+      ),
+      currency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency'],
+      ),
+    );
+  }
+
+  @override
+  $OverallBudgetLimitsTable createAlias(String alias) {
+    return $OverallBudgetLimitsTable(attachedDatabase, alias);
+  }
+}
+
+class OverallBudgetLimit extends DataClass
+    implements Insertable<OverallBudgetLimit> {
+  final String month;
+  final int? amountMinor;
+  final String? currency;
+  const OverallBudgetLimit({
+    required this.month,
+    this.amountMinor,
+    this.currency,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['month'] = Variable<String>(month);
+    if (!nullToAbsent || amountMinor != null) {
+      map['amount_minor'] = Variable<int>(amountMinor);
+    }
+    if (!nullToAbsent || currency != null) {
+      map['currency'] = Variable<String>(currency);
+    }
+    return map;
+  }
+
+  OverallBudgetLimitsCompanion toCompanion(bool nullToAbsent) {
+    return OverallBudgetLimitsCompanion(
+      month: Value(month),
+      amountMinor: amountMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(amountMinor),
+      currency: currency == null && nullToAbsent
+          ? const Value.absent()
+          : Value(currency),
+    );
+  }
+
+  factory OverallBudgetLimit.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OverallBudgetLimit(
+      month: serializer.fromJson<String>(json['month']),
+      amountMinor: serializer.fromJson<int?>(json['amountMinor']),
+      currency: serializer.fromJson<String?>(json['currency']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'month': serializer.toJson<String>(month),
+      'amountMinor': serializer.toJson<int?>(amountMinor),
+      'currency': serializer.toJson<String?>(currency),
+    };
+  }
+
+  OverallBudgetLimit copyWith({
+    String? month,
+    Value<int?> amountMinor = const Value.absent(),
+    Value<String?> currency = const Value.absent(),
+  }) => OverallBudgetLimit(
+    month: month ?? this.month,
+    amountMinor: amountMinor.present ? amountMinor.value : this.amountMinor,
+    currency: currency.present ? currency.value : this.currency,
+  );
+  OverallBudgetLimit copyWithCompanion(OverallBudgetLimitsCompanion data) {
+    return OverallBudgetLimit(
+      month: data.month.present ? data.month.value : this.month,
+      amountMinor: data.amountMinor.present
+          ? data.amountMinor.value
+          : this.amountMinor,
+      currency: data.currency.present ? data.currency.value : this.currency,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OverallBudgetLimit(')
+          ..write('month: $month, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currency: $currency')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(month, amountMinor, currency);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OverallBudgetLimit &&
+          other.month == this.month &&
+          other.amountMinor == this.amountMinor &&
+          other.currency == this.currency);
+}
+
+class OverallBudgetLimitsCompanion extends UpdateCompanion<OverallBudgetLimit> {
+  final Value<String> month;
+  final Value<int?> amountMinor;
+  final Value<String?> currency;
+  final Value<int> rowid;
+  const OverallBudgetLimitsCompanion({
+    this.month = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.currency = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OverallBudgetLimitsCompanion.insert({
+    required String month,
+    this.amountMinor = const Value.absent(),
+    this.currency = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : month = Value(month);
+  static Insertable<OverallBudgetLimit> custom({
+    Expression<String>? month,
+    Expression<int>? amountMinor,
+    Expression<String>? currency,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (month != null) 'month': month,
+      if (amountMinor != null) 'amount_minor': amountMinor,
+      if (currency != null) 'currency': currency,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OverallBudgetLimitsCompanion copyWith({
+    Value<String>? month,
+    Value<int?>? amountMinor,
+    Value<String?>? currency,
+    Value<int>? rowid,
+  }) {
+    return OverallBudgetLimitsCompanion(
+      month: month ?? this.month,
+      amountMinor: amountMinor ?? this.amountMinor,
+      currency: currency ?? this.currency,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (month.present) {
+      map['month'] = Variable<String>(month.value);
+    }
+    if (amountMinor.present) {
+      map['amount_minor'] = Variable<int>(amountMinor.value);
+    }
+    if (currency.present) {
+      map['currency'] = Variable<String>(currency.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OverallBudgetLimitsCompanion(')
+          ..write('month: $month, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currency: $currency, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $UpcomingSchedulesTable extends UpcomingSchedules
     with TableInfo<$UpcomingSchedulesTable, UpcomingSchedule> {
   @override
@@ -4951,6 +5226,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $ChatMessagesTable chatMessages = $ChatMessagesTable(this);
   late final $ChatActionsTable chatActions = $ChatActionsTable(this);
   late final $BudgetLimitsTable budgetLimits = $BudgetLimitsTable(this);
+  late final $OverallBudgetLimitsTable overallBudgetLimits =
+      $OverallBudgetLimitsTable(this);
   late final $UpcomingSchedulesTable upcomingSchedules =
       $UpcomingSchedulesTable(this);
   late final $UpcomingOccurrencesTable upcomingOccurrences =
@@ -4968,6 +5245,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     chatMessages,
     chatActions,
     budgetLimits,
+    overallBudgetLimits,
     upcomingSchedules,
     upcomingOccurrences,
   ];
@@ -7909,6 +8187,197 @@ typedef $$BudgetLimitsTableProcessedTableManager =
       BudgetLimit,
       PrefetchHooks Function({bool categoryId})
     >;
+typedef $$OverallBudgetLimitsTableCreateCompanionBuilder =
+    OverallBudgetLimitsCompanion Function({
+      required String month,
+      Value<int?> amountMinor,
+      Value<String?> currency,
+      Value<int> rowid,
+    });
+typedef $$OverallBudgetLimitsTableUpdateCompanionBuilder =
+    OverallBudgetLimitsCompanion Function({
+      Value<String> month,
+      Value<int?> amountMinor,
+      Value<String?> currency,
+      Value<int> rowid,
+    });
+
+class $$OverallBudgetLimitsTableFilterComposer
+    extends Composer<_$AppDatabase, $OverallBudgetLimitsTable> {
+  $$OverallBudgetLimitsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get month => $composableBuilder(
+    column: $table.month,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$OverallBudgetLimitsTableOrderingComposer
+    extends Composer<_$AppDatabase, $OverallBudgetLimitsTable> {
+  $$OverallBudgetLimitsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get month => $composableBuilder(
+    column: $table.month,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$OverallBudgetLimitsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $OverallBudgetLimitsTable> {
+  $$OverallBudgetLimitsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get month =>
+      $composableBuilder(column: $table.month, builder: (column) => column);
+
+  GeneratedColumn<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get currency =>
+      $composableBuilder(column: $table.currency, builder: (column) => column);
+}
+
+class $$OverallBudgetLimitsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $OverallBudgetLimitsTable,
+          OverallBudgetLimit,
+          $$OverallBudgetLimitsTableFilterComposer,
+          $$OverallBudgetLimitsTableOrderingComposer,
+          $$OverallBudgetLimitsTableAnnotationComposer,
+          $$OverallBudgetLimitsTableCreateCompanionBuilder,
+          $$OverallBudgetLimitsTableUpdateCompanionBuilder,
+          (
+            OverallBudgetLimit,
+            BaseReferences<
+              _$AppDatabase,
+              $OverallBudgetLimitsTable,
+              OverallBudgetLimit
+            >,
+          ),
+          OverallBudgetLimit,
+          PrefetchHooks Function()
+        > {
+  $$OverallBudgetLimitsTableTableManager(
+    _$AppDatabase db,
+    $OverallBudgetLimitsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OverallBudgetLimitsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OverallBudgetLimitsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$OverallBudgetLimitsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> month = const Value.absent(),
+                Value<int?> amountMinor = const Value.absent(),
+                Value<String?> currency = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OverallBudgetLimitsCompanion(
+                month: month,
+                amountMinor: amountMinor,
+                currency: currency,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String month,
+                Value<int?> amountMinor = const Value.absent(),
+                Value<String?> currency = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OverallBudgetLimitsCompanion.insert(
+                month: month,
+                amountMinor: amountMinor,
+                currency: currency,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$OverallBudgetLimitsTable, OverallBudgetLimit>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $OverallBudgetLimitsTable,
+                    OverallBudgetLimit
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$OverallBudgetLimitsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $OverallBudgetLimitsTable,
+      OverallBudgetLimit,
+      $$OverallBudgetLimitsTableFilterComposer,
+      $$OverallBudgetLimitsTableOrderingComposer,
+      $$OverallBudgetLimitsTableAnnotationComposer,
+      $$OverallBudgetLimitsTableCreateCompanionBuilder,
+      $$OverallBudgetLimitsTableUpdateCompanionBuilder,
+      (
+        OverallBudgetLimit,
+        BaseReferences<
+          _$AppDatabase,
+          $OverallBudgetLimitsTable,
+          OverallBudgetLimit
+        >,
+      ),
+      OverallBudgetLimit,
+      PrefetchHooks Function()
+    >;
 typedef $$UpcomingSchedulesTableCreateCompanionBuilder =
     UpcomingSchedulesCompanion Function({
       Value<int> id,
@@ -8859,6 +9328,8 @@ class $AppDatabaseManager {
       $$ChatActionsTableTableManager(_db, _db.chatActions);
   $$BudgetLimitsTableTableManager get budgetLimits =>
       $$BudgetLimitsTableTableManager(_db, _db.budgetLimits);
+  $$OverallBudgetLimitsTableTableManager get overallBudgetLimits =>
+      $$OverallBudgetLimitsTableTableManager(_db, _db.overallBudgetLimits);
   $$UpcomingSchedulesTableTableManager get upcomingSchedules =>
       $$UpcomingSchedulesTableTableManager(_db, _db.upcomingSchedules);
   $$UpcomingOccurrencesTableTableManager get upcomingOccurrences =>

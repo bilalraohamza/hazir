@@ -121,10 +121,13 @@ void main() {
     await scope
         .read(budgetLimitServiceProvider)
         .setLimit(1, DateTime.now(), const Money(10000, 'CNY'));
+    await scope
+        .read(budgetLimitServiceProvider)
+        .setOverallLimit(DateTime.now(), const Money(10000, 'CNY'));
     await t.enterText(find.byKey(const Key('Amount')), '100');
     await tap(t, 'Save');
     expect(await rows(t), hasLength(1));
-    expect(find.text('Food budget reached 100%.'), findsOneWidget);
+    expect(find.text('Overall and Food budgets reached 100%.'), findsOneWidget);
   });
   testWidgets('saving 28 Food WeChat creates one expense', (t) async {
     await open(t);

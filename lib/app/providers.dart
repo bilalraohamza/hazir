@@ -143,6 +143,11 @@ final budgetStatusProvider = StreamProvider.autoDispose
       return ref.watch(budgetLimitServiceProvider).watchStatus(month);
     });
 
+final monthlyBudgetStatusProvider = StreamProvider.autoDispose
+    .family<MonthlyBudgetStatus, DateTime>((ref, month) {
+      return ref.watch(budgetLimitServiceProvider).watchMonthStatus(month);
+    });
+
 final budgetWarningLevelsProvider =
     StreamProvider.autoDispose<BudgetWarningLevels>(
       (ref) => watchBudgetWarningLevels(ref.watch(databaseProvider)),

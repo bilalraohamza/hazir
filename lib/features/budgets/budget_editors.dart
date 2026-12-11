@@ -8,115 +8,48 @@ import '../../core/money/currency.dart';
 import '../../core/money/money.dart';
 import '../../data/db/app_database.dart';
 import '../../ui/theme/app_colors.dart';
-import '../../ui/widgets/amount_text.dart';
+import '../../ui/widgets/brass_toggle.dart';
 import '../../ui/widgets/category_icons.dart';
 import '../../ui/widgets/money_input.dart';
-import '../../ui/widgets/page_header.dart';
-import '../budgets/budget_warning_levels.dart';
-import 'categories_screen.dart';
+import 'budget_warning_levels.dart';
+import 'budget_limit_service.dart';
 
-class BudgetLimitsScreen extends ConsumerWidget {
-  const BudgetLimitsScreen({super.key});
+Future<void> showBudgetAlertsEditor(
+  BuildContext context,
+  BudgetWarningLevels levels,
+) async {
+  await _showEditor<void>(context, _WarningLevelsEditor(levels: levels));
+}
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final now = DateTime.now();
-    final month = DateTime(now.year, now.month);
-    final categories = ref.watch(settingsCategoriesProvider);
-    final statuses = ref.watch(budgetStatusProvider(month));
-    final warningLevels = ref.watch(budgetWarningLevelsProvider);
-    final mainCurrency = ref.watch(mainCurrencyProvider).value;
-    final colors = Theme.of(context).extension<AppColors>()!;
-    final text = Theme.of(context).textTheme;
-    final levels = warningLevels.value;
-    final limits = {
-      for (final status in statuses.value ?? const [])
-        status.category.id: status.limit,
-    };
-
-    return Scaffold(
-      appBar: PageHeader(
-        title: const Text('Budget limits'),
-        onBack: () => Navigator.pop(context),
-      ),
-      body: SafeArea(
-        top: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
-          children: [
-            Text(DateFormat('MMMM y').format(month), style: text.titleMedium),
-            const SizedBox(height: 8),
-            if (categories.hasError || statuses.hasError)
-              const Text('Could not load budget limits.')
-            else if (categories.value == null ||
-                statuses.value == null ||
-                mainCurrency == null)
-              const Text('Loading budget limits…')
-            else
-              for (final category in categories.value!)
-                if (category.kind == 'expense' && !category.archived) ...[
-                  _BudgetRow(
-                    key: ValueKey('budget-setting-category-${category.id}'),
-                    leading: PhosphorIcon(
-                      categoryIcon(category.iconKey),
-                      color: colors.muted,
-                      duotoneSecondaryColor: colors.muted,
-                      duotoneSecondaryOpacity: .2,
-                    ),
-                    title: category.name,
-                    value: switch (limits[category.id]) {
-                      final limit? => AmountText(limit, size: 16),
-                      null => Text(
-                        'No limit',
-                        style: text.bodyMedium?.copyWith(color: colors.muted),
-                      ),
-                    },
-                    onTap: () => _showEditor(
-                      context,
-                      _LimitEditor(
-                        category: category,
-                        month: month,
-                        currency: mainCurrency,
-                        limit: limits[category.id],
-                      ),
-                    ),
-                  ),
-                  Divider(height: .7, thickness: .7, color: colors.rule),
-                ],
-            const SizedBox(height: 16),
-            _BudgetRow(
-              key: const ValueKey('budget-warning-levels'),
-              title: 'Warning levels',
-              value: Text(
-                levels?.values.map((level) => '$level%').join(' / ') ??
-                    (warningLevels.hasError ? 'Unavailable' : 'Loading…'),
-                style: text.bodyMedium?.copyWith(color: colors.muted),
-              ),
-              onTap: levels == null
-                  ? null
-                  : () => _showEditor(
-                      context,
-                      _WarningLevelsEditor(levels: levels),
-                    ),
-            ),
-            Divider(height: .7, thickness: .7, color: colors.rule),
-          ],
-        ),
-      ),
-    );
-  }
+Future<void> showBudgetLimitEditor(
+  BuildContext context, {
+  required DateTime month,
+  required String currency,
+  required MonthlyBudgetStatus status,
+  required List<Category> categories,
+  BudgetStatus? categoryBudget,
+  bool editOverall = false,
+}) async {
+  await _showEditor<void>(
+    context,
+    _LimitEditor(
+      month: month,
+      currency: currency,
+      status: status,
+      categories: categories,
+      categoryBudget: categoryBudget,
+      editOverall: editOverall,
+    ),
+  );
 }
 
 class _BudgetRow extends StatelessWidget {
   const _BudgetRow({
-    super.key,
-    this.leading,
     required this.title,
     required this.value,
     required this.onTap,
   });
 
-  final Widget? leading;
   final String title;
   final Widget value;
   final VoidCallback? onTap;
@@ -126,7 +59,6 @@ class _BudgetRow extends StatelessWidget {
     final colors = Theme.of(context).extension<AppColors>()!;
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: leading,
       title: Text(title),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -219,29 +151,54 @@ class _BudgetEditor extends StatelessWidget {
 
 class _LimitEditor extends ConsumerStatefulWidget {
   const _LimitEditor({
-    required this.category,
     required this.month,
     required this.currency,
-    required this.limit,
+    required this.status,
+    required this.categories,
+    required this.categoryBudget,
+    required this.editOverall,
   });
 
-  final Category category;
   final DateTime month;
   final String currency;
-  final Money? limit;
+  final MonthlyBudgetStatus status;
+  final List<Category> categories;
+  final BudgetStatus? categoryBudget;
+  final bool editOverall;
+  bool get editing => editOverall || categoryBudget != null;
 
   @override
   ConsumerState<_LimitEditor> createState() => _LimitEditorState();
 }
 
 class _LimitEditorState extends ConsumerState<_LimitEditor> {
-  late String currency = widget.limit?.currency ?? widget.currency;
-  late final amount = TextEditingController(
-    text: switch (widget.limit) {
-      final limit? => formatMoney(limit, withSymbol: false),
-      null => '',
-    },
-  );
+  late bool overall = widget.categoryBudget == null;
+  late Category? category =
+      widget.categoryBudget?.category ?? widget.categories.firstOrNull;
+  late String currency = _existingLimit?.currency ?? widget.currency;
+  late final amount = TextEditingController(text: _existingAmount);
+
+  Money? get _existingLimit => overall
+      ? widget.status.overall.limit
+      : widget.status.categories
+            .where((row) => row.category.id == category?.id)
+            .firstOrNull
+            ?.limit;
+  String get _existingAmount {
+    final limit = _existingLimit;
+    return limit == null ? '' : formatMoney(limit, withSymbol: false);
+  }
+
+  void _selectScope({required bool all, Category? selected}) {
+    setState(() {
+      overall = all;
+      if (selected != null) category = selected;
+      currency = _existingLimit?.currency ?? widget.currency;
+      amount.text = _existingAmount;
+      error = null;
+    });
+  }
+
   bool saving = false;
   String? error;
 
@@ -283,14 +240,26 @@ class _LimitEditorState extends ConsumerState<_LimitEditor> {
     });
     try {
       final service = ref.read(budgetLimitServiceProvider);
+      final id = category?.id;
+      if (!overall && id == null) {
+        throw const FormatException('Choose an expense category.');
+      }
       if (remove) {
-        await service.removeLimit(widget.category.id, widget.month);
+        if (overall) {
+          await service.removeOverallLimit(widget.month);
+        } else {
+          await service.removeLimit(id!, widget.month);
+        }
       } else {
         final limit = Money.parse(amount.text, currency);
         if (limit.minor <= 0) {
           throw const FormatException('Enter a positive limit.');
         }
-        await service.setLimit(widget.category.id, widget.month, limit);
+        if (overall) {
+          await service.setOverallLimit(widget.month, limit);
+        } else {
+          await service.setLimit(id!, widget.month, limit);
+        }
       }
       if (mounted) Navigator.pop(context);
     } on FormatException catch (failure) {
@@ -306,8 +275,40 @@ class _LimitEditorState extends ConsumerState<_LimitEditor> {
 
   @override
   Widget build(BuildContext context) => _BudgetEditor(
-    title: '${widget.category.name} budget',
+    title: widget.editing ? 'Edit budget limit' : 'Add budget limit',
     fields: [
+      if (widget.editing)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Applies to'),
+          trailing: Text(overall ? 'All expenses' : category!.name),
+        )
+      else
+        BrassToggle(
+          options: const [('All expenses', true), ('Category', false)],
+          selected: overall,
+          onChanged: (all) {
+            if (!saving) _selectScope(all: all);
+          },
+        ),
+      if (!widget.editing && !overall)
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final item in widget.categories)
+              ChoiceChip(
+                key: ValueKey('budget-picker-category-${item.id}'),
+                label: Text(item.name),
+                avatar: PhosphorIcon(categoryIcon(item.iconKey), size: 16),
+                selected: item.id == category?.id,
+                selectedColor: Theme.of(context).extension<AppColors>()!.brass,
+                onSelected: saving
+                    ? null
+                    : (_) => _selectScope(all: false, selected: item),
+              ),
+          ],
+        ),
       ListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('Limit amount'),
@@ -327,10 +328,15 @@ class _LimitEditorState extends ConsumerState<_LimitEditor> {
         value: Text('${currencyName(currency)} $currency'),
         onTap: saving ? null : pickCurrency,
       ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Month'),
+        trailing: Text(DateFormat('MMMM y').format(widget.month)),
+      ),
     ],
     error: error,
     onSave: saving ? null : () => submit(),
-    onRemove: widget.limit == null || saving
+    onRemove: !widget.editing || _existingLimit == null || saving
         ? null
         : () => submit(remove: true),
   );

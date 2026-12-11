@@ -19,6 +19,7 @@ extension ChatMessageText on ChatMessage {
     ChatMessages,
     ChatActions,
     BudgetLimits,
+    OverallBudgetLimits,
     UpcomingSchedules,
     UpcomingOccurrences,
   ],
@@ -27,7 +28,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -66,6 +67,9 @@ class AppDatabase extends _$AppDatabase {
           await migrator.createTable(upcomingOccurrences);
         } else if (from < 9) {
           await migrator.alterTable(TableMigration(upcomingOccurrences));
+        }
+        if (from < 10) {
+          await migrator.createTable(overallBudgetLimits);
         }
       });
     },

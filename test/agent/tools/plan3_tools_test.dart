@@ -70,6 +70,115 @@ void main() {
   );
 
   test(
+    'overall writes require explicit scope and revalidate the old limit',
+    () async {
+      const name = 'set_budget_limit';
+      expect(await tool(name).validate!(cny), isA<ToolError>());
+      final pending = await preview(name, {'scope': 'overall', ...cny});
+      expect(pending.data, containsPair('scope', 'overall'));
+      expect(pending.data, containsPair('month', '2026-12'));
+      expect(pending.data['limit'], containsPair('currency', 'CNY'));
+      await write(name, {'scope': 'overall', ...cny, 'amount': '100'});
+      expect(
+        await tool(name).execute!(pending.data),
+        isA<ToolError>().having((e) => e.code, 'code', 'changed'),
+      );
+      final refreshed = await preview(name, {'scope': 'overall', ...cny});
+      expect(refreshed.data['old_limit'], containsPair('minor', 10000));
+      await write('remove_budget_limit', {'scope': 'overall'});
+      now = DateTime(2027, 1, 1);
+      final state = ok(await tool('get_budget_status').run!({})).data;
+      expect(state['overall'], containsPair('limit', null));
+      final lastMonth = ok(
+        await tool('get_budget_status').run!({'month': '2026-12'}),
+      ).data;
+      expect(lastMonth['overall'], containsPair('limit', null));
+    },
+  );
+
+  test(
+    'one warning names both scopes when their highest crossing ties',
+    () async {
+      await write('set_budget_limit', {
+        'scope': 'overall',
+        ...cny,
+        'amount': '100',
+      });
+      await write('set_budget_limit', {
+        'category_id': 1,
+        ...cny,
+        'amount': '100',
+      });
+      final saved = await write('add_expense', {
+        ...cny,
+        'amount': '80',
+        'account_id': 1,
+        'category_id': 1,
+      });
+      final warning = saved.data['budget_warning'] as Map;
+      expect(warning['threshold'], 80);
+      expect(warning['message'], contains('Food'));
+      expect(warning['message'], contains('Overall'));
+    },
+  );
+
+  test(
+    'an incomplete category still allows a complete overall warning',
+    () async {
+      await write('set_budget_limit', {
+        'scope': 'overall',
+        ...cny,
+        'amount': '100',
+      });
+      await write('set_budget_limit', {
+        'category_id': 1,
+        'currency': 'PKR',
+        'amount': '10000',
+      });
+      final saved = await write('add_expense', {
+        ...cny,
+        'amount': '80',
+        'account_id': 1,
+        'category_id': 1,
+      });
+      final warning = saved.data['budget_warning'] as Map;
+      expect(warning['threshold'], 80);
+      expect(warning['message'], 'Overall budget reached 80%.');
+      final read = ok(await tool('get_budget_status').run!({})).data;
+      expect(
+        (read['budgets'] as List).single,
+        containsPair('excluded_count', 1),
+      );
+      expect(read['overall'], containsPair('percentage', '80'));
+    },
+  );
+
+  test(
+    'a save crossing different levels reports only the highest scope',
+    () async {
+      await write('set_budget_limit', {
+        'scope': 'overall',
+        ...cny,
+        'amount': '100',
+      });
+      await write('set_budget_limit', {
+        'category_id': 1,
+        ...cny,
+        'amount': '180',
+      });
+      final saved = await write('add_expense', {
+        ...cny,
+        'amount': '100',
+        'account_id': 1,
+        'category_id': 1,
+      });
+      final warning = saved.data['budget_warning'] as Map;
+      expect(warning['threshold'], 100);
+      expect(warning['message'], 'Overall budget reached 100%.');
+    },
+  );
+
+  test(
     'Upcoming tools add, update, read and cancel a distant one-time obligation',
     () async {
       final added = await write('add_upcoming_item', {
@@ -233,6 +342,9 @@ void main() {
     await scope
         .read(budgetLimitServiceProvider)
         .setLimit(1, now, const Money(10000, 'CNY'));
+    await scope
+        .read(budgetLimitServiceProvider)
+        .setOverallLimit(now, const Money(10000, 'CNY'));
     now = DateTime(2026, 12, 8);
     final id = await upcoming.createSchedule(
       TransactionDraft(
@@ -251,7 +363,7 @@ void main() {
     expect(saved.data['budget_warning'], containsPair('threshold', 80));
     expect(
       (saved.data['budget_warning'] as Map)['message'],
-      contains('November 2026'),
+      'Overall and Food budgets reached 80% for November 2026.',
     );
     expect(saved.data['posted_at'], startsWith('2026-11-30'));
     final replay = ok(await tool('mark_upcoming_paid').execute!(proposal.data));
@@ -267,6 +379,11 @@ void main() {
           .read(budgetLimitServiceProvider)
           .setLimit(1, now, const Money(10000, 'CNY'));
       now = DateTime(2026, 12, 8);
+      now = DateTime(2026, 11, 20);
+      await scope
+          .read(budgetLimitServiceProvider)
+          .setOverallLimit(now, const Money(10000, 'CNY'));
+      now = DateTime(2026, 12, 8);
       final entry = await write('add_expense', {
         'account_id': 1,
         'category_id': 1,
@@ -277,7 +394,7 @@ void main() {
       expect(entry.data['budget_warning'], containsPair('threshold', 80));
       expect(
         (entry.data['budget_warning'] as Map)['message'],
-        contains('November 2026'),
+        'Overall and Food budgets reached 80% for November 2026.',
       );
       final id = entry.data['transaction_id'];
       final moved = await write('edit_entry', {

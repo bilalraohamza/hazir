@@ -1,4 +1,7 @@
+import 'package:budget_app/app/providers.dart';
 import 'package:budget_app/core/money/money.dart';
+import 'package:budget_app/features/agent/tools/tool_spec.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:budget_app/data/db/app_database.dart';
 import 'package:budget_app/features/budgets/budget_limit_service.dart';
 import 'package:budget_app/features/categories/category_service.dart';
@@ -70,7 +73,7 @@ void main() {
 
   Future<void> openBudgetSettings(WidgetTester tester) async {
     await tap(tester, find.byTooltip('Settings'));
-    await tap(tester, key('settings-budget-limits'));
+    await tap(tester, key('settings-budget-alerts'));
   }
 
   Future<int> expense(int category, Money amount, {DateTime? at}) =>
@@ -90,15 +93,208 @@ void main() {
     }
   }
 
-  testWidgets('Budget settings set, edit and remove active expense limits', (
+  for (final resume in [false, true]) {
+    testWidgets(
+      'Plan follows the local month rollover ${resume ? 'on resume' : 'while open'}',
+      (tester) async {
+        fixture.now = DateTime(2026, 12, 31, 23, 59, 58);
+        budgetClock = fixture.now;
+        await tester.runAsync(
+          () => budgets.setOverallLimit(fixture.now, const Money(10000, 'CNY')),
+        );
+        await tester.binding.setSurfaceSize(const Size(430, 1000));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          fixture.build(ledger: ledger, upcomingClock: () => fixture.now),
+        );
+        await tester.pumpAndSettle();
+        await tap(tester, find.text('Plan').last);
+        expect(find.text('December 2026'), findsOneWidget);
+        expect(find.byTooltip('Add budget limit'), findsOneWidget);
+
+        void lifecycle(AppLifecycleState state) =>
+            tester.binding.handleAppLifecycleStateChanged(state);
+        if (resume) {
+          lifecycle(AppLifecycleState.inactive);
+          lifecycle(AppLifecycleState.hidden);
+          lifecycle(AppLifecycleState.paused);
+        }
+        fixture.now = DateTime(2027, 1, 1, 0, 0, 1);
+        if (resume) {
+          lifecycle(AppLifecycleState.hidden);
+          lifecycle(AppLifecycleState.inactive);
+          lifecycle(AppLifecycleState.resumed);
+        } else {
+          await tester.pump(const Duration(seconds: 3));
+        }
+        await tester.pumpAndSettle();
+
+        expect(find.text('January 2027'), findsOneWidget);
+        expect(
+          tester.widget<ListTile>(key('plan-overall-limit')).onTap,
+          isNotNull,
+        );
+        await tap(tester, find.byTooltip('Add budget limit'));
+        expect(find.text('All expenses'), findsOneWidget);
+        Navigator.of(tester.element(find.text('All expenses'))).pop();
+        await tester.pumpAndSettle();
+
+        await tap(tester, find.byTooltip('Previous month'));
+        expect(find.text('December 2026'), findsOneWidget);
+        expect(find.byTooltip('Add budget limit'), findsNothing);
+        expect(
+          tester.widget<ListTile>(key('plan-overall-limit')).onTap,
+          isNull,
+        );
+
+        lifecycle(AppLifecycleState.inactive);
+        lifecycle(AppLifecycleState.hidden);
+        lifecycle(AppLifecycleState.paused);
+        fixture.now = DateTime(2027, 2, 1);
+        lifecycle(AppLifecycleState.hidden);
+        lifecycle(AppLifecycleState.inactive);
+        lifecycle(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(find.text('December 2026'), findsOneWidget);
+        expect(find.byTooltip('Add budget limit'), findsNothing);
+        await tap(tester, find.byTooltip('Next month'));
+        expect(find.text('January 2027'), findsOneWidget);
+        expect(find.byTooltip('Add budget limit'), findsNothing);
+        await tap(tester, find.byTooltip('Next month'));
+        expect(find.text('February 2027'), findsOneWidget);
+        expect(find.byTooltip('Add budget limit'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('Plan and Chat count expenses without a limit or category ID', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await budgets.setLimit(1, current, const Money(4000, 'CNY'));
+      await expense(1, const Money(3000, 'CNY'));
+      await expense(2, const Money(2000, 'CNY'));
+      await expense(2, const Money(12300, 'PKR'));
+      await fixture.db.customStatement(
+        "INSERT INTO transactions (kind, account_id, amount_minor, currency, occurred_at, created_at) VALUES ('expense', 1, 1000, 'CNY', ?, ?)",
+        [
+          current.millisecondsSinceEpoch ~/ 1000,
+          current.millisecondsSinceEpoch ~/ 1000,
+        ],
+      );
+    });
+    await open(tester);
+    await tap(tester, find.text('Plan').last);
+    expect(find.text('No overall limit'), findsOneWidget);
+    expect(find.byTooltip('Add budget limit'), findsOneWidget);
+    expect(find.text('¥60.00'), findsOneWidget);
+    expect(find.textContaining('1 entry excluded'), findsOneWidget);
+    final scope = ProviderScope.containerOf(
+      tester.element(find.text('No overall limit')),
+    );
+    await tester.runAsync(() async {
+      final tool = scope
+          .read(toolRegistryProvider)
+          .byName('get_budget_status')!;
+      final result = await tool.run!({}) as ToolOk;
+      expect(
+        result.data['overall'],
+        containsPair('known_spent', containsPair('minor', 6000)),
+      );
+      final overall = result.data['overall'] as Map;
+      expect(overall['excluded_count'], 1);
+      expect(overall['percentage'], isNull);
+      expect(overall['remaining'], isNull);
+      expect(
+        (result.data['budgets'] as List).single['known_spent'],
+        containsPair('minor', 3000),
+      );
+    });
+    await tap(tester, find.byTooltip('Add budget limit'));
+    await tester.enterText(key('budget-limit-amount'), '120');
+    await tap(tester, find.text('Save'));
+    expect(find.text('Monthly spending limit'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget); // Food only.
+    expect(find.textContaining(' left'), findsNothing);
+    final day = current.toIso8601String().substring(0, 10);
+    await tester.runAsync(
+      () => fixture.db.batch((batch) {
+        batch.insertAll(fixture.db.fxSnapshots, [
+          for (final (currency, rate) in [('CNY', '6'), ('PKR', '300')])
+            FxSnapshotsCompanion.insert(
+              day: day,
+              currency: currency,
+              perUsd: rate,
+              fetchedAt: current,
+            ),
+        ]);
+      }),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('¥62.46'), findsOneWidget);
+    expect(find.text('¥57.54 left'), findsOneWidget);
+    expect(find.textContaining('entry excluded'), findsNothing);
+    await tester.runAsync(() async {
+      final tool = scope
+          .read(toolRegistryProvider)
+          .byName('get_budget_status')!;
+      final result = await tool.run!({'scope': 'overall'}) as ToolOk;
+      final overall = result.data['overall'] as Map;
+      expect(overall['known_spent'], containsPair('minor', 6246));
+      expect(overall['remaining'], containsPair('minor', 5754));
+      expect(overall['percentage'], '52.05');
+    });
+  });
+
+  testWidgets(
+    'Plan edits inherited overall limits in stored currency and past months stay read-only',
+    (tester) async {
+      await tester.runAsync(() async {
+        budgetClock = past;
+        await budgets.setOverallLimit(past, const Money(18000, 'PKR'));
+        budgetClock = current;
+      });
+      await open(tester);
+      await tap(tester, find.text('Plan').last);
+      await tap(tester, key('plan-overall-limit'));
+      expect(find.text('Rupees PKR'), findsOneWidget);
+      await tap(tester, find.text('Currency'));
+      await tap(tester, find.text('Yuan CNY'));
+      await tester.enterText(key('budget-limit-amount'), '120');
+      await tap(tester, find.text('Save'));
+      expect(
+        await tester.runAsync(() => budgets.overallLimit(current)),
+        const Money(12000, 'CNY'),
+      );
+      await tap(tester, find.byTooltip('Previous month'));
+      expect(find.byTooltip('Add budget limit'), findsNothing);
+      final row = tester.widget<ListTile>(key('plan-overall-limit'));
+      expect(row.onTap, isNull);
+      expect(
+        await tester.runAsync(() => budgets.overallLimit(past)),
+        const Money(18000, 'PKR'),
+      );
+      await tap(tester, find.byTooltip('Next month'));
+      await tap(tester, key('plan-overall-limit'));
+      await tap(tester, find.text('Remove limit'));
+      expect(find.text('No overall limit'), findsOneWidget);
+      await tap(tester, find.byTooltip('Add budget limit'));
+      expect(find.text('Yuan CNY'), findsOneWidget);
+      expect(find.text('All expenses'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Plan sets, edits and removes active expense category limits', (
     tester,
   ) async {
     await tester.runAsync(() => CategoryService(fixture.db).archiveCategory(2));
     await open(tester);
-    await openBudgetSettings(tester);
-    expect(key('budget-setting-category-2'), findsNothing);
+    await tap(tester, find.text('Plan').last);
+    await tap(tester, find.byTooltip('Add budget limit'));
+    await tap(tester, find.text('Category'));
+    expect(key('budget-picker-category-2'), findsNothing);
     expect(find.text('From family'), findsNothing);
-    await tap(tester, key('budget-setting-category-1'));
+    await tap(tester, key('budget-picker-category-1'));
     await tester.enterText(key('budget-limit-amount'), '0');
     await tap(tester, find.text('Save'));
     expect(find.text('Enter a positive limit.'), findsOneWidget);
@@ -109,13 +305,13 @@ void main() {
     var status = await tester.runAsync(() => budgets.status(current));
     expect(status!.single.limit, const Money(50000, 'PKR'));
 
-    await tap(tester, key('budget-setting-category-1'));
+    await tap(tester, key('plan-category-limit-1'));
     expect(find.text('Rupees PKR'), findsOneWidget);
     await tester.enterText(key('budget-limit-amount'), '600');
     await tap(tester, find.text('Save'));
     status = await tester.runAsync(() => budgets.status(current));
     expect(status!.single.limit, const Money(60000, 'PKR'));
-    await tap(tester, key('budget-setting-category-1'));
+    await tap(tester, key('plan-category-limit-1'));
     await tap(tester, find.text('Remove limit'));
     status = await tester.runAsync(() => budgets.status(current));
     expect(status, isEmpty);
@@ -133,7 +329,6 @@ void main() {
       await tap(tester, find.byTooltip('Previous month'));
       await openBudgetSettings(tester);
       expect(find.text('50% / 80% / 100%'), findsOneWidget);
-      await tap(tester, key('budget-warning-levels'));
 
       final validation = find.text(
         'Enter three increasing whole percentages from 1 to 100.',
@@ -174,7 +369,6 @@ void main() {
             .value,
         '[40,70,90]',
       );
-      await tap(tester, find.byTooltip('Back'));
       await tap(tester, find.byTooltip('Back'));
       expect(inRow(1, '65%'), findsOneWidget);
       expect(inRow(1, '40% level reached'), findsOneWidget);

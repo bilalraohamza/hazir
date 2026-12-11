@@ -747,33 +747,59 @@ class LedgerService {
   );
 
   /// Expense totals in the limit currency using each expense's local day.
-  Future<SpendingSummary> budgetSpending(
+  Future<({Money total, int unconvertedCount})> budgetSpending(
     DateTime from,
     DateTime to, {
-    required int categoryId,
+    int? categoryId,
     required String currency,
     required Future<Decimal?> Function(String, String, String) rateForDay,
-  }) => _categorySummary(
-    EntryFilter(
-      kind: EntryKind.expense,
-      from: from,
-      to: to,
-      categoryId: categoryId,
-    ),
-    budgetCurrency: currency,
-    budgetRateForDay: rateForDay,
-  );
-
-  Future<SpendingSummary> _categorySummary(
-    EntryFilter filter, {
-    String? budgetCurrency,
-    Future<Decimal?> Function(String, String, String)? budgetRateForDay,
   }) => _db.transaction(() async {
-    final target = budgetCurrency ?? await mainCurrency();
-    final rateForDay = budgetRateForDay ?? _fx.rateForDay;
-    final rateDay = budgetCurrency == null
-        ? 't.fx_day'
-        : "date(t.occurred_at, 'unixepoch', 'localtime')";
+    final rows = await _spendingRows(
+      EntryFilter(
+        kind: EntryKind.expense,
+        from: from,
+        to: to,
+        categoryId: categoryId,
+      ),
+      target: currency,
+      rateForDay: rateForDay,
+      rateDay: "date(t.occurred_at, 'unixepoch', 'localtime')",
+      groupByCategory: false,
+    );
+    final row = rows.single;
+    return (
+      total: Money(row.read<int>('total_minor'), currency),
+      unconvertedCount: row.read<int>('unconverted'),
+    );
+  });
+
+  Future<SpendingSummary> _categorySummary(EntryFilter filter) =>
+      _db.transaction(() async {
+        final currency = await mainCurrency();
+        final rows = await _spendingRows(
+          filter,
+          target: currency,
+          rateForDay: _fx.rateForDay,
+          rateDay: 't.fx_day',
+        );
+        return SpendingSummary([
+          for (final row in rows)
+            CategorySpend(
+              _db.categories.map(row.data),
+              Money(row.read<int>('total_minor'), currency),
+              row.read<int>('entries'),
+              row.read<int>('unconverted'),
+            ),
+        ], mainCurrency: currency);
+      });
+
+  Future<List<QueryRow>> _spendingRows(
+    EntryFilter filter, {
+    required String target,
+    required Future<Decimal?> Function(String, String, String) rateForDay,
+    required String rateDay,
+    bool groupByCategory = true,
+  }) async {
     final scope = _entryScope(filter);
     // Equal amounts with the same currency and day round identically. Convert
     // each distinct foreign amount once, then let SQL sum individual entries.
@@ -806,7 +832,19 @@ class LedgerService {
         convert(amount, rate, target).minor,
       ]);
     }
-    final rows = await _db
+    final aggregate = groupByCategory
+        ? '''
+      SELECT c.*, COALESCE(SUM(e.target_minor), 0) AS total_minor,
+             COUNT(*) AS entries, COUNT(*) - COUNT(e.target_minor) AS unconverted
+      FROM matching_categories e JOIN categories c ON c.id = e.category_id
+      GROUP BY c.id ORDER BY total_minor DESC, c.id
+      '''
+        : '''
+      SELECT COALESCE(SUM(target_minor), 0) AS total_minor,
+             COUNT(*) - COUNT(target_minor) AS unconverted
+      FROM matching_categories
+      ''';
+    return _db
         .customSelect(
           '''
       WITH conversions AS MATERIALIZED (
@@ -820,10 +858,7 @@ class LedgerService {
           ON t.currency = x.currency AND $rateDay = x.day AND t.amount_minor = x.original_minor
         WHERE ${scope.predicate}
       )
-      SELECT c.*, COALESCE(SUM(e.target_minor), 0) AS total_minor,
-             COUNT(*) AS entries, COUNT(*) - COUNT(e.target_minor) AS unconverted
-      FROM matching_categories e JOIN categories c ON c.id = e.category_id
-      GROUP BY c.id ORDER BY total_minor DESC, c.id
+      $aggregate
     ''',
           variables: [
             Variable.withString(jsonEncode(conversions)),
@@ -832,14 +867,5 @@ class LedgerService {
           ],
         )
         .get();
-    return SpendingSummary([
-      for (final row in rows)
-        CategorySpend(
-          _db.categories.map(row.data),
-          Money(row.read<int>('total_minor'), target),
-          row.read<int>('entries'),
-          row.read<int>('unconverted'),
-        ),
-    ], mainCurrency: target);
-  });
+  }
 }

@@ -32,8 +32,8 @@ Future<Map<String, List<Map<String, Object?>>>> _snapshot(
 };
 
 void main() {
-  for (final start in [6, 7, 8]) {
-    test('populated v$start upgrades to v9 without changing existing data', () async {
+  for (final start in [6, 7, 8, 9]) {
+    test('populated v$start upgrades to v10 without changing existing data', () async {
       final directory = await Directory.systemTemp.createTemp(
         'hazir-upcoming-',
       );
@@ -57,7 +57,7 @@ void main() {
         ]) {
           await old.customStatement(statement);
         }
-        if (start == 8) {
+        if (start >= 8) {
           await old.customStatement(
             "INSERT INTO upcoming_schedules (id, kind, account_id, category_id, amount_minor, currency, anchor_day, repeat, next_due_day) VALUES (11, 'expense', 2, 4, 400, 'PKR', '2026-11-28', 'weekly', '2026-12-19')",
           );
@@ -73,9 +73,13 @@ void main() {
       final db = AppDatabase(NativeDatabase(file));
       addTearDown(db.close);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 9);
+      expect(version.read<int>('user_version'), 10);
+      expect(
+        await db.customSelect('SELECT * FROM overall_budget_limits').get(),
+        isEmpty,
+      );
       expect(await _snapshot(db, version: start), before);
-      if (start == 8) {
+      if (start >= 8) {
         await db.customStatement(
           "UPDATE upcoming_occurrences SET status = 'cancelled' WHERE id = 14",
         );

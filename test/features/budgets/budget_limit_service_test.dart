@@ -198,13 +198,22 @@ void main() {
     now = DateTime(2027, 2, 5);
     await budgets.setLimit(food, february, const Money(16000, 'CNY'));
     await budgets.setLimit(destination, february, destinationLimit);
+    await budgets.setOverallLimit(february, limit);
     await expense(now, const Money(1500, 'CNY'));
     final receipt = await DeletionService(db)
         .deleteCategory(food, moveToCategoryId: destination);
     final remaining = (await budgets.status(february)).single;
     expect(remaining.limit, destinationLimit);
     expect(remaining.spent, const Money(1500, 'CNY'));
+    expect(
+      (await budgets.overallStatus(february)).spent,
+      const Money(1500, 'CNY'),
+    );
     await receipt.restore();
+    expect(
+      (await budgets.overallStatus(february)).spent,
+      const Money(1500, 'CNY'),
+    );
     expect((await budgets.status(december)).single.limit, limit);
     expect(await budgets.status(january), isEmpty);
     final restored = await budgets.status(february);
@@ -221,6 +230,7 @@ void main() {
 
   test('counts only expenses in the requested local month', () async {
     await budgets.setLimit(food, december, limit);
+    await budgets.setOverallLimit(december, limit);
     await expense(
       december.subtract(const Duration(seconds: 1)),
       const Money(1100, 'CNY'),
@@ -251,6 +261,19 @@ void main() {
       (await budgets.status(january)).single.spent,
       const Money(800, 'CNY'),
     );
+    expect(
+      (await budgets.overallStatus(december)).spent,
+      const Money(2500, 'CNY'),
+    );
+    expect(
+      (await budgets.overallStatus(january)).spent,
+      const Money(800, 'CNY'),
+    );
+    expect(await budgets.overallLimit(january), limit);
+    now = january;
+    await budgets.removeOverallLimit(january);
+    expect(await budgets.overallLimit(december), limit);
+    expect(await budgets.overallLimit(february), isNull);
   });
 
   test(

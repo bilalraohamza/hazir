@@ -231,8 +231,19 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
             if (action.toolName?.contains('upcoming') == true)
               for (final line in _upcomingPreview(preview))
                 _muted(line, colors),
+            if (preview case {'scope_name': final String scope})
+              _muted(
+                [
+                  scope,
+                  if (preview['currency'] case final String currency) currency,
+                ].join(', '),
+                colors,
+              ),
             if (preview['old_limit'] case {'formatted': final String amount})
               _muted('Previous limit $amount', colors),
+            if (preview.containsKey('scope_name') &&
+                preview['old_limit'] == null)
+              _muted('No previous limit', colors),
             for (final line in assumptions) _muted(line, colors),
             if (preview['warning'] case final String warning)
               _muted(warning, colors),
@@ -245,8 +256,6 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
             if (action.toolName?.contains('upcoming') == true)
               for (final line in _upcomingPreview(preview))
                 _muted(line, colors),
-            if (preview['old_limit'] case {'formatted': final String amount})
-              _muted('Previous limit $amount', colors),
             _plain(
               'Cancel',
               colors,

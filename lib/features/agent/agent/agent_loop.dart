@@ -9,6 +9,7 @@ import '../chat/chat_repository.dart';
 import '../llm/llm_client.dart';
 import '../policy/save_policy.dart';
 import '../settings/agent_settings.dart';
+import '../tools/budget_tools.dart' show budgetScopeClarification;
 import '../tools/tool_registry.dart';
 import '../tools/tool_spec.dart';
 import '../tools/write_tool.dart' show sameJsonValue;
@@ -140,6 +141,10 @@ class AgentLoop {
             ToolMessage(call.id, call.name, jsonEncode(result.toJson())),
           );
           if (result is ToolError) {
+            if (result.code == budgetScopeClarification.code) {
+              await _chat.addAssistant(user.id, result.message);
+              return;
+            }
             if ((call.name == 'delete_account' ||
                     call.name == 'move_upcoming_account_links') &&
                 result.code == 'upcoming_reference') {

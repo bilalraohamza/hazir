@@ -94,6 +94,22 @@ class BudgetLimits extends Table {
   ];
 }
 
+class OverallBudgetLimits extends Table {
+  TextColumn get month => text()();
+  IntColumn get amountMinor => integer().nullable()();
+  TextColumn get currency => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {month};
+
+  @override
+  List<String> get customConstraints => [
+    "CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-01')",
+    'CHECK ((amount_minor IS NULL AND currency IS NULL) OR '
+        '(amount_minor IS NOT NULL AND amount_minor > 0 AND currency IS NOT NULL))',
+  ];
+}
+
 enum UpcomingRepeat { none, weekly, monthly, yearly }
 
 class UpcomingSchedules extends Table {

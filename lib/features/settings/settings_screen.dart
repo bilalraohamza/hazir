@@ -10,7 +10,7 @@ import '../../ui/widgets/page_header.dart';
 import '../agent/settings/agent_settings.dart';
 import 'accounts_screen.dart';
 import 'assistant_settings_screen.dart';
-import 'budget_limits_screen.dart';
+import '../budgets/budget_editors.dart';
 import 'categories_screen.dart';
 import 'main_currency_setting.dart';
 
@@ -87,6 +87,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final alerts = ref.watch(budgetWarningLevelsProvider);
     final currency = ref.watch(mainCurrencyProvider).value;
     final accounts = ref.watch(settingsAccountsProvider).value;
     final categories = ref.watch(settingsCategoriesProvider).value;
@@ -167,11 +168,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onTap: () => open(const CategoriesScreen()),
               ),
               row(
-                key: const ValueKey('settings-budget-limits'),
-                leading: glyph(PhosphorIconsDuotone.gauge),
-                title: const Text('Budget limits'),
-                trailing: value(''),
-                onTap: () => open(const BudgetLimitsScreen()),
+                key: const ValueKey('settings-budget-alerts'),
+                leading: glyph(PhosphorIconsDuotone.bell),
+                title: const Text('Budget alerts'),
+                trailing: value(
+                  alerts.value?.values.map((level) => '$level%').join(' / ') ??
+                      (alerts.hasError ? 'Unavailable' : 'Loading…'),
+                ),
+                onTap: alerts.value == null
+                    ? null
+                    : () => showBudgetAlertsEditor(context, alerts.value!),
               ),
             ]),
             const SizedBox(height: 24),

@@ -28,6 +28,35 @@ class BudgetStatus {
   final int? highestReachedThreshold;
 }
 
+class OverallBudgetStatus {
+  const OverallBudgetStatus({
+    required this.limit,
+    required this.spent,
+    required this.unconvertedCount,
+    required this.percentage,
+    required this.highestReachedThreshold,
+  });
+
+  final Money? limit;
+  final Money spent;
+  final int unconvertedCount;
+  final Decimal? percentage;
+  final int? highestReachedThreshold;
+
+  Money? get remaining => switch (limit) {
+    final amount? when unconvertedCount == 0 => Money(
+      amount.minor - spent.minor,
+      amount.currency,
+    ),
+    _ => null,
+  };
+}
+
+typedef MonthlyBudgetStatus = ({
+  OverallBudgetStatus overall,
+  List<BudgetStatus> categories,
+});
+
 class BudgetLimitService {
   BudgetLimitService(
     this._db,
@@ -41,7 +70,89 @@ class BudgetLimitService {
   final FxService _fx;
   final DateTime Function() _clock;
 
+  Future<void> setOverallLimit(DateTime month, Money amount) async {
+    _validateAmount(amount);
+    await _writeOverall(month, amount);
+  }
+
+  Future<void> removeOverallLimit(DateTime month) => _writeOverall(month, null);
+
+  Future<void> _writeOverall(DateTime month, Money? amount) =>
+      _db.transaction(() async {
+        validateMonth(month);
+        await _db
+            .into(_db.overallBudgetLimits)
+            .insertOnConflictUpdate(
+              OverallBudgetLimitsCompanion.insert(
+                month: _dayKey(_monthStart(month)),
+                amountMinor: Value(amount?.minor),
+                currency: Value(amount?.currency),
+              ),
+            );
+      });
+
+  Future<Money?> overallLimit(DateTime month) async {
+    final query = _db.select(_db.overallBudgetLimits)
+      ..where(
+        (row) => row.month.isSmallerOrEqualValue(_dayKey(_monthStart(month))),
+      )
+      ..orderBy([(row) => OrderingTerm.desc(row.month)])
+      ..limit(1);
+    final row = await query.getSingleOrNull();
+    final amount = row?.amountMinor;
+    return amount == null ? null : Money(amount, row!.currency!);
+  }
+
+  Future<OverallBudgetStatus> overallStatus(DateTime month) =>
+      _db.transaction(() async {
+        final limit = await overallLimit(month);
+        final currency = limit?.currency ?? await _ledger.mainCurrency();
+        final start = _monthStart(month);
+        final summary = await _ledger.budgetSpending(
+          start,
+          DateTime(start.year, start.month + 1),
+          currency: currency,
+          rateForDay: _fx.rateForDay,
+        );
+        final percentage = limit != null && summary.unconvertedCount == 0
+            ? _percentage(summary.total, limit)
+            : null;
+        final levels = await readBudgetWarningLevels(_db);
+        return OverallBudgetStatus(
+          limit: limit,
+          spent: summary.total,
+          unconvertedCount: summary.unconvertedCount,
+          percentage: percentage,
+          highestReachedThreshold: levels.highestReached(percentage),
+        );
+      });
+
+  Future<MonthlyBudgetStatus> monthStatus(DateTime month) => _db.transaction(
+    () async =>
+        (overall: await overallStatus(month), categories: await status(month)),
+  );
+
+  Stream<MonthlyBudgetStatus> watchMonthStatus(DateTime month) => _db
+      .customSelect(
+        'SELECT 1 AS monthly_budget_status',
+        readsFrom: {
+          _db.overallBudgetLimits,
+          _db.budgetLimits,
+          _db.settings,
+          _db.categories,
+          _db.transactions,
+          _db.fxSnapshots,
+        },
+      )
+      .watch()
+      .asyncMap((_) => monthStatus(month));
+
   Future<void> setLimit(int categoryId, DateTime month, Money amount) async {
+    _validateAmount(amount);
+    await _writeVersion(categoryId, month, amount);
+  }
+
+  void _validateAmount(Money amount) {
     if (amount.minor <= 0) {
       throw ArgumentError.value(
         amount.minor,
@@ -50,7 +161,6 @@ class BudgetLimitService {
       );
     }
     currencyOf(amount.currency);
-    await _writeVersion(categoryId, month, amount);
   }
 
   Future<void> removeLimit(int categoryId, DateTime month) =>
@@ -72,11 +182,14 @@ class BudgetLimitService {
             );
       });
 
-  Future<Category> validateEdit(int categoryId, DateTime month) async {
-    final monthStart = _monthStart(month);
-    if (monthStart != _monthStart(_clock())) {
+  void validateMonth(DateTime month) {
+    if (_monthStart(month) != _monthStart(_clock())) {
       throw ArgumentError.value(month, 'month', 'Use the current month');
     }
+  }
+
+  Future<Category> validateEdit(int categoryId, DateTime month) async {
+    validateMonth(month);
     final category = await (_db.select(
       _db.categories,
     )..where((row) => row.id.equals(categoryId))).getSingleOrNull();

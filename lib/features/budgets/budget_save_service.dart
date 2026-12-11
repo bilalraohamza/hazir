@@ -8,22 +8,40 @@ import '../upcoming/upcoming_service.dart';
 import 'budget_limit_service.dart';
 import 'budget_warning_levels.dart';
 
-class BudgetCrossing {
-  const BudgetCrossing(this.status, this.month, this.threshold, this.message);
+typedef _BudgetUsage = ({
+  String? categoryName,
+  Money spent,
+  Money limit,
+  Decimal percentage,
+});
 
-  final BudgetStatus status;
+class BudgetCrossing {
+  const BudgetCrossing._(
+    this._scopes,
+    this.month,
+    this.threshold,
+    this.message,
+  );
+
+  final List<_BudgetUsage> _scopes;
   final DateTime month;
   final int threshold;
   final String message;
 
   Map<String, Object?> toJson() => {
-    'category_name': status.category.name,
     'month': month.toIso8601String().substring(0, 7),
     'threshold': threshold,
-    'percentage': status.percentage.toString(),
-    'spent': formatMoney(status.spent),
-    'limit': formatMoney(status.limit),
+    if (_scopes.singleOrNull case final scope?) ..._scopeJson(scope),
+    'scopes': [for (final scope in _scopes) _scopeJson(scope)],
     'message': message,
+  };
+
+  static Map<String, Object?> _scopeJson(_BudgetUsage usage) => {
+    'scope': usage.categoryName == null ? 'overall' : 'category',
+    'category_name': ?usage.categoryName,
+    'percentage': usage.percentage.toString(),
+    'spent': formatMoney(usage.spent),
+    'limit': formatMoney(usage.limit),
   };
 }
 
@@ -76,26 +94,33 @@ class BudgetSaveService {
     DateTime at,
     Future<T> Function() write,
   ) async {
-    if (kind != 'expense' || category == null) {
+    if (kind != 'expense') {
       return BudgetSaveResult(await write(), null);
     }
 
     return _db.transaction(() async {
       final date = at.toLocal();
       final month = DateTime(date.year, date.month);
-      final before = await _status(month, category);
+      final before = await _usage(month, category);
       final value = await write();
-      if (before?.percentage == null) return BudgetSaveResult(value, null);
-      final after = await _status(month, category);
-      final percentage = after?.percentage;
-      if (after == null || percentage == null) {
-        return BudgetSaveResult(value, null);
-      }
+      if (before.isEmpty) return BudgetSaveResult(value, null);
+      final after = await _usage(month, category);
       final levels = await readBudgetWarningLevels(_db);
-      final crossed = levels.values.reversed.where((level) {
+      List<_BudgetUsage> crossing(int level) {
         final boundary = Decimal.fromInt(level);
-        return before!.percentage! < boundary && percentage >= boundary;
-      }).firstOrNull;
+        return [
+          for (final usage in after.entries)
+            if (before[usage.key] case final prior?
+                when prior.percentage < boundary &&
+                    usage.value.percentage >= boundary)
+              usage.value,
+        ];
+      }
+
+      final crossed = levels.values.reversed
+          .map((level) => (level: level, scopes: crossing(level)))
+          .where((entry) => entry.scopes.isNotEmpty)
+          .firstOrNull;
       if (crossed == null) return BudgetSaveResult(value, null);
       final now = _clock().toLocal();
       final label = now.year == month.year && now.month == month.month
@@ -103,18 +128,50 @@ class BudgetSaveService {
           : ' for ${DateFormat('MMMM y', 'en_US').format(month)}';
       return BudgetSaveResult(
         value,
-        BudgetCrossing(
-          after,
+        BudgetCrossing._(
+          crossed.scopes,
           month,
-          crossed,
-          '${after.category.name} budget reached $crossed%$label.',
+          crossed.level,
+          '${crossed.scopes.map((scope) => scope.categoryName ?? 'Overall').join(' and ')} '
+          '${crossed.scopes.length == 1 ? 'budget' : 'budgets'} reached ${crossed.level}%$label.',
         ),
       );
     });
   }
 
-  Future<BudgetStatus?> _status(DateTime month, int category) async =>
-      (await _budgets.status(month))
-          .where((row) => row.category.id == category)
-          .firstOrNull;
+  Future<Map<int?, _BudgetUsage>> _usage(DateTime month, int? category) async {
+    final overall = await _budgets.overallLimit(month) == null
+        ? null
+        : await _budgets.overallStatus(month);
+    final status = category == null
+        ? null
+        : (await _budgets.status(month))
+              .where((row) => row.category.id == category)
+              .firstOrNull;
+    return {
+      if (overall case OverallBudgetStatus(
+        limit: final limit?,
+        spent: final spent,
+        percentage: final percentage?,
+      ))
+        null: (
+          categoryName: null,
+          spent: spent,
+          limit: limit,
+          percentage: percentage,
+        ),
+      if (status case BudgetStatus(
+        category: final item,
+        spent: final spent,
+        limit: final limit,
+        percentage: final percentage?,
+      ))
+        item.id: (
+          categoryName: item.name,
+          spent: spent,
+          limit: limit,
+          percentage: percentage,
+        ),
+    };
+  }
 }
