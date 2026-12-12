@@ -29,6 +29,7 @@ void registerAccountTools(ToolRegistry registry, AppDatabase db) {
       await service.validateOpeningBalance(id, opening);
       final old = Money(account.openingMinor, account.currency);
       final balances = {
+        'summary': 'Change ${account.name} opening balance',
         'old_opening_balance': moneyJson(old),
         'new_opening_balance': moneyJson(opening),
       };
@@ -70,6 +71,7 @@ void registerAccountTools(ToolRegistry registry, AppDatabase db) {
           'account_name': name,
           'currency': currency,
           'opening_amount': moneyJson(opening),
+          'summary': 'Create $name',
         },
         () async {
           final id = await service.createAccount(
@@ -162,6 +164,7 @@ void registerAccountTools(ToolRegistry registry, AppDatabase db) {
         'Delete ${details.account.name}',
         {
           ...data,
+          'summary': 'Delete ${details.account.name}',
           'account_name': details.account.name,
           'counterpart_names': details.counterpartNames,
           'warning': copy.warning,

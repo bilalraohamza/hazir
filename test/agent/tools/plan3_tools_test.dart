@@ -47,6 +47,68 @@ void main() {
   Future<ToolOk> write(String name, Map<String, Object?> args) async =>
       ok(await tool(name).execute!((await preview(name, args)).data));
 
+  for (final change in ['edit', 'skip', 'cancel', 'settle', 'generate']) {
+    test('schedule consequences invalidate after $change', () async {
+      final id = await upcoming.createSchedule(
+        TransactionDraft(
+          kind: 'expense',
+          accountId: 1,
+          categoryId: 1,
+          amount: const Money(5000, 'CNY'),
+          at: DateTime(2026, 12, 10),
+        ),
+        repeat: UpcomingRepeat.weekly,
+      );
+      await upcoming.materializeThrough(DateTime(2026, 12, 18));
+      final before = await upcoming.occurrences(scheduleId: id);
+      final args = {'schedule_id': id, 'amount': '75'};
+      const name = 'update_upcoming_item';
+      final p = await preview(name, args);
+      expect(await upcoming.occurrences(scheduleId: id), before);
+      final item = before.first;
+      switch (change) {
+        case 'edit':
+          await upcoming.editOccurrence(
+            item.id,
+            expectedRevision: item.revision,
+            accountId: 2,
+            categoryId: 1,
+            amount: const Money(9000, 'CNY'),
+            note: 'Special',
+          );
+        case 'skip':
+          await upcoming.skip(item.id, expectedRevision: item.revision);
+        case 'cancel':
+          await upcoming.cancelOccurrence(
+            item.id,
+            expectedRevision: item.revision,
+          );
+        case 'settle':
+          await upcoming.settle(item.id, expectedRevision: item.revision);
+        case 'generate':
+          await upcoming.materializeThrough(DateTime(2026, 12, 27));
+      }
+      final expected = await upcoming.occurrences(scheduleId: id);
+      expect(
+        await tool(name).execute!(p.data),
+        isA<ToolError>().having((e) => e.code, 'code', 'changed'),
+      );
+      expect(await upcoming.occurrences(scheduleId: id), expected);
+      final fresh = await preview(name, args);
+      if (change == 'edit') {
+        final changes = fresh.data['effects'] as List;
+        expect(changes, hasLength(2));
+        expect(changes.first['different'], true);
+        expect(changes.last['different'], false);
+      }
+      ok(await tool(name).execute!(fresh.data));
+      expect(
+        (await upcoming.occurrences(scheduleId: id)).last.amountMinor,
+        7500,
+      );
+    });
+  }
+
   test(
     'budget tools return exact status and revalidate a changed limit',
     () async {

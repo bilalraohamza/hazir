@@ -117,7 +117,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _send() {
     final loop = ref.read(agentLoopProvider);
     final text = _input.text;
-    if (loop.busy.value || text.trim().isEmpty) return;
+    if (loop.busy.value || loop.needsCheck || text.trim().isEmpty) return;
     FocusScope.of(context).unfocus();
     unawaited(
       loop.send(
@@ -157,11 +157,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           builder: (context, busy, _) => LayoutBuilder(
             builder: (context, body) => Column(
               children: [
+                ValueListenableBuilder<String?>(
+                  valueListenable: loop.feedback,
+                  builder: (context, message, _) => message == null
+                      ? const SizedBox.shrink()
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                message,
+                                style: TextStyle(color: colors.ink),
+                              ),
+                            ),
+                            if (loop.needsCheck)
+                              TextButton(
+                                onPressed: loop.checkStatus,
+                                child: const Text('Check status'),
+                              )
+                            else
+                              IconButton(
+                                tooltip: 'Dismiss',
+                                onPressed: () => loop.feedback.value = null,
+                                icon: const PhosphorIcon(
+                                  PhosphorIconsRegular.x,
+                                ),
+                              ),
+                          ],
+                        ),
+                ),
                 Expanded(
                   child: _history(
                     turns,
                     colors,
-                    busy: busy,
+                    busy: busy || loop.needsCheck,
                     thinking: loop.isThinking,
                     bodyHeight: body.maxHeight,
                   ),
@@ -170,7 +198,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   clipBehavior: Clip.none,
                   alignment: Alignment.topCenter,
                   children: [
-                    _composer(colors, busy),
+                    _composer(colors, busy || loop.needsCheck),
                     if (_copied)
                       Positioned(
                         top: -4,
@@ -390,7 +418,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             unawaited(
                               ref
                                   .read(agentLoopProvider)
-                                  .confirmAll(turn.user.id),
+                                  .confirmAll(
+                                    turn.user.id,
+                                    captured: {
+                                      for (final action in turn.actions)
+                                        if (isPendingEntryProposal(action))
+                                          action.id,
+                                    },
+                                  ),
                             );
                           },
                     child: Text(pending == 2 ? 'Confirm both' : 'Confirm all'),

@@ -38,6 +38,28 @@ class _Rates implements RatesApi {
   };
 }
 
+class _FaultChat extends ChatRepository {
+  _FaultChat(super.db);
+  bool fail = false, after = false, offline = false, disconnectOnCommit = false;
+  @override
+  Future<T> transaction<T>(Future<T> Function() work) async {
+    final result = await super.transaction(() async {
+      final value = await work();
+      if (fail) throw StateError('rollback');
+      return value;
+    });
+    if (disconnectOnCommit) offline = true;
+    if (after) throw StateError('after commit');
+    return result;
+  }
+
+  @override
+  Future<ChatAction?> action(int id) {
+    if (offline) throw StateError('unavailable');
+    return super.action(id);
+  }
+}
+
 void main() {
   late AppDatabase db;
   late DateTime now;
@@ -713,6 +735,102 @@ void main() {
       expect((await chat.action(older.actions.single.id))!.status, 'failed');
     },
   );
+
+  group('operation feedback', () {
+    late _FaultChat fault;
+    late AgentLoop loop;
+    setUp(() async {
+      chat = fault = _FaultChat(db);
+      loop = loopWith([
+        () => calls([expense(amount: '500'), expense(amount: '600')]),
+        reply,
+      ]);
+      await loop.send('Lunch 500 and snack 600');
+    });
+    test(
+      'old pending preview refreshes without executing during bulk',
+      () async {
+        final turn = await latest();
+        final first = turn.actions.first;
+        final legacy = jsonDecode(first.argumentsJson!) as Map;
+        legacy.remove('previewed_at');
+        await db.customStatement(
+          'UPDATE chat_actions SET arguments_json=? WHERE id=?',
+          [jsonEncode(legacy), first.id],
+        );
+        await loop.confirmAll(
+          turn.user.id,
+          captured: {for (final action in turn.actions) action.id},
+        );
+        expect(await entries(), hasLength(1));
+        expect((await latest()).actions.map((a) => a.status), [
+          'failed',
+          'confirmed',
+          'pending',
+        ]);
+        expect(loop.feedback.value, contains('1 needs review'));
+        expect(loop.feedback.value, contains('1 confirmed'));
+      },
+    );
+    test('check status after committed but unreadable first save never repeats the write', () async {
+      final turn = await latest();
+      fault.disconnectOnCommit = true;
+      await loop.confirmAll(turn.user.id);
+      expect(loop.needsCheck, true);
+      expect(await entries(), hasLength(1));
+      fault.offline = false;
+      await loop.checkStatus();
+      expect(loop.needsCheck, false);
+      expect((await latest()).actions.map((a) => a.status), [
+        'confirmed',
+        'pending',
+      ]);
+      expect(await entries(), hasLength(1));
+    });
+    test('rollback reports confirm cancel and undo accurately', () async {
+      final id = (await latest()).actions.first.id;
+      fault.fail = true;
+      await loop.confirm(id);
+      expect(await entries(), isEmpty);
+      expect(loop.feedback.value, contains('Nothing was saved'));
+      await loop.cancel(id);
+      expect(loop.feedback.value, contains('still pending'));
+      fault.fail = false;
+      await loop.confirm(id);
+      fault.fail = true;
+      expect(await loop.undo(id), false);
+      expect(loop.feedback.value, contains('still recorded'));
+      expect(await entries(), hasLength(1));
+    });
+    test('post commit exception never downgrades confirmed actions', () async {
+      final t = await latest();
+      fault.after = true;
+      await loop.confirmAll(t.user.id);
+      expect((await latest()).actions.map((a) => a.status), [
+        'confirmed',
+        'confirmed',
+      ]);
+      expect(await entries(), hasLength(2));
+      expect(await loop.undo(t.actions.first.id), isTrue);
+    });
+    test('unknown stops bulk and blocks retry until read-only check', () async {
+      final t = await latest();
+      fault.offline = true;
+      await loop.confirmAll(t.user.id);
+      fault.offline = false;
+      expect((await latest()).actions.map((a) => a.status), [
+        'pending',
+        'pending',
+      ]);
+      expect(loop.feedback.value, contains('not processed'));
+      await loop.confirm(t.actions.first.id);
+      expect(await entries(), isEmpty);
+      await loop.checkStatus();
+      expect(await entries(), isEmpty);
+      await loop.confirm(t.actions.first.id);
+      expect(await entries(), hasLength(1));
+    });
+  });
 
   group('financial replay', () {
     LlmResponse offline() =>

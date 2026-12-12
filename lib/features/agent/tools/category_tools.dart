@@ -1,4 +1,6 @@
+import '../../../core/money/money.dart';
 import '../../../data/db/app_database.dart';
+import 'tool_args.dart';
 import '../../categories/category_service.dart';
 import '../../ledger/deletion_service.dart';
 import '../../ledger/deletion_texts.dart';
@@ -112,6 +114,29 @@ void registerCategoryTools(ToolRegistry registry, AppDatabase db) {
               destinationId,
             )
           : null;
+      final month = registry.clock().toLocal().toIso8601String().substring(
+        0,
+        7,
+      );
+      final versions = await (db.select(
+        db.budgetLimits,
+      )..where((b) => b.categoryId.isIn([id, ?target?.id]))).get();
+      versions.sort((a, b) => a.month.compareTo(b.month));
+      Map<String, Object?>? limit(int? category) {
+        final current = versions
+            .where(
+              (v) =>
+                  v.categoryId == category &&
+                  v.month.compareTo('$month-01') <= 0,
+            )
+            .lastOrNull;
+        if (current == null || current.amountMinor == null) return null;
+        return moneyJson(Money(current.amountMinor!, current.currency!));
+      }
+
+      final members = await (db.select(
+        db.transactions,
+      )..where((t) => t.categoryId.equals(id))).get();
       final copy = categoryDeletionText(
         details.category.name,
         details.entryCount,
@@ -125,6 +150,17 @@ void registerCategoryTools(ToolRegistry registry, AppDatabase db) {
         {
           ...data,
           'category_name': details.category.name,
+          'summary': 'Delete ${details.category.name}',
+          'has_budget_history': details.hasBudgetHistory,
+          'source_limit': limit(id),
+          'destination_limit': limit(target?.id),
+          '_comparison': {
+            'entries': members.map((e) => e.id).toList()..sort(),
+            'history': [
+              for (final version in versions)
+                if (version.categoryId == id) version.toJson(),
+            ],
+          },
           'move_to_category_id': target?.id,
           'move_to_category_name': target?.name,
           'warning': copy.warning,

@@ -4,7 +4,7 @@ import '../../budgets/budget_limit_service.dart';
 import '../../budgets/budget_save_service.dart';
 import '../../fx/fx_service.dart';
 import '../../ledger/deletion_service.dart';
-import '../../ledger/deletion_texts.dart';
+
 import '../../ledger/ledger_errors.dart';
 import '../../ledger/ledger_service.dart';
 import '../settings/agent_settings.dart';
@@ -121,8 +121,14 @@ void registerEntryTools(
           'policy_amount': await tools.policyAmount(
             Money(entry.amountMinor, entry.currency),
           ),
-          'warning': entryDeletionText.warning,
-          'confirm_label': entryDeletionText.confirmLabel,
+          'summary': 'Delete ${entry.kind}',
+          'original_record': entry.toJson(),
+          'warning': entry.kind == 'transfer'
+              ? 'Both account balances will change.'
+              : 'Balances and totals will change.',
+          'confirm_label': entry.kind == 'transfer'
+              ? 'Delete transfer'
+              : 'Delete entry',
         },
         () async => ToolOk({
           'transaction_id': entry.id,
@@ -314,6 +320,7 @@ class _EntryTools {
       {
         ...values,
         if (old != null) 'entry_id': old.id,
+        if (old != null) 'original_record': old.toJson(),
         if (old != null) 'old': await describeStored(old),
         if (old != null) 'new': values,
         if (args.input['assumed'] case final List fields

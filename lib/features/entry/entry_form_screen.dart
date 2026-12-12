@@ -22,8 +22,53 @@ import '../ledger/ledger_errors.dart';
 import '../categories/entry_category_picker.dart';
 import '../ledger/ledger_service.dart';
 
+Future<bool> reviewEntryConflict(
+  BuildContext context, {
+  bool opening = false,
+}) async {
+  Future<bool> ask(String title, String message, String button) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          backgroundColor: Theme.of(dialog).extension<AppColors>()!.surface,
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(opening ? 'Cancel' : 'Keep editing'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(button),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+  if (!await ask(
+    'Entry changed',
+    opening ? 'This entry has changed since the proposal was created.' : 'This entry changed while you were editing it. Your changes haven’t been saved.',
+    'Review latest',
+  )) {
+    return false;
+  }
+  if (opening || !context.mounted) return opening;
+  return ask(
+    'Replace your draft?',
+    'Loading the latest entry will replace your unsaved changes.',
+    'Load latest',
+  );
+}
+
 class EntryDraft {
+  final int? proposalId;
+  final Map<String, Object?>? original;
+  final bool loadLatest;
   const EntryDraft({
+    this.proposalId,
+    this.original,
+    this.loadLatest = false,
     this.kind,
     this.accountId,
     this.amount,
@@ -90,7 +135,7 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
       received = TextEditingController(),
       rate = TextEditingController(),
       note = TextEditingController();
-  late final Future<void> loading;
+  late Future<void> loading;
   late String kind;
   List<Account> accounts = [];
   List<Category> categories = [];
@@ -123,7 +168,8 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
     loading = load();
   }
 
-  Future<void> load() async {
+  Map<String, Object?>? baseline;
+  Future<void> load({bool latest = false}) async {
     if (widget.settlement case final settlement?) {
       final draft = settlement.draft;
       kind = draft.kind!;
@@ -162,7 +208,11 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
       withSymbol: false,
     );
     originalNote = row.note;
-    if (widget.initial case final initial?) {
+    final draft = widget.initial;
+    baseline = row.toJson();
+    if (!latest && draft != null && !draft.loadLatest) {
+      if (draft.proposalId != null) baseline = draft.original;
+      final initial = draft;
       applyInitial(initial);
       return;
     }
@@ -271,8 +321,33 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
     }
   }
 
+  bool get checkingSave {
+    final id = widget.initial?.proposalId;
+    return id != null && ref.read(agentLoopProvider).editorNeedsCheck(id);
+  }
+
+  Future<void> checkSave() async {
+    if (busy || !checkingSave) return;
+    setState(() => busy = true);
+    try {
+      final result = await ref
+          .read(agentLoopProvider)
+          .checkEditorSave(widget.initial!.proposalId!);
+      if (!mounted) return;
+      if (result != null) {
+        finish(result);
+      } else {
+        errors['Save'] = 'The proposal is still pending. Review your draft and tap Save to try again.';
+      }
+    } on LedgerException catch (error) {
+      errors['Save'] = error.message;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> save() async {
-    if (busy) return;
+    if (busy || checkingSave) return;
     setState(() {
       errors.clear();
       busy = true;
@@ -330,7 +405,9 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         field = 'To account';
         throw const FormatException('Choose a destination account.');
       }
-      final saved = await saves.save(draft, () async {
+      final proposal = widget.initial?.proposalId;
+      final loop = proposal == null ? null : ref.read(agentLoopProvider);
+      write() => saves.save(draft, () async {
         final int savedId;
         if (widget.editTransactionId case final id?) {
           await ledger.replaceTransaction(id, draft);
@@ -357,6 +434,14 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         }
         return savedId;
       });
+      final saved = proposal == null
+          ? await write()
+          : await loop!.saveEditor(
+              proposal,
+              widget.editTransactionId,
+              baseline,
+              write,
+            );
       if (mounted) {
         if (widget.returnBudgetResult) {
           finish(saved);
@@ -368,6 +453,15 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         }
       }
     } on LedgerException catch (e) {
+      if (e.code == 'conflict' && mounted) {
+        if (await reviewEntryConflict(context) && mounted) {
+          resetConversion();
+          setState(() {
+            loading = load(latest: true);
+          });
+        }
+        return;
+      }
       field = switch (e.code) {
         'non_positive_amount' || 'currency_mismatch' => 'Amount',
         'unknown_category' || 'wrong_category_kind' => 'Category',
@@ -763,7 +857,8 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         _ => widget.editTransactionId == null ? 'New entry' : 'Edit entry',
       }, style: muted),
       actions: [
-        if (widget.editTransactionId != null)
+        if (widget.editTransactionId != null &&
+            widget.initial?.proposalId == null)
           TextButton(
             onPressed: busy ? null : remove,
             child: const Text('Delete'),
@@ -787,7 +882,7 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
               children: [
                 Expanded(
                   child: AbsorbPointer(
-                    absorbing: busy,
+                    absorbing: busy || checkingSave,
                     child: SingleChildScrollView(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -854,8 +949,12 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
                       borderRadius: BorderRadius.circular(22),
                     ),
                   ),
-                  onPressed: busy ? null : save,
-                  child: const Text('Save'),
+                  onPressed: busy
+                      ? null
+                      : checkingSave
+                      ? checkSave
+                      : save,
+                  child: Text(checkingSave ? 'Check status' : 'Save'),
                 ),
               ],
             ),

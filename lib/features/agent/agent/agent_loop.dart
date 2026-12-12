@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../budgets/budget_save_service.dart';
 import '../../../core/money/money.dart';
 import '../../ledger/deletion_service.dart';
+import '../../ledger/ledger_errors.dart';
 import '../chat/chat_repository.dart';
 import '../llm/llm_client.dart';
 import '../policy/save_policy.dart';
@@ -32,6 +33,10 @@ typedef DryRunTrace = ({
   void Function(ToolCall, ToolResult) onResult,
 });
 
+enum _Operation { confirm, cancel, undo }
+
+enum _Outcome { completed, changed, failed, uncertain, unavailable }
+
 class AgentLoop {
   AgentLoop(
     this._llm,
@@ -52,6 +57,12 @@ class AgentLoop {
   final AgentSettingsRepository _settings;
   final DeletionService _deletion;
   final DryRunTrace? dryRun;
+  final feedback = ValueNotifier<String?>(null);
+  (int, _Operation)? _uncertain;
+  BudgetSaveResult<int>? _editorAttempt;
+  bool editorNeedsCheck(int id) => _uncertain == (id, _Operation.confirm);
+  bool get needsCheck => _uncertain != null;
+
   final _busy = ValueNotifier(false);
 
   ValueListenable<bool> get busy => _busy;
@@ -85,13 +96,15 @@ class AgentLoop {
     Future<void> Function() work, {
     bool thinking = false,
   }) async {
-    if (_busy.value) return;
+    if (_busy.value || needsCheck) return;
+    feedback.value = null;
     _thinking = thinking;
     _busy.value = true;
     try {
       await work();
     } catch (_) {
-      // A storage failure can also prevent recording the error in chat.
+      feedback.value =
+          'Couldn’t verify the action. Check your entries before trying again.';
     } finally {
       _thinking = false;
       _busy.value = false;
@@ -585,21 +598,148 @@ class AgentLoop {
     );
   }
 
-  Future<void> confirm(int actionId) => _whileIdle(() => _confirm(actionId));
+  Future<void> confirm(int actionId) => _whileIdle(() async {
+    await _operate(actionId, _Operation.confirm);
+  });
 
-  Future<void> confirmAll(int turnId) => _whileIdle(() async {
-    final actions = await _chat.actionsForTurn(turnId);
-    for (final action in actions.where(isPendingEntryProposal)) {
+  Future<void> confirmAll(int turnId, {Set<int>? captured}) => _whileIdle(
+    () async {
+      final ids =
+          captured ??
+          (await _chat.actionsForTurn(turnId))
+              .where(isPendingEntryProposal)
+              .map((a) => a.id)
+              .toSet();
+      final counts = <_Outcome, int>{};
+      var remaining = ids.length;
+      for (final id in ids) {
+        final outcome = await _operate(id, _Operation.confirm, bulk: true);
+        remaining--;
+        counts.update(outcome, (n) => n + 1, ifAbsent: () => 1);
+        if (outcome == _Outcome.uncertain) break;
+      }
+      if (counts.keys.any((k) => k != _Outcome.completed)) {
+        feedback.value = [
+          for (final e in counts.entries)
+            '${e.value} ${switch (e.key) {
+              _Outcome.completed => 'confirmed',
+              _Outcome.changed => e.value == 1 ? 'needs review' : 'need review',
+              _Outcome.failed => 'failed',
+              _Outcome.unavailable => 'already handled or unavailable',
+              _Outcome.uncertain => 'could not be verified',
+            }}',
+          if (remaining > 0) '$remaining not processed',
+        ].join(', ');
+      }
+    },
+  );
+
+  Future<void> checkStatus() async {
+    final pending = _uncertain;
+    if (pending == null || _busy.value) return;
+    _busy.value = true;
+    try {
+      await _operate(pending.$1, pending.$2, checkOnly: true);
+    } finally {
+      _busy.value = false;
+    }
+  }
+
+  Future<_Outcome> _operate(
+    int id,
+    _Operation op, {
+    bool bulk = false,
+    bool checkOnly = false,
+  }) async {
+    _Outcome report(_Outcome result, String? message) {
+      if (!bulk) feedback.value = message;
+      return result;
+    }
+
+    String? original;
+    if (!checkOnly) {
       try {
-        await _confirm(action.id);
+        original = (await _chat.action(id))?.status;
+        switch (op) {
+          case _Operation.confirm:
+            await _confirm(id);
+          case _Operation.cancel:
+            await _cancel(id);
+          case _Operation.undo:
+            await _undo(id);
+        }
       } catch (_) {
-        await _failConfirmation(
-          action.id,
-          const ToolError('tool_failed', 'The action could not be completed.'),
-        );
+        // An exception alone cannot tell us whether the commit succeeded.
       }
     }
-  });
+    try {
+      final row = await _chat.action(id);
+      final state = row?.status;
+      final removed =
+          op == _Operation.undo &&
+          row?.transactionId != null &&
+          _completed.contains(state) &&
+          !await _chat.transactionExists(row!.transactionId!);
+      _uncertain = null;
+      _editorAttempt = null;
+      if (removed) {
+        return report(_Outcome.unavailable, 'This entry was already removed.');
+      }
+      final expected = switch (op) {
+        _Operation.confirm => 'confirmed',
+        _Operation.cancel => 'cancelled',
+        _Operation.undo => 'undone',
+      };
+      if (state == expected && original != state) {
+        return report(
+          _Outcome.completed,
+          checkOnly ? 'Action status verified.' : null,
+        );
+      }
+      if (state == 'failed') {
+        if (_storedMap(row!.resultJson)['reason'] == 'changed') {
+          return report(
+            _Outcome.changed,
+            'Details changed. Review the updated proposal.',
+          );
+        }
+        return report(
+          _Outcome.failed,
+          'This action could not be completed. Review the card.',
+        );
+      }
+      if (state == 'pending') {
+        return report(
+          _Outcome.failed,
+          checkOnly
+              ? 'The proposal is still pending.'
+              : op == _Operation.cancel
+              ? 'Couldn’t cancel. The proposal is still pending.'
+              : 'Couldn’t confirm. Nothing was saved.',
+        );
+      }
+      if (op == _Operation.undo &&
+          _completed.contains(state) &&
+          _newEntryTools.contains(row?.toolName)) {
+        return report(
+          _Outcome.failed,
+          'Couldn’t undo. The entry is still recorded.',
+        );
+      }
+      return report(_Outcome.unavailable, switch (state) {
+        'cancelled' => 'This proposal was cancelled.',
+        'undone' => 'This entry was already undone.',
+        'saved' || 'confirmed' => 'This action was already completed.',
+        _ => 'This action is no longer available.',
+      });
+    } catch (_) {
+      _uncertain = (id, op);
+      return report(
+        _Outcome.uncertain,
+        'Couldn’t verify this action. Check its status before trying again.',
+      );
+    }
+  }
 
   Future<void> _confirm(int actionId) async {
     if (dryRun != null) return;
@@ -629,7 +769,7 @@ class AgentLoop {
         return;
       }
       final error = result as ToolError;
-      if (error.code != 'changed') {
+      if (error.code != 'changed' && error.code != 'invalid_preview') {
         await _failConfirmation(actionId, error);
         return;
       }
@@ -672,65 +812,159 @@ class AgentLoop {
         resultJson: jsonEncode({'code': error.code, 'message': error.message}),
       );
 
-  Future<void> confirmWithEntry(
-    int actionId,
-    int transactionId, {
-    BudgetCrossing? warning,
-  }) => _whileIdle(() async {
-    await _chat.transaction(() async {
-      final action = await _chat.action(actionId);
-      if (action == null ||
-          action.kind != 'proposed' ||
-          action.status != 'pending') {
-        return;
-      }
-      if (action.toolName == 'edit_entry') {
-        if (_storedMap(action.argumentsJson)['entry_id'] != transactionId) {
-          return;
-        }
-      } else if (!_newEntryTools.contains(action.toolName)) {
-        return;
-      }
-      await _chat.setActionStatus(
-        actionId,
-        'confirmed',
-        transactionId: transactionId,
-        resultJson: jsonEncode({
-          'transaction_id': transactionId,
-          if (warning != null) 'budget_warning': warning.toJson(),
-        }),
+  Future<void> checkEditor(
+    int id,
+    int? entryId,
+    Map<String, Object?>? baseline,
+  ) async {
+    final row = await _chat.action(id);
+    if (row == null ||
+        row.status != 'pending' ||
+        !isEntryProposal(row) ||
+        (row.toolName == 'edit_entry') != (entryId != null) ||
+        _storedMap(row.argumentsJson)['entry_id'] != entryId) {
+      throw const LedgerException(
+        'unavailable',
+        'This proposal is no longer pending.',
       );
-    });
-  });
+    }
+    if (entryId != null) {
+      final current = await _chat.entry(entryId);
+      if (current == null) {
+        throw const LedgerException(
+          'unknown_transaction',
+          'This entry was removed.',
+        );
+      }
+      if (!sameJsonValue(current.toJson(), baseline)) {
+        throw const LedgerException(
+          'conflict',
+          'This entry changed while you were editing it. Your changes haven’t been saved.',
+        );
+      }
+    }
+  }
+
+  // A missing acknowledgement is not evidence of rollback. The action and
+  // the entry commit together, so recovery never has to invoke the write.
+  Future<BudgetSaveResult<int>?> checkEditorSave(int id) async {
+    if (_busy.value || !editorNeedsCheck(id)) return null;
+    _busy.value = true;
+    try {
+      return await _readEditorOutcome(id);
+    } finally {
+      _busy.value = false;
+    }
+  }
+
+  Future<BudgetSaveResult<int>?> _readEditorOutcome(int id) async {
+    ChatAction? row;
+    try {
+      row = await _chat.action(id);
+    } catch (_) {
+      _uncertain = (id, _Operation.confirm);
+      feedback.value =
+          'Couldn’t verify this action. Check its status before trying again.';
+      throw LedgerException('storage', feedback.value!);
+    }
+    final attempt = _editorAttempt;
+    _editorAttempt = null;
+    _uncertain = null;
+    feedback.value = null;
+    if (row?.status == 'confirmed' &&
+        attempt != null &&
+        row!.transactionId == attempt.value) {
+      return attempt;
+    }
+    if (row != null && isPendingEntryProposal(row)) return null;
+    throw const LedgerException(
+      'unavailable',
+      'This proposal is no longer pending. Review the Chat card.',
+    );
+  }
+
+  Future<BudgetSaveResult<int>> saveEditor(
+    int id,
+    int? entryId,
+    Map<String, Object?>? baseline,
+    Future<BudgetSaveResult<int>> Function() write,
+  ) async {
+    if (_busy.value || needsCheck || dryRun != null) {
+      throw const LedgerException(
+        'busy',
+        'Check the proposal status before saving.',
+      );
+    }
+    _busy.value = true;
+    _editorAttempt = null;
+    try {
+      final committed = await _chat.transaction(() async {
+        await checkEditor(id, entryId, baseline);
+        final value = await write();
+        await _chat.setActionStatus(
+          id,
+          'confirmed',
+          transactionId: value.value,
+          resultJson: jsonEncode({
+            'transaction_id': value.value,
+            if (value.warning != null)
+              'budget_warning': value.warning!.toJson(),
+          }),
+        );
+        _editorAttempt = value;
+        return value;
+      });
+      _editorAttempt = null;
+      return committed;
+    } catch (error) {
+      if (error is LedgerException && _editorAttempt == null) rethrow;
+      final saved = await _readEditorOutcome(id);
+      if (saved != null) return saved;
+      throw const LedgerException(
+        'storage',
+        'Couldn’t save your changes. Your draft is still here.',
+      );
+    } finally {
+      _busy.value = false;
+    }
+  }
 
   Future<void> cancel(int actionId) => _whileIdle(() async {
+    await _operate(actionId, _Operation.cancel);
+  });
+
+  Future<void> _cancel(int actionId) async {
     await _chat.transaction(() async {
       final action = await _chat.action(actionId);
       if (action?.status == 'pending') {
         await _chat.setActionStatus(actionId, 'cancelled');
       }
     });
-  });
+  }
 
   Future<bool> undo(int actionId) async {
-    if (dryRun != null) return false;
-    var undone = false;
+    var outcome = _Outcome.unavailable;
     await _whileIdle(() async {
-      undone = await _chat.transaction(() async {
-        final action = await _chat.action(actionId);
-        final entry = action?.transactionId;
-        if (action == null ||
-            entry == null ||
-            !_completed.contains(action.status) ||
-            !_newEntryTools.contains(action.toolName)) {
-          return false;
-        }
-        await _deletion.deleteTransaction(entry);
-        await _chat.setActionStatus(actionId, 'undone');
-        return true;
-      });
+      outcome = await _operate(actionId, _Operation.undo);
     });
-    return undone;
+    return outcome == _Outcome.completed;
+  }
+
+  Future<bool> _undo(int actionId) async {
+    if (dryRun != null) return false;
+    return _chat.transaction(() async {
+      final action = await _chat.action(actionId);
+      final entry = action?.transactionId;
+      if (action == null ||
+          entry == null ||
+          !_completed.contains(action.status) ||
+          !_newEntryTools.contains(action.toolName)) {
+        return false;
+      }
+      await _deletion.deleteTransaction(entry);
+      await _chat.setActionStatus(actionId, 'undone');
+      return true;
+    });
   }
 }
 

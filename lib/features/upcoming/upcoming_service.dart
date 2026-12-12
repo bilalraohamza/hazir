@@ -162,6 +162,65 @@ class UpcomingService {
         .insert(_scheduleValues(draft, repeat, start));
   });
 
+  (List<String>, String?) _plannedDates(
+    DateTime start,
+    UpcomingRepeat repeat,
+    DateTime today,
+    List<UpcomingOccurrence> future,
+  ) {
+    final rule = _Recurrence(start, repeat);
+    final tomorrow = today.add(const Duration(days: 1));
+    return rule.through(
+      rule.onOrAfter(tomorrow),
+      future.isEmpty ? today : _storedDay(future.last.dueDay),
+    );
+  }
+
+  /// No catch-up here. Preview only concrete changes through the existing horizon.
+  Future<List<({String day, UpcomingOccurrence? before, String operation})>>
+  previewScheduleEdit(
+    UpcomingSchedule rule,
+    TransactionDraft draft,
+    UpcomingRepeat repeat,
+  ) async {
+    final today = _localDay(_clock());
+    final key = _dayKey(today);
+    final rows = await occurrences(scheduleId: rule.id);
+    final future = rows.where((o) => o.dueDay.compareTo(key) > 0).toList();
+    if (rule.repeat == UpcomingRepeat.none &&
+        repeat == UpcomingRepeat.none &&
+        rule.anchorDay.compareTo(key) <= 0) {
+      final old = rows.where((o) => o.dueDay == rule.anchorDay).firstOrNull;
+      if (old != null && old.status != 'pending') {
+        throw const LedgerException(
+          'occurrence_resolved',
+          'This item was already resolved.',
+        );
+      }
+      return [(day: _dayKey(draft.at), before: old, operation: 'updated')];
+    }
+    final desired = _plannedDates(
+      _localDay(draft.at),
+      repeat,
+      today,
+      future,
+    ).$1.toSet();
+    final existing = {for (final o in future) o.dueDay: o};
+    return [
+      for (final day in ({...desired, ...existing.keys}.toList()..sort()))
+        if (existing[day] == null || existing[day]!.status == 'pending')
+          (
+            day: day,
+            before: existing[day],
+            operation: !desired.contains(day)
+                ? 'removed'
+                : existing.containsKey(day)
+                ? 'updated'
+                : 'created',
+          ),
+    ];
+  }
+
   /// Catch up the old rule and preserve its past dates. A pending one-time
   /// obligation can instead move to a future date.
   Future<void> editSchedule(
@@ -224,13 +283,7 @@ class UpcomingService {
       }
     }
 
-    final recurrence = _Recurrence(newDate, repeat);
-    final tomorrow = today.add(const Duration(days: 1));
-    final horizon = future.isEmpty ? today : _storedDay(future.last.dueDay);
-    final (days, next) = recurrence.through(
-      recurrence.onOrAfter(tomorrow),
-      horizon,
-    );
+    final (days, next) = _plannedDates(newDate, repeat, today, future);
     final desired = days.toSet();
 
     await _db.batch((batch) {

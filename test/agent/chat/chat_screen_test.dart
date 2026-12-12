@@ -6,6 +6,7 @@ import 'package:budget_app/app/providers.dart';
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/features/agent/tools/tool_spec.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
+import 'package:budget_app/features/ledger/deletion_service.dart';
 import 'package:budget_app/features/upcoming/upcoming_service.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:budget_app/data/db/app_database.dart';
@@ -25,6 +26,31 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/shell_fixture.dart';
 import '../fakes.dart';
+
+class _EditorFaultChat extends ChatRepository {
+  _EditorFaultChat(super.db);
+  bool? commit;
+  bool offline = false;
+  int attempts = 0;
+  @override
+  Future<T> transaction<T>(Future<T> Function() work) async {
+    final outcome = commit;
+    if (outcome == null) return super.transaction(work);
+    attempts++;
+    await super.transaction(() async {
+      await work();
+      offline = true;
+      if (!outcome) throw StateError('rolled back');
+    });
+    throw StateError('commit response unavailable');
+  }
+
+  @override
+  Future<ChatAction?> action(int id) {
+    if (offline) throw StateError('cannot read status');
+    return super.action(id);
+  }
+}
 
 void main() {
   late ShellFixture fixture;
@@ -98,6 +124,262 @@ void main() {
       fixture.db.select(fixture.db.transactions).get();
   Future<ChatTurn> latest() async =>
       (await chat.watchTurns(limit: 1).first).single;
+
+  for (final transfer in [false, true]) {
+    testWidgets(
+      'delete identification uses recorded values transfer=$transfer',
+      (t) async {
+        final stamp =
+            DateTime(2026, 11, 24, 11, 42).millisecondsSinceEpoch ~/ 1000;
+        await fixture.db.customStatement(
+          "INSERT INTO transactions(id,kind,account_id,category_id,amount_minor,currency,to_account_id,to_amount_minor,to_currency,note,occurred_at,created_at) VALUES(1000,?,?,?,?,?,?,?,?,?,?,?)",
+          [
+            transfer ? 'transfer' : 'expense',
+            transfer ? 5 : wechat.id,
+            transfer ? null : food.id,
+            transfer ? 500000 : 2800,
+            transfer ? 'PKR' : 'CNY',
+            transfer ? 2 : null,
+            transfer ? 12200 : null,
+            transfer ? 'CNY' : null,
+            'Friday lunch',
+            stamp,
+            stamp,
+          ],
+        );
+        await open(t, [
+          () => tool('delete_entry', {
+            'entry_id': 1000,
+            'summary': 'Wrong amount',
+          }),
+          () => reply,
+        ]);
+        await submit(t, 'Delete that entry');
+        await t.pumpAndSettle();
+        for (final label in [
+          'Friday lunch',
+          '24 Nov 2026, 11:42',
+          if (transfer) ...[
+            'Pakistani bank',
+            'Alipay',
+            '−₨5,000.00 PKR',
+            '+¥122.00 CNY',
+            'Delete transfer',
+          ] else ...[
+            'WeChat',
+            'Food',
+            '−¥28.00 CNY',
+            'Delete entry',
+          ],
+        ]) {
+          expect(
+            find.textContaining(label, findRichText: true),
+            findsWidgets,
+            reason: label,
+          );
+        }
+        expect(find.textContaining('Wrong amount'), findsNothing);
+        expect(await entries(), hasLength(1));
+      },
+    );
+  }
+  for (final dark in [true, false]) {
+    testWidgets('financial confirmation values narrow dark=$dark', (t) async {
+      await t.binding.setSurfaceSize(const Size(340, 850));
+      t.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      t.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(() async {
+        t.platformDispatcher.clearPlatformBrightnessTestValue();
+        t.platformDispatcher.clearTextScaleFactorTestValue();
+        await t.binding.setSurfaceSize(null);
+      });
+      await open(t, [
+        () => tool('create_account', {
+          'name': 'Family savings for next summer',
+          'currency': 'USD',
+          'opening_amount': '1234.56',
+          'summary': 'Wrong balance',
+        }),
+        () => reply,
+        () => tool('set_large_amount_threshold', {
+          'currency': 'PKR',
+          'amount': '0',
+        }),
+        () => reply,
+      ]);
+      await submit(t, 'Create savings');
+      await t.pumpAndSettle();
+      expect(find.textContaining(r'$1,234.56 USD'), findsOneWidget);
+      expect(find.textContaining('Wrong balance'), findsNothing);
+      await submit(t, 'Always ask');
+      await t.pumpAndSettle();
+      expect(find.textContaining('¥500.00 CNY'), findsOneWidget);
+      expect(find.textContaining('₨0.00 PKR'), findsOneWidget);
+      expect(find.textContaining('every expense'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  }
+  testWidgets(
+    'deletion while editing retains draft and identical Undo permits save',
+    (t) async {
+      await fixture.db.customStatement(
+        "INSERT INTO transactions(id,kind,account_id,category_id,amount_minor,currency,occurred_at,created_at) VALUES(1000,'expense',?,?,10000,'CNY',1700000000,1700000000)",
+        [wechat.id, food.id],
+      );
+      await open(t, [
+        () => tool('edit_entry', {'entry_id': 1000, 'amount': '120'}),
+        () => reply,
+      ]);
+      await submit(t);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Edit'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('Amount')), '123');
+      final receipt = await DeletionService(fixture.db).deleteTransaction(1000);
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect(find.text('This entry was removed.'), findsOneWidget);
+      expect(await entries(), isEmpty);
+      await receipt.restore();
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect((await entries()).single.amountMinor, 12300);
+      expect((await entries()).single.id, 1000);
+    },
+  );
+
+  testWidgets(
+    'category card explains removed limit history without comparison keys',
+    (t) async {
+      await fixture.db.customStatement(
+        "INSERT INTO budget_limits VALUES (?, '2025-01-01',50000,'CNY'), (?, '2025-02-01',NULL,NULL)",
+        [food.id, food.id],
+      );
+      await open(t, [
+        () => tool('delete_category', {'category_id': food.id}),
+        () => reply,
+      ]);
+      await submit(t, 'Delete Food');
+      await t.pumpAndSettle();
+      expect(find.textContaining('No current limit'), findsOneWidget);
+      expect(
+        find.textContaining('budget limit history for Food'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('_comparison'), findsNothing);
+    },
+  );
+
+  for (final fromExpense in [true, false]) {
+    testWidgets('schedule direction change from expense=$fromExpense', (
+      t,
+    ) async {
+      fixture.now = DateTime.now();
+      final income = (await fixture.db.select(fixture.db.categories).get())
+          .firstWhere((c) => c.kind == 'income');
+      final old = fromExpense ? food : income;
+      final next = fromExpense ? income : food;
+      final before = fromExpense ? 'Expense' : 'Income';
+      final after = fromExpense ? 'Income' : 'Expense';
+      late int id;
+      await open(t, [
+        () => tool('update_upcoming_item', {
+          'schedule_id': id,
+          'kind': next.kind,
+          'category_id': next.id,
+        }),
+        () => reply,
+      ], fixedClock: true);
+      final service = ProviderScope.containerOf(t.element(composer))
+          .read(upcomingServiceProvider);
+      id = await service.createSchedule(
+        TransactionDraft(
+          kind: old.kind,
+          accountId: wechat.id,
+          categoryId: old.id,
+          amount: const Money(5000, 'CNY'),
+          at: fixture.now.add(const Duration(days: 2)),
+        ),
+        repeat: UpcomingRepeat.weekly,
+      );
+      await service.materializeThrough(
+        fixture.now.add(const Duration(days: 11)),
+      );
+      final rows = await service.pendingOccurrences();
+      await submit(t, 'Change schedule to $after');
+      await t.pumpAndSettle();
+      expect(
+        find.textContaining('Before: $before, ¥50.00 CNY'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('After: $after, ¥50.00 CNY'), findsOneWidget);
+      await t.ensureVisible(find.text('Review affected items'));
+      await t.tap(find.text('Review affected items'));
+      await t.pumpAndSettle();
+      for (final row in rows) {
+        expect(
+          find.textContaining(
+            'Before: ${row.dueDay}, $before, ¥50.00, WeChat, ${old.name}',
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.textContaining('After: $after, ¥50.00, WeChat, ${next.name}'),
+        findsNWidgets(2),
+      );
+      expect(await service.pendingOccurrences(), rows);
+    });
+  }
+  testWidgets('review affected items shows adjusted dates and values', (
+    t,
+  ) async {
+    late int id;
+    fixture.now = DateTime.now();
+    await open(t, [
+      () => tool('update_upcoming_item', {'schedule_id': id, 'amount': '75'}),
+      () => reply,
+    ], fixedClock: true);
+    final service = ProviderScope.containerOf(t.element(composer))
+        .read(upcomingServiceProvider);
+    id = await service.createSchedule(
+      TransactionDraft(
+        kind: 'expense',
+        accountId: wechat.id,
+        categoryId: food.id,
+        amount: const Money(5000, 'CNY'),
+        at: fixture.now.add(const Duration(days: 2)),
+      ),
+      repeat: UpcomingRepeat.weekly,
+    );
+    await service.materializeThrough(fixture.now.add(const Duration(days: 11)));
+    final rows = await service.pendingOccurrences();
+    for (final row in rows) {
+      await service.editOccurrence(
+        row.id,
+        expectedRevision: row.revision,
+        accountId: 2,
+        categoryId: food.id,
+        amount: const Money(9000, 'CNY'),
+        note: 'Special',
+      );
+    }
+    await submit(t, 'Change the schedule');
+    await t.pumpAndSettle();
+    expect(find.text('2 updated'), findsOneWidget);
+    await t.ensureVisible(find.text('Review affected items'));
+    await t.tap(find.text('Review affected items'));
+    await t.pumpAndSettle();
+    for (final row in rows) {
+      expect(
+        find.textContaining('Before: ${row.dueDay}, ¥90.00, Alipay'),
+        findsOneWidget,
+      );
+    }
+    expect(find.textContaining('After: ¥75.00, WeChat'), findsNWidgets(2));
+  });
 
   final summary = find.byKey(const ValueKey('chat-affordability-summary'));
   final chatHistory = find.byWidgetPredicate(
@@ -597,6 +879,273 @@ void main() {
       expect(await entries(), hasLength(1));
     },
   );
+
+  for (final mode in ['add', 'edit', 'transfer']) {
+    for (final committed in [true, false]) {
+      testWidgets('editor recovery $mode committed=$committed', (t) async {
+        fixture.now = DateTime.now();
+        final repo = _EditorFaultChat(fixture.db);
+        if (mode == 'edit') {
+          final stamp = fixture.now.millisecondsSinceEpoch ~/ 1000;
+          await fixture.db.customStatement(
+            "INSERT INTO transactions(id,kind,account_id,category_id,amount_minor,currency,occurred_at,created_at) VALUES(1000,'expense',?,?,1000,'CNY',?,?)",
+            [wechat.id, food.id, stamp, stamp],
+          );
+        }
+        final root = fixture.build(
+          llmClient: FakeLlmClient([
+            () => switch (mode) {
+              'edit' => tool('edit_entry', {'entry_id': 1000, 'amount': '500'}),
+              'transfer' => tool('add_transfer', {
+                'from_account_id': 5,
+                'to_account_id': 2,
+                'currency': 'PKR',
+                'amount': '5000',
+                'received_amount': '122',
+                'received_currency': 'CNY',
+              }),
+              _ => expense('500'),
+            },
+            () => reply,
+          ]),
+        ) as ProviderScope;
+        await t.pumpWidget(
+          ProviderScope(
+            overrides: [
+              ...root.overrides,
+              chatRepositoryProvider.overrideWithValue(repo),
+            ],
+            child: root.child,
+          ),
+        );
+        await t.pumpAndSettle();
+        await providers(t)
+            .read(budgetLimitServiceProvider)
+            .setLimit(food.id, fixture.now, const Money(10000, 'CNY'));
+        await submit(t);
+        await t.pumpAndSettle();
+        await t.tap(find.text('Edit'));
+        await t.pumpAndSettle();
+        final amount = find.byKey(const Key('Amount'));
+        await t.enterText(amount, mode == 'transfer' ? '1000000' : '123');
+        if (mode == 'transfer') {
+          await t.tap(find.byTooltip('Rate'));
+          await t.pumpAndSettle();
+          await t.enterText(find.byKey(const Key('Rate')), '0.02440049');
+        }
+        final originalAmount = t.widget<TextField>(amount).controller!.text;
+        repo.commit = committed;
+        final button = t.widget<FilledButton>(
+          find.widgetWithText(FilledButton, 'Save'),
+        );
+        button.onPressed!();
+        button.onPressed!();
+        await t.pumpAndSettle();
+        expect(repo.attempts, 1);
+        final check = find.descendant(
+          of: find.byType(EntryFormScreen),
+          matching: find.text('Check status'),
+        );
+        expect(check.hitTestable(), findsOneWidget);
+        for (var i = 0; i < 2; i++) {
+          button.onPressed!();
+          await t.tap(check);
+          await t.pumpAndSettle();
+          expect(check, findsOneWidget);
+          expect(t.widget<TextField>(amount).controller!.text, originalAmount);
+          expect(repo.attempts, 1);
+        }
+        repo.offline = false;
+        await t.tap(check);
+        await t.pumpAndSettle();
+        expect(repo.attempts, 1);
+        if (!committed) {
+          expect(await entries(), hasLength(mode == 'edit' ? 1 : 0));
+          if (mode == 'transfer') await t.enterText(amount, '2000000');
+          repo.commit = null;
+          await t.tap(find.text('Save'));
+          await t.pumpAndSettle();
+        }
+        expect(find.byType(EntryFormScreen), findsNothing);
+        final saved = (await entries()).single;
+        if (mode == 'edit') expect(saved.id, 1000);
+        if (mode == 'transfer') {
+          expect(saved.toAmountMinor, committed ? 2440049 : 4880098);
+        } else {
+          expect(saved.amountMinor, 12300);
+          expect(find.text('Food budget reached 100%.'), findsOneWidget);
+        }
+        expect((await latest()).actions.single.status, 'confirmed');
+      });
+    }
+  }
+
+  testWidgets('year comparison shows distinct dates at identical local times', (
+    t,
+  ) async {
+    final stamp = DateTime(2025, 12, 12, 11, 42).millisecondsSinceEpoch ~/ 1000;
+    await fixture.db.customStatement(
+      "INSERT INTO transactions(id,kind,account_id,category_id,amount_minor,currency,occurred_at,created_at) VALUES(1000,'expense',?,?,1000,'CNY',?,?)",
+      [wechat.id, food.id, stamp, stamp],
+    );
+    await open(t, [
+      () => tool('edit_entry', {'entry_id': 1000, 'at': '2026-12-12T11:42'}),
+      () => reply,
+    ]);
+    await submit(t, 'Move lunch to next year');
+    await t.pumpAndSettle();
+    expect(
+      find.text('Date: 12 Dec 2025, 11:42 → 12 Dec 2026, 11:42'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('12 Dec 2026'), findsOneWidget);
+    expect((await entries()).single.occurredAt.toLocal().year, 2025);
+  });
+
+  testWidgets(
+    'year comparison retains an assumption without duplicating the new date',
+    (t) async {
+      final id = await chat.addUser('Move lunch');
+      const at = '2026-12-12T11:42';
+      await chat.addAction(
+        turnId: id,
+        kind: 'proposed',
+        status: 'pending',
+        toolName: 'edit_entry',
+        argumentsJson: jsonEncode({
+          'summary': 'Lunch',
+          'at': at,
+          'old': {'at': '2025-12-12T11:42'},
+          'new': {'at': at},
+          'assumed': ['at'],
+        }),
+      );
+      await open(t, []);
+      expect(find.textContaining('12 Dec 2026'), findsOneWidget);
+      expect(
+        find.text('Date assumed: 12 Dec 2025, 11:42 → 12 Dec 2026, 11:42'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'year comparison formats an assumed UTC date in local time once',
+    (t) async {
+      final id = await chat.addUser('Record lunch');
+      await chat.addAction(
+        turnId: id,
+        kind: 'proposed',
+        status: 'pending',
+        toolName: 'add_expense',
+        argumentsJson: jsonEncode({
+          'summary': 'Lunch',
+          'at': DateTime(2026, 1, 1, 0, 15).toUtc().toIso8601String(),
+          'assumed': ['at'],
+        }),
+      );
+      await open(t, []);
+      expect(find.text('Date assumed: 1 Jan 2026, 00:15'), findsOneWidget);
+      expect(find.textContaining('1 Jan'), findsOneWidget);
+    },
+  );
+
+  testWidgets('settlement distinguishes scheduled from actual amount', (
+    t,
+  ) async {
+    late int id;
+    await open(t, [
+      () => tool('mark_upcoming_paid', {'occurrence_id': id, 'amount': '235'}),
+      () => reply,
+    ], fixedClock: true);
+    final service = providers(t).read(upcomingServiceProvider);
+    await bill(service, fixture.now);
+    await service.materializeThrough(fixture.now);
+    id = (await service.pendingOccurrences()).single.id;
+    await submit(t, 'Pay 235');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Scheduled'), findsOneWidget);
+    expect(find.textContaining('¥250.00 CNY'), findsOneWidget);
+    expect(find.textContaining('¥235.00 CNY'), findsOneWidget);
+  });
+
+  for (final before in [true, false]) {
+    testWidgets('proposal conflict before open $before', (t) async {
+      const id = 1000;
+      await fixture.db.customStatement(
+        "INSERT INTO transactions(id,kind,account_id,category_id,amount_minor,currency,occurred_at,created_at) VALUES(1000,'expense',?,?,10000,'CNY',1700000000,1700000000)",
+        [wechat.id, food.id],
+      );
+      await open(t, [
+        () => tool('edit_entry', {'entry_id': id, 'amount': '120'}),
+        () => reply,
+      ]);
+
+      Future<void> change() => fixture.db.customStatement(
+        'UPDATE transactions SET amount_minor=15000 WHERE id=?',
+        [id],
+      );
+      await submit(t);
+      await t.pumpAndSettle();
+      expect(find.textContaining('Previous amount'), findsOneWidget);
+      expect(find.textContaining('¥100.00 CNY'), findsOneWidget);
+      if (before) await change();
+      await t.tap(find.text('Edit'));
+      await t.pumpAndSettle();
+      if (!before) {
+        await t.enterText(find.byKey(const Key('Amount')), '123');
+        await change();
+        await t.tap(find.text('Save'));
+        await t.pumpAndSettle();
+        expect((await entries()).single.amountMinor, 15000);
+        await t.tap(find.text('Keep editing'));
+        await t.pumpAndSettle();
+        expect(
+          t.widget<TextField>(find.byKey(const Key('Amount'))).controller!.text,
+          startsWith('123'),
+        );
+        await t.tap(find.text('Save'));
+        await t.pumpAndSettle();
+      } else {
+        expect(find.byType(EntryFormScreen), findsNothing);
+      }
+      await t.tap(find.text('Review latest'));
+      await t.pumpAndSettle();
+      if (!before) {
+        expect(
+          t.widget<TextField>(find.byKey(const Key('Amount'))).controller!.text,
+          startsWith('123'),
+        );
+        await t.tap(find.text('Load latest'));
+        await t.pumpAndSettle();
+      }
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect((await entries()).single.amountMinor, 15000);
+      expect(
+        (await fixture.db.select(fixture.db.chatActions).get()).single.status,
+        'confirmed',
+      );
+    });
+  }
+  testWidgets('proposal status failure rolls back editor insertion', (t) async {
+    await open(t, [() => expense('500'), () => reply]);
+    await submit(t);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Edit'));
+    await t.pumpAndSettle();
+    await fixture.db.customStatement(
+      "CREATE TRIGGER failstatus BEFORE UPDATE ON chat_actions BEGIN SELECT RAISE(ABORT,'fail'); END",
+    );
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(await entries(), isEmpty);
+    expect(find.byType(EntryFormScreen), findsOneWidget);
+    expect(
+      (await fixture.db.select(fixture.db.chatActions).get()).single.status,
+      'pending',
+    );
+  });
 
   testWidgets('shows local day separators and confirms both entries', (
     tester,

@@ -93,6 +93,20 @@ void main() {
   Matcher error(String code) =>
       isA<ToolError>().having((e) => e.code, 'code', code);
 
+  for (final name in ['set_main_currency', 'set_large_amount_threshold']) {
+    test(
+      'financial confirmation values reject changed previous setting $name',
+      () async {
+        Map<String, Object?> args(String code) => {
+          'currency': code,
+          if (name == 'set_large_amount_threshold') 'amount': '150',
+        };
+        final p = await preview(name, args('PKR'));
+        await run(name, args('USD'));
+        expect(await registry.byName(name)!.execute!(p), error('changed'));
+      },
+    );
+  }
   setUp(() async {
     db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
@@ -443,6 +457,57 @@ void main() {
       expect((await db.select(db.transactions).getSingle()).categoryId, food);
     },
   );
+
+  for (final change in ['history', 'removed', 'destination', 'membership']) {
+    test('category protection $change', () async {
+      final target = (await run('create_category', {
+        'name': 'Dinner',
+        'kind': 'expense',
+      })).data['category_id'];
+      await db.customStatement(
+        "INSERT INTO budget_limits VALUES (?, '2025-01-01', 50000, 'CNY'), (?, '2025-01-01', 80000, 'PKR')",
+        [food, target],
+      );
+      if (change == 'removed') {
+        await db.customStatement(
+          "INSERT INTO budget_limits VALUES (?, '2025-02-01', NULL,NULL)",
+          [food],
+        );
+      } else {
+        await run('add_expense', expense());
+      }
+      final args = {
+        'category_id': food,
+        if (change != 'removed') 'move_to_category_id': target,
+      };
+      final p = await preview('delete_category', args);
+      if (change == 'membership') {
+        await db.customStatement('UPDATE transactions SET id=id+10');
+      } else {
+        await db.customStatement(
+          'UPDATE budget_limits SET amount_minor=60000 WHERE category_id=? AND amount_minor IS NOT NULL',
+          [change == 'destination' ? target : food],
+        );
+      }
+      expect(
+        await registry.byName('delete_category')!.execute!(p),
+        error('changed'),
+      );
+      final fresh = await preview('delete_category', args);
+      expect(fresh['has_budget_history'], true);
+      if (change == 'removed') {
+        expect(fresh['source_limit'], isNull);
+      } else {
+        expect(fresh['destination_limit'], containsPair('currency', 'PKR'));
+      }
+      final versions = await db.select(db.budgetLimits).get();
+      final deleted = await run('delete_category', args);
+      expect(deleted.toJson().toString(), isNot(contains('history')));
+      expect((await db.select(db.budgetLimits).getSingle()).categoryId, target);
+      await deleted.deletionReceipt!.restore();
+      expect(await db.select(db.budgetLimits).get(), unorderedEquals(versions));
+    });
+  }
 
   test('delete_entry returns an undo receipt outside the model JSON', () async {
     final added = await run('add_expense', expense());

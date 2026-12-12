@@ -29,9 +29,19 @@ String _missingRates(int accounts, int bills) {
   return 'Exchange rates missing for ${excluded.join(' and ')}.';
 }
 
+String? _changedKind(Map current, Object? other) {
+  if (other is! Map || other['kind'] == current['kind']) return null;
+  return switch (current['kind']) {
+    'income' => 'Income',
+    'expense' => 'Expense',
+    _ => null,
+  };
+}
+
 Iterable<String> _upcomingPreview(Map<String, Object?> preview) sync* {
-  String details(Map values) => [
-    if (values['amount'] case {'formatted': final String amount}) amount,
+  String details(Map values, {Object? comparedWith}) => [
+    ?_changedKind(values, comparedWith),
+    if (values['amount'] case final Map money) _limitLabel(money),
     if (values['due_day'] case final String day) 'due $day',
     if (values['account_name'] case final String name) name,
     if (values['category_name'] case final String name) name,
@@ -39,13 +49,87 @@ Iterable<String> _upcomingPreview(Map<String, Object?> preview) sync* {
     if (values['note'] case final String note when note.isNotEmpty) note,
   ].join(', ');
 
+  if (preview['actual_amount'] is Map) {
+    final labels = [
+      preview['account_name'],
+      preview['category_name'],
+      preview['note'],
+    ].whereType<String>().where((s) => s.isNotEmpty);
+    if (labels.isNotEmpty) yield labels.join(', ');
+    return;
+  }
   if (preview['before'] case final Map before) {
-    yield 'Before: ${details(before)}';
+    yield 'Before: ${details(before, comparedWith: preview['after'])}';
   }
   if (preview['after'] case final Map after) {
-    yield 'After: ${details(after)}';
+    yield 'After: ${details(after, comparedWith: preview['before'])}';
   } else if (details(preview) case final line when line.isNotEmpty) {
     yield line;
+  }
+}
+
+class _ScheduleEffects extends StatefulWidget {
+  const _ScheduleEffects(this.effects, this.after);
+  final List effects;
+  final Map after;
+  @override
+  State<_ScheduleEffects> createState() => _ScheduleEffectsState();
+}
+
+class _ScheduleEffectsState extends State<_ScheduleEffects> {
+  bool expanded = false;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<AppColors>()!;
+    final rows = widget.effects.cast<Map>();
+    final differences = rows.where((r) => r['different'] == true).length;
+    String describe(Map data, Object? other) => [
+      ?_changedKind(data, other),
+      data['amount']?['formatted'],
+      data['account_name'],
+      data['category_name'],
+      data['note'],
+    ].whereType<String>().where((v) => v.isNotEmpty).join(', ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _muted(
+          [
+            for (final op in ['updated', 'removed', 'created'])
+              if (rows.any((r) => r['operation'] == op))
+                '${rows.where((r) => r['operation'] == op).length} $op',
+          ].join(', '),
+          colors,
+        ),
+        if (differences > 0)
+          _muted(
+            '$differences with values different from the schedule will change.',
+            colors,
+          ),
+        if (rows.length > 1)
+          TextButton(
+            onPressed: () => setState(() => expanded = !expanded),
+            child: Text(
+              expanded ? 'Hide affected items' : 'Review affected items',
+              style: TextStyle(color: colors.ink),
+            ),
+          ),
+        for (final row in rows)
+          if (expanded ||
+              rows.length == 1 ||
+              differences == 1 && row['different'] == true)
+            _muted(
+              [
+                '${row['day']} — ${row['operation']}',
+                if (row['before'] case final Map before)
+                  'Before: ${before['due_day']}, ${describe(before, row['operation'] == 'removed' ? null : widget.after)}',
+                if (row['operation'] != 'removed')
+                  'After: ${describe(widget.after, row['before'])}',
+              ].join('\n'),
+              colors,
+            ),
+      ],
+    );
   }
 }
 
@@ -187,6 +271,20 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
       _ => 'Saved',
     };
     final summary = preview['summary'] as String? ?? 'Entry';
+    final title = pending
+        ? switch (action.toolName) {
+            'mark_upcoming_paid' when preview['actual_amount'] is Map =>
+              "${preview['confirm_label']} on ${preview['at'].toString().split('T').first}",
+            'add_upcoming_item' => "Schedule ${preview['kind']}",
+            'update_upcoming_item' when preview['effective_day'] != null =>
+              "Edit schedule from ${preview['effective_day']}",
+            'update_upcoming_item' => 'Edit upcoming item',
+            'set_budget_limit' || 'remove_budget_limit'
+                when preview['month'] is String =>
+              "${preview['limit'] == null ? 'Remove limit' : 'Set limit'} from ${DateFormat('MMMM y').format(DateTime.parse('${preview['month']}-01'))}",
+            _ => summary,
+          }
+        : summary;
     final count = preview['entry_count'];
     final loop = ref.read(agentLoopProvider);
     return Opacity(
@@ -201,7 +299,9 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
           dot: pending ? (destructive ? colors.warning : colors.brass) : null,
         ),
         body: [
-          if (visibleReceipt != null)
+          if (action.toolName == 'delete_entry' && receipt != null)
+            _deleteDetails(receipt, colors)
+          else if (visibleReceipt != null)
             _receiptHeader(visibleReceipt, colors, struck)
           else
             _mainRow(
@@ -209,28 +309,66 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
               icon: destructive ? PhosphorIconsDuotone.trash : icon,
               iconColor: destructive ? colors.warning : colors.muted,
               title: destructive && entity != 'Entry'
-                  ? '$summary ${entity.toLowerCase()}'
-                  : summary,
+                  ? '$title ${entity.toLowerCase()}'
+                  : title,
               meta: destructive && count is int
                   ? '$entity, $count ${count == 1 ? 'entry' : 'entries'}'
                   : null,
             ),
+          if (preview['opening_amount'] case final Map opening)
+            _financialLine('Opening balance', opening, colors),
+          if (preview['previous_currency'] case final String previous)
+            _muted("$previous → ${preview['currency']}", colors),
+          if (preview['previous_amount'] case final Map old) ...[
+            _financialLine('Previous', old, colors),
+            _financialLine('New', preview['amount'], colors),
+            if (preview['amount'] case {'minor': 0})
+              _muted('Ask before every expense and income.', colors),
+          ],
           if (preview['old_opening_balance'] case {
             'formatted': final String old,
           })
             if (preview['new_opening_balance'] case {
               'formatted': final String updated,
             })
-              _muted('Opening balance: $old to $updated', colors),
+              _muted(
+                "Opening balance: $old to $updated ${(preview['new_opening_balance'] as Map)['currency']}",
+                colors,
+              ),
           if (crossing case {'message': final String message} when completed)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(message, style: TextStyle(color: colors.warning)),
             ),
           if (pending) ...[
+            if (preview case {
+              'actual_amount': final Map actual,
+              'amount': final Map expected,
+            }) ...[
+              _financialLine('Actual', actual, colors),
+              if (actual['minor'] != expected['minor'])
+                _financialLine('Scheduled', expected, colors),
+              if (preview['due_day'] !=
+                  preview['at'].toString().split('T').first)
+                _muted("Due ${preview['due_day']}", colors),
+            ],
+            if (preview case {'old': final Map old, 'new': final Map proposed})
+              ..._previousValues(
+                old,
+                proposed,
+                colors,
+                dateAssumed:
+                    preview['assumed'] is List &&
+                    (preview['assumed'] as List).contains('at') &&
+                    _dateLabel(preview['at']) != null,
+              ),
             if (action.toolName?.contains('upcoming') == true)
               for (final line in _upcomingPreview(preview))
                 _muted(line, colors),
+            if (preview
+                case {'effects': final List effects, 'after': final Map after}
+                when effects.isNotEmpty)
+              _ScheduleEffects(effects, after),
             if (preview case {'scope_name': final String scope})
               _muted(
                 [
@@ -239,23 +377,47 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
                 ].join(', '),
                 colors,
               ),
+            if (preview['limit'] case final Map proposed)
+              _financialLine('New limit', proposed, colors),
             if (preview['old_limit'] case {'formatted': final String amount})
-              _muted('Previous limit $amount', colors),
+              _muted(
+                (preview['old_limit'] as Map)['currency'] == preview['currency']
+                    ? 'Previous limit $amount'
+                    : "Previous limit ${_limitLabel(preview['old_limit'])}",
+                colors,
+              ),
             if (preview.containsKey('scope_name') &&
                 preview['old_limit'] == null)
               _muted('No previous limit', colors),
             for (final line in assumptions) _muted(line, colors),
-            if (preview['warning'] case final String warning)
+            if (action.toolName == 'delete_category') ...[
+              if (preview['move_to_category_name'] case final String name)
+                _muted('Move entries to $name', colors)
+              else if (count == 0)
+                _muted('No entries will be removed.', colors),
+              if (preview['has_budget_history'] == true) ...[
+                _muted(
+                  '${preview['category_name']} limit: ${_limitLabel(preview['source_limit'])}',
+                  colors,
+                ),
+                _muted(
+                  'This also deletes the budget limit history for ${preview['category_name']}.',
+                  colors,
+                ),
+              ],
+              if (preview['move_to_category_name'] case final String name)
+                _muted(
+                  preview['destination_limit'] == null
+                      ? '$name has no current limit.'
+                      : '$name keeps its existing limit of ${_limitLabel(preview['destination_limit'])}.',
+                  colors,
+                ),
+            ] else if (preview['warning'] case final String warning)
               _muted(warning, colors),
-            if (preview['move_to_category_name'] case final String name)
-              _muted('Move entries to $name', colors),
           ],
         ],
         actions: [
           if (pending) ...[
-            if (action.toolName?.contains('upcoming') == true)
-              for (final line in _upcomingPreview(preview))
-                _muted(line, colors),
             _plain(
               'Cancel',
               colors,
@@ -296,13 +458,7 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
                     : () async {
                         if (loop.busy.value) return;
                         widget.onTransactionAction?.call();
-                        final undone = await loop.undo(action.id);
-                        if (!undone && context.mounted) {
-                          showDeletionFeedback(
-                            context,
-                            'This entry was already removed.',
-                          );
-                        }
+                        await loop.undo(action.id);
                       },
               ),
             _plain(
@@ -605,11 +761,34 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
     final entryId = preview['entry_id'];
     final args = preview['arguments'];
     final rate = args is Map ? args['rate'] : null;
-    final saved = await context.push<BudgetSaveResult<int>>(
+    final target = entryId is int ? entryId : null;
+    final original = preview['original_record'] as Map<String, Object?>?;
+    var latest = false;
+    try {
+      await loop.checkEditor(action.id, target, original);
+    } on LedgerException catch (e) {
+      if (!context.mounted) return;
+      if (e.code != 'conflict') {
+        showDeletionFeedback(context, e.message);
+        return;
+      }
+      latest = await reviewEntryConflict(context, opening: true);
+      if (!latest) return;
+    } catch (_) {
+      if (context.mounted) {
+        showDeletionFeedback(context, 'Couldn’t check this entry. Try again.');
+      }
+      return;
+    }
+    if (!context.mounted) return;
+    await context.push<BudgetSaveResult<int>>(
       entryId is int
           ? '/entry?edit=$entryId&budget_result=true'
           : '/entry?budget_result=true',
       extra: EntryDraft(
+        proposalId: action.id,
+        original: original,
+        loadLatest: latest,
         kind: receipt.kind,
         accountId: preview['account_id'] as int?,
         amount: receipt.amount,
@@ -622,13 +801,6 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
         rate: rate is String ? Decimal.tryParse(rate) : null,
       ),
     );
-    if (saved != null) {
-      await loop.confirmWithEntry(
-        action.id,
-        saved.value,
-        warning: saved.warning,
-      );
-    }
   }
 }
 
@@ -853,6 +1025,45 @@ Widget _mainRow(
   ],
 );
 
+Widget _deleteDetails(_Receipt receipt, AppColors colors) {
+  final amount = receipt.amount;
+  final debit = receipt.kind != 'income';
+  Widget side(String? account, Money value) => Wrap(
+    spacing: 8,
+    children: [
+      Text(account ?? 'Account'),
+      Text(
+        '${formatMoney(value, signed: true)} ${value.currency}',
+        style: amountNumberStyle(colors.ink, 16),
+      ),
+    ],
+  );
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _mainRow(
+        colors,
+        icon: PhosphorIconsDuotone.trash,
+        iconColor: colors.warning,
+        title: receipt.kind == 'transfer'
+            ? 'Transfer'
+            : '${receipt.kind == 'income' ? 'Income' : 'Expense'}, ${receipt.category ?? 'Uncategorized'}',
+        meta: receipt.at == null
+            ? null
+            : DateFormat('d MMM y, HH:mm').format(receipt.at!.toLocal()),
+      ),
+      side(
+        receipt.account,
+        debit ? Money(-amount.minor, amount.currency) : amount,
+      ),
+      if (receipt.received case final received?)
+        side(receipt.destination, received),
+      if (receipt.note case final String note when note.trim().isNotEmpty)
+        _muted(note, colors),
+    ],
+  );
+}
+
 Widget _receiptHeader(_Receipt receipt, AppColors colors, bool struck) {
   final transfer = receipt.kind == 'transfer';
   final note = receipt.note?.trim();
@@ -917,6 +1128,60 @@ Widget _receiptHeader(_Receipt receipt, AppColors colors, bool struck) {
   );
 }
 
+Iterable<Widget> _previousValues(
+  Map old,
+  Map proposed,
+  AppColors colors, {
+  required bool dateAssumed,
+}) sync* {
+  for (final field in ['amount', 'received']) {
+    final value = old[field];
+    final next = proposed[field];
+    if (value is Map &&
+        (next is! Map ||
+            value['minor'] != next['minor'] ||
+            value['currency'] != next['currency'])) {
+      yield _financialLine(
+        field == 'amount' ? 'Previous amount' : 'Previously received',
+        value,
+        colors,
+      );
+    }
+  }
+  for (final field in {
+    'kind': 'Kind',
+    'account_name': 'Account',
+    'to_account_name': 'Destination',
+    'category_name': 'Category',
+    if (!dateAssumed) 'at': 'Date',
+    'note': 'Note',
+  }.entries) {
+    final previous = old[field.key];
+    final next = proposed[field.key];
+    if (previous == next) continue;
+    String label(Object? value) => value == null
+        ? 'None'
+        : field.key == 'at'
+        ? (_dateLabel(value) ?? value.toString())
+        : value.toString();
+    yield _muted('${field.value}: ${label(previous)} → ${label(next)}', colors);
+  }
+}
+
+Widget _financialLine(String label, Object? value, AppColors colors) => Wrap(
+  spacing: 8,
+  children: [
+    _muted(label, colors),
+    Text(_limitLabel(value), style: amountNumberStyle(colors.ink, 16)),
+  ],
+);
+
+String _limitLabel(Object? data) => switch (data) {
+  {'formatted': final String amount, 'currency': final String code} =>
+    '$amount $code',
+  _ => 'No current limit',
+};
+
 Widget _muted(String text, AppColors colors, {double size = 13}) => Text(
   text,
   style: TextStyle(color: colors.muted, fontSize: size),
@@ -975,7 +1240,7 @@ Iterable<String> _assumptionLines(Map<String, Object?> preview) sync* {
         preview['move_to_category_name'],
       ),
       'entry_id' => ('Entry', _formatPreviewMoney(preview['amount'])),
-      'at' => ('Date', _dateLabel(preview['at'])),
+      'at' => ('Date', _assumedDate(preview)),
       'amount' => (
         'Amount',
         _formatPreviewMoney(
@@ -1016,11 +1281,20 @@ Iterable<String> _assumptionLines(Map<String, Object?> preview) sync* {
   }
 }
 
+String? _assumedDate(Map<String, Object?> preview) {
+  final next = _dateLabel(preview['at']);
+  if (preview['old'] case {'at': final String old} when next != null) {
+    final previous = _dateLabel(old);
+    if (previous != null && previous != next) return '$previous → $next';
+  }
+  return next;
+}
+
 String? _dateLabel(Object? value) {
   final date = value is String ? DateTime.tryParse(value) : null;
   return date == null
       ? null
-      : DateFormat('d MMM, HH:mm').format(date.toLocal());
+      : DateFormat('d MMM y, HH:mm').format(date.toLocal());
 }
 
 Map<String, Object?> _decode(String? json) =>

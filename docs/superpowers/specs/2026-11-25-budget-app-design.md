@@ -217,6 +217,15 @@ Provider handling
 Extensibility
 - Tools are registered per module. Todos and plans later add their own tables and tools without changing the agent loop.
 
+### Confirming financial changes in Chat
+
+- Commit the financial change and the Chat action outcome together. Confirm all processes only the pending entry cards captured at the tap, in independent transactions. Report partial results and stop when the next result cannot be verified. Check status only reads stored state. Keep feedback available even when Chat cannot save an error.
+- Revalidate material consequences at confirmation. If they changed or the old preview is incomplete, use the saved arguments to offer a fresh proposal when possible. Require another confirmation. Leave completed conversations intact. Keep comparison data local to the proposal, outside model messages and visible summaries.
+- Check a proposed transaction edit before opening and again inside Save. An identical entry restored under the same ID is acceptable. A conflict preserves the draft. Keep editing repeats the same check on Save. Review latest requires permission to replace an unsaved draft. A successful Chat-backed Save includes any budget warning on the completed card.
+- A schedule edit shows the number of generated dates updated, removed or created within the affected horizon. Review affected items shows dates and values, including differences from the rule. Confirming a fresh proposal may replace future adjustments. Preserve overdue and current obligations, the one-time rescheduling exception, and resolved history.
+- Category deletion identifies the entries affected, current limits, lost source history even after removal of the limit, and the retained destination limit. Recheck membership and history before deletion. Keep manual deletion receipts and Undo. Chat does not offer persistent destructive Undo.
+- Identify a transaction being deleted from the recorded values, including local date and time, category where applicable, note, accounts and signed amounts with currency codes. Show both directions of a transfer. Other proposals show opening balances, changed amounts, currencies, previous and proposed settings and limits, and actual versus scheduled settlement values. Preserve assumption warnings.
+
 ## 9. Derived numbers (calculated by the app)
 
 - Account balance includes the opening balance and all movements. The monthly Money in and Money out boxes in Account History use the account's own currency and exclude the opening balance.

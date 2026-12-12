@@ -21,7 +21,17 @@ void registerSettingsTools(
       final currency = args.currency();
       return WriteAction(
         'Set main currency to $currency',
-        {'currency': currency, 'setting_id': mainCurrencySettingKey},
+        {
+          'currency': currency,
+          'setting_id': mainCurrencySettingKey,
+          'summary': 'Change main currency',
+          'previous_currency':
+              (await (db.select(db.settings)
+                        ..where((s) => s.key.equals(mainCurrencySettingKey)))
+                      .getSingleOrNull())
+                  ?.value ??
+              'CNY',
+        },
         () async {
           await saveMainCurrency(db, currency);
           return const ToolOk({'setting_id': mainCurrencySettingKey});
@@ -50,7 +60,14 @@ void registerSettingsTools(
       }
       return WriteAction(
         'Set the large-amount threshold',
-        {'amount': moneyJson(amount), 'setting_id': 'largeAmountThreshold'},
+        {
+          'amount': moneyJson(amount),
+          'setting_id': 'largeAmountThreshold',
+          'summary': 'Change confirmation threshold',
+          'previous_amount': moneyJson(
+            await settings.readLargeAmountThreshold(),
+          ),
+        },
         () async {
           await settings.saveLargeAmountThreshold(amount);
           return const ToolOk({'setting_id': 'largeAmountThreshold'});

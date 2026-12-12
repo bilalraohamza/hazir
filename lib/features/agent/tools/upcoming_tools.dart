@@ -317,6 +317,37 @@ class _UpcomingTools {
       ...await _names(draft.accountId, draft.categoryId!),
       'repeat': repeat.name,
     };
+    final effects = <Map<String, Object?>>[];
+    for (final change in await service.previewScheduleEdit(
+      current,
+      draft,
+      repeat,
+    )) {
+      final old = change.before;
+      final different =
+          old != null &&
+          (old.amountMinor != current.amountMinor ||
+              old.currency != current.currency ||
+              old.accountId != current.accountId ||
+              old.categoryId != current.categoryId ||
+              old.note != current.note ||
+              old.kind != current.kind);
+      effects.add({
+        'operation': change.operation,
+        'day': change.day,
+        'different': different,
+        if (old != null)
+          'before': {
+            ..._item(old),
+            ...await _names(old.accountId, old.categoryId),
+          },
+        if (old == null && change.operation == 'updated')
+          'before': {
+            ..._rule(current),
+            ...await _names(current.accountId, current.categoryId),
+          },
+      });
+    }
     final summary =
         'Edit the schedule to ${formatMoney(draft.amount)} starting ${_dayKey(tomorrow)}';
     return _action(
@@ -327,6 +358,7 @@ class _UpcomingTools {
           ...await _names(current.accountId, current.categoryId),
         },
         'after': after,
+        'effects': effects,
         'effective_day': _dayKey(tomorrow),
       },
       () async {
