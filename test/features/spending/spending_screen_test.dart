@@ -496,7 +496,7 @@ void main() {
       expect(summary.total, const Money(4200, 'CNY'));
       for (final category in summary.categories) {
         final item = find.byKey(
-          ValueKey('income-category-${category.category.id}'),
+          ValueKey('income-category-${category.category!.id}'),
         );
         expect(
           tester

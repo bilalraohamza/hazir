@@ -279,7 +279,7 @@ class _ReadTools {
         'categories': [
           for (final item in summary.categories)
             {
-              'name': item.category.name,
+              'name': item.categoryName,
               'amount': moneyJson(item.total),
               'count': item.count,
             },

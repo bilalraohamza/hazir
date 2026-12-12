@@ -106,6 +106,7 @@ Wealth, Cash flow, and Plan use the same header. The large title collapses to a 
 ### Cash flow
 
 - Spending and Income share the selected month. The next-month control is disabled in the current month. Each view shows a converted total and category rows with entry counts and share bars.
+- Legacy spending and income without a category appear under a virtual Uncategorized row. Opening or cancelling an edit preserves the original entry. Saving requires an active category of the matching kind.
 - Tapping a category opens its entries. Editing requires an active account. Deletion asks for confirmation and offers Undo, including for entries on archived accounts. Income excludes opening balances and transfers between Rao's accounts.
 - All entries opens from either view with only the viewed month selected. The old `/spending` route redirects to `/cashflow`.
 - Spending shows a labelled Budget line separately from its share bars. A configured active category with no expense appears after the spending rows. Past budget history remains visible for archived categories.
@@ -143,7 +144,7 @@ Wealth, Cash flow, and Plan use the same header. The large title collapses to a 
 Transactions have three kinds (lending, borrowing and repayments, described under Debts below, are recorded as money moving in or out of an account linked to a debt record, never as spending or income):
 - Expense: from one account, one category, optional note.
 - Income: into one account, one income category, optional note.
-- Transfer: from one account to another. Not counted as spending or income. If currencies differ, both amounts are stored, plus the rate actually used. Rao can give the received amount or a custom rate; the app computes the other. If he gives neither, the day's API rate is used and the agent says so.
+- Transfer: from one account to another. Not counted as spending or income. If currencies differ, both amounts are stored, plus the rate actually used. Rao can give the received amount or a custom rate; the app computes the other. If he gives neither, Chat and manual entry use the latest snapshot on or before the transaction's local day. Chat should identify an automatically supplied rate. A later quote cannot fill that gap. The large-entry policy still uses the latest rate. Unrelated edits retain the recorded amounts. In the editor, changing accounts preserves the received amount, full rate precision and which field drives recalculation while the ordered currency pair stays the same.
 
 Categories
 - Expense starter list: Food, Groceries, Transport, Rent, Bills, Shopping, Education, Health, Entertainment, Gifts, Sending home, Other.
@@ -183,6 +184,7 @@ Behavior
 - Understands English, Chinese and Roman Urdu, including mixed messages. Always replies in English.
 - Never does arithmetic. Every number it states comes from a tool result calculated by the app.
 - Asks a follow-up question when something needed is missing or ambiguous (for example which account, which currency, which category), instead of guessing.
+- Within a Chat turn, reuse recorded entry actions on retry, including pending confirmations. Use the original request to distinguish separate identical purchases. Ask when the count or match is unclear. Changes in wording, formatting, or quotes do not authorize additional entries. Preserve manual edits. Undo, cancellation and deletion require a fresh instruction before recording another entry.
 - Save policy (mixed): a clear entry below the large-amount threshold (default 500 CNY equivalent, adjustable) is saved immediately and shown with Undo and Edit. Entries at or above the threshold, all transfers, and anything where the agent had to infer a value are shown as a proposal and saved only when Rao taps Confirm.
 - Every write is validated by the app before saving (account exists, amount positive, currency matches account, category exists). Invalid tool calls are rejected with an error the agent can act on. Budget and Upcoming writes require confirmation. The app rebuilds the preview at confirmation and waits for a new approval when the target or effect has changed.
 

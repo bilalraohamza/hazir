@@ -251,6 +251,71 @@ void main() {
     expect(await db.select(db.transactions).get(), isEmpty);
   });
 
+  test(
+    'backdated transfer matches manual posting independent of policy FX',
+    () async {
+      final at = DateTime(2026, 11, 26, 12);
+      final args = {...transfer(), 'at': at.toIso8601String()};
+      Future<void> quote(String day, String rupees) => db.batch(
+        (batch) => batch.insertAll(db.fxSnapshots, [
+          for (final (currency, rate) in [('CNY', '7'), ('PKR', rupees)])
+            FxSnapshotsCompanion.insert(
+              day: day,
+              currency: currency,
+              perUsd: rate,
+              fetchedAt: at,
+            ),
+        ]),
+      );
+      await quote('2026-11-25', '350');
+      final p = await preview('add_transfer', args);
+      await fx.refreshIfNeeded();
+      final fresh = await preview('add_transfer', args);
+      expect(fresh['policy_amount'], containsPair('minor', 250));
+      expect(fresh['received'], containsPair('minor', 200));
+      expect(await registry.byName('add_transfer')!.execute!(p), isA<ToolOk>());
+      await LedgerService(db, fx).addTransfer(
+        fromAccountId: source,
+        toAccountId: destination,
+        amount: const Money(10000, 'PKR'),
+        at: at,
+      );
+      final rows = await db.select(db.transactions).get();
+      expect(rows.map((e) => e.toAmountMinor), [200, 200]);
+      await run('edit_entry', {'entry_id': rows.first.id, 'note': 'updated'});
+      expect((await db.select(db.transactions).get()).first.toAmountMinor, 200);
+      final half = await preview('add_transfer', {...args, 'amount': '0.25'});
+      expect(half['received'], containsPair('minor', 1));
+      await quote('2026-11-26', '280');
+      expect(
+        await registry.byName('add_transfer')!.execute!(p),
+        error('changed'),
+      );
+      expect(await db.select(db.transactions).get(), hasLength(2));
+    },
+  );
+
+  test(
+    'backdated transfer refuses a future-only quote and honors explicit values',
+    () async {
+      await fx.refreshIfNeeded();
+      final args = {...transfer(), 'at': '2026-11-20'};
+      expect(await validate('add_transfer', args), error('rate_needed'));
+      expect(
+        (await preview('add_transfer', {...args, 'rate': '0.03'}))['received'],
+        containsPair('minor', 300),
+      );
+      expect(
+        (await preview('add_transfer', {
+          ...args,
+          'rate': '0.03',
+          'received_amount': '4',
+        }))['received'],
+        containsPair('minor', 400),
+      );
+    },
+  );
+
   test('add_expense normalizes dates and uses the threshold currency at the latest rate', () async {
     expect((await preview('add_expense', expense()))['policy_amount'], isNull);
     await fx.refreshIfNeeded();

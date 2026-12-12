@@ -15,6 +15,7 @@ import '../tools/tool_spec.dart';
 import '../tools/write_tool.dart' show sameJsonValue;
 import 'ambiguous_accounts.dart';
 import 'context_builder.dart';
+import 'entry_replay.dart';
 import 'system_prompt.dart';
 
 const _newEntryTools = {'add_expense', 'add_income', 'add_transfer'};
@@ -99,8 +100,14 @@ class AgentLoop {
 
   Future<void> _run(ChatMessage user, {bool retrying = false}) async {
     try {
-      final messages = await _requestMessages(user, retrying: retrying);
+      final context = await _context.build();
+      final messages = await _requestMessages(
+        user,
+        context,
+        retrying: retrying,
+      );
       final schemas = _tools.schemas();
+      final replay = EntryReplay(user, context, retrying: retrying);
       (String, String)? lastFailedCall;
       var checkedCompletion = false;
       for (var round = 0; round < 6; round++) {
@@ -135,13 +142,14 @@ class AgentLoop {
         messages.add(AssistantMessage(response.text, response.toolCalls));
         var accountReviewShown = false;
         for (final call in response.toolCalls) {
-          final result = await _runTool(user, call);
+          final result = await _runTool(user, call, replay: replay);
           dryRun?.onResult(call, result);
           messages.add(
             ToolMessage(call.id, call.name, jsonEncode(result.toJson())),
           );
           if (result is ToolError) {
-            if (result.code == budgetScopeClarification.code) {
+            if (result.code == budgetScopeClarification.code ||
+                result.code == entryClarification.code) {
               await _chat.addAssistant(user.id, result.message);
               return;
             }
@@ -178,12 +186,11 @@ class AgentLoop {
   }
 
   Future<List<LlmMessage>> _requestMessages(
-    ChatMessage user, {
+    ChatMessage user,
+    AgentContext context, {
     required bool retrying,
   }) async {
-    final messages = <LlmMessage>[
-      SystemMessage(systemPrompt(await _context.build())),
-    ];
+    final messages = <LlmMessage>[SystemMessage(systemPrompt(context))];
     final history = await _chat.historyBefore(user.id, 8);
     final turnsWithReplies = {
       for (final message in history)
@@ -276,6 +283,7 @@ class AgentLoop {
   Future<ToolResult> _runTool(
     ChatMessage user,
     ToolCall call, {
+    EntryReplay? replay,
     bool destinationPicked = false,
   }) async {
     final tool = _tools.byName(call.name);
@@ -370,7 +378,11 @@ class AgentLoop {
       }
       final preview = (validation as ToolOk).data;
       if (preview['already_resolved'] == true) return validation;
-      final previous = await _findDuplicate(user.id, tool.name, preview);
+      final previous =
+          replay != null &&
+              (_newEntryTools.contains(tool.name) || tool.name == 'edit_entry')
+          ? await replay.match(_chat, user.id, preview)
+          : await _findDuplicate(user.id, tool.name, preview);
       if (previous != null && dryRun == null) return previous;
 
       final threshold = await _settings.readLargeAmountThreshold();

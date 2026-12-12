@@ -546,7 +546,7 @@ void main() {
   test('income uses category totals and preserves Spending behavior', () async {
     final income = await f.ledger.income(_november, _december);
     expect(income.total, const Money(11410, 'CNY'));
-    expect(income.categories.map((row) => row.category.name), [
+    expect(income.categories.map((row) => row.categoryName), [
       'Salary',
       'Refund',
     ]);

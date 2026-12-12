@@ -84,7 +84,7 @@ void main() {
     expect(await balance(wechat), Money(-2800, 'CNY'));
     final spend = (await ledger.watchSpending(now).first).single;
     expect(
-      (spend.category.id, spend.total, spend.count, spend.unconvertedCount),
+      (spend.category!.id, spend.total, spend.count, spend.unconvertedCount),
       (food, yuan, 1, 0),
     );
     final row = (await ledger.watchEntries().first).single;

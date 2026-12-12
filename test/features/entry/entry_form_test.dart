@@ -292,6 +292,85 @@ void main() {
     },
   );
 
+  for (final byRate in [false, true]) {
+    testWidgets(
+      'transfer account selection preserves ${byRate ? "exact rate" : "received amount"} as driver',
+      (t) async {
+        await open(t);
+        await tap(t, 'Transfer');
+        await tap(t, 'From');
+        await tap(t, 'Pakistani bank, PKR');
+        final amount = find.byKey(const Key('Amount'));
+        final received = find.byKey(const Key('Received'));
+        String value() => t.widget<TextField>(received).controller!.text;
+        await t.enterText(amount, '5000');
+        if (byRate) {
+          await t.tap(find.byTooltip('Rate'));
+          await t.pumpAndSettle();
+          await t.enterText(find.byKey(const Key('Rate')), '0.02440049');
+        } else {
+          await t.enterText(received, '122');
+        }
+        await tap(t, 'From');
+        await t.tapAt(const Offset(5, 5));
+        await t.pumpAndSettle();
+        expect(value(), '122.00');
+        for (final (side, name) in [
+          ('From', 'Pakistani bank, PKR'),
+          ('To', 'Alipay, CNY'),
+          ('From', 'JazzCash, PKR'),
+          ('To', 'WeChat, CNY'),
+        ]) {
+          await tap(t, side);
+          await tap(t, name);
+          expect(value(), '122.00', reason: name);
+        }
+        await t.enterText(amount, '1000000');
+        await t.pumpAndSettle();
+        expect(value(), byRate ? '24,400.49' : '122.00');
+        await tap(t, 'Save');
+        final row = (await rows(t)).single;
+        expect(row.toAmountMinor, byRate ? 2440049 : 12200);
+        Navigator.of(
+          t.element(find.byTooltip('Add entry')),
+          rootNavigator: true,
+        ).push(
+          MaterialPageRoute<void>(
+            builder: (_) => EntryFormScreen(editTransactionId: row.id),
+          ),
+        );
+        await t.pumpAndSettle();
+        await tap(t, 'To');
+        await tap(t, 'WeChat, CNY');
+        await tap(t, 'Save');
+        expect((await rows(t)).single.toAmountMinor, row.toAmountMinor);
+      },
+    );
+  }
+
+  testWidgets(
+    'transfer account selection clears incompatible pairs and hides domestic conversion',
+    (t) async {
+      await open(t);
+      await tap(t, 'Transfer');
+      await tap(t, 'From');
+      await tap(t, 'Pakistani bank, PKR');
+      await t.enterText(find.byKey(const Key('Amount')), '5000');
+      final received = find.byKey(const Key('Received'));
+      await t.enterText(received, '122');
+      await tap(t, 'To');
+      await tap(t, 'USD account, USD');
+      expect(t.widget<TextField>(received).controller!.text, isEmpty);
+      await t.enterText(received, '20');
+      await tap(t, 'From');
+      await tap(t, 'WeChat, CNY');
+      expect(t.widget<TextField>(received).controller!.text, isEmpty);
+      await tap(t, 'To');
+      await tap(t, 'Alipay, CNY');
+      expect(received, findsNothing);
+    },
+  );
+
   List<String?> gridLabels(WidgetTester tester) => tester
       .widgetList<Text>(
         find.descendant(of: find.byType(GridView), matching: find.byType(Text)),

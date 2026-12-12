@@ -10,6 +10,11 @@ const _currencyWords = {
   'USD': ['usd', 'dollar', 'dollars', r'$', r'us$'],
 };
 
+/// Explicit currency evidence shared by account disambiguation and retries.
+Iterable<String> mentionedCurrencies(String text) => _currencyWords.entries
+    .where((entry) => entry.value.any((word) => mentionsTerm(text, word)))
+    .map((entry) => entry.key);
+
 /// The account name without any bracketed part, lowercased:
 /// "Cash (CNY)" and "Cash (PKR)" both give "cash".
 String accountBaseName(String name) => name
@@ -35,7 +40,7 @@ List<String> ambiguousAccountFields(
   }
   final ambiguous = <int>{
     for (final MapEntry(key: base, value: group) in groups.entries)
-      if (group.length > 1 && _mentions(text, base))
+      if (group.length > 1 && mentionsTerm(text, base))
         for (final account in group) account.id,
   };
   if (ambiguous.isEmpty) return const [];
@@ -54,14 +59,14 @@ List<String> ambiguousAccountFields(
 bool _namesAccount(String text, Account account) =>
     (accountBaseName(account.name) !=
             account.name.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim() &&
-        _mentions(text, account.name.toLowerCase())) ||
+        mentionsTerm(text, account.name.toLowerCase())) ||
     (_currencyWords[account.currency] ?? const [])
         .followedBy([account.currency.toLowerCase()])
-        .any((word) => _mentions(text, word));
+        .any((word) => mentionsTerm(text, word));
 
 /// Whole-word match. Spaces in [phrase] match any whitespace, and letters
 /// next to the match end it, so "cash" does not match "cashback".
-bool _mentions(String text, String phrase) {
+bool mentionsTerm(String text, String phrase) {
   // Symbols and CJK words have no word boundaries to check.
   if (!phrase.contains(RegExp('[a-z]'))) return text.contains(phrase);
   final words = phrase.trim().split(RegExp(r'\s+')).map(RegExp.escape);
@@ -93,7 +98,7 @@ bool namesMoveDestination(
     (row) =>
         row.id != sourceId &&
         !row.archived &&
-        _mentions(text, row.name.toLowerCase()),
+        mentionsTerm(text, row.name.toLowerCase()),
   );
   if (source == null ||
       named.length != 1 ||
@@ -101,7 +106,7 @@ bool namesMoveDestination(
       named.single.currency != source.currency) {
     return false;
   }
-  if (!blockedFollowup && !_mentions(text, source.name.toLowerCase())) {
+  if (!blockedFollowup && !mentionsTerm(text, source.name.toLowerCase())) {
     return false;
   }
   final name = named.single.name.toLowerCase();

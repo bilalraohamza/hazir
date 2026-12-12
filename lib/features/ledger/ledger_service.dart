@@ -68,7 +68,9 @@ class CategorySpend {
     this.count,
     this.unconvertedCount,
   );
-  final Category category;
+  // Legacy entries have no category. Keep them separate from the real Other category.
+  final Category? category;
+  String get categoryName => category?.name ?? 'Uncategorized';
   final Money total;
   final int count;
   final int unconvertedCount;
@@ -201,10 +203,7 @@ class LedgerService {
     }
   }
 
-  Future<Money> _transferAmount(
-    TransactionDraft draft, {
-    required bool useLatestRate,
-  }) async {
+  Future<Money> _transferAmount(TransactionDraft draft) async {
     if (draft.categoryId != null) {
       throw const LedgerException(
         'wrong_category_kind',
@@ -226,11 +225,7 @@ class LedgerService {
     }
     final rate =
         draft.customRate ??
-        await _fx.rate(
-          draft.amount.currency,
-          to.currency,
-          on: useLatestRate ? null : draft.at,
-        );
+        await _fx.rate(draft.amount.currency, to.currency, on: draft.at);
     if (rate == null) {
       throw const LedgerException(
         'missing_to_amount',
@@ -272,14 +267,11 @@ class LedgerService {
     }
   }
 
-  Future<Money?> validateDraft(
-    TransactionDraft draft, {
-    bool useLatestRate = false,
-  }) async {
+  Future<Money?> validateDraft(TransactionDraft draft) async {
     final account = await _activeAccount(draft.accountId);
     _validateAmount(draft.amount, account.currency);
     if (draft.kind == 'transfer') {
-      return _transferAmount(draft, useLatestRate: useLatestRate);
+      return _transferAmount(draft);
     }
     await _validateCategory(draft);
     return null;
@@ -438,6 +430,29 @@ class LedgerService {
     );
   }
 
+  /// A null category here is the unassigned group, unlike an unfiltered search.
+  Stream<List<Transaction>> watchCategoryEntries({
+    required int? categoryId,
+    required String kind,
+    required DateTime month,
+    int? accountId,
+  }) {
+    if (kind != 'expense' && kind != 'income') {
+      throw ArgumentError.value(kind, 'kind');
+    }
+    final (from, to) = _monthBounds(month);
+    return _watch(
+      () => entries(
+        categoryId: categoryId,
+        uncategorizedOnly: categoryId == null,
+        kind: kind,
+        accountId: accountId,
+        from: from,
+        to: to,
+      ),
+    );
+  }
+
   Stream<List<Transaction>> watchEntries({int? categoryId, DateTime? month}) {
     final (from, to) = month == null ? (null, null) : _monthBounds(month);
     return _watch(() => entries(categoryId: categoryId, from: from, to: to));
@@ -445,6 +460,7 @@ class LedgerService {
 
   /// Bounds are inclusive at [from] and exclusive at [to].
   Future<List<Transaction>> entries({
+    bool uncategorizedOnly = false,
     int? categoryId,
     int? accountId,
     String? kind,
@@ -470,6 +486,7 @@ class LedgerService {
           '''
       SELECT t.* FROM transactions t
       WHERE ${scope.predicate}
+      ${uncategorizedOnly ? 'AND t.category_id IS NULL' : ''}
       ORDER BY t.occurred_at DESC, t.id DESC
       ${limit == null ? '' : 'LIMIT ?'}
       ''',
@@ -785,7 +802,7 @@ class LedgerService {
         return SpendingSummary([
           for (final row in rows)
             CategorySpend(
-              _db.categories.map(row.data),
+              row.data['id'] == null ? null : _db.categories.map(row.data),
               Money(row.read<int>('total_minor'), currency),
               row.read<int>('entries'),
               row.read<int>('unconverted'),
@@ -836,7 +853,7 @@ class LedgerService {
         ? '''
       SELECT c.*, COALESCE(SUM(e.target_minor), 0) AS total_minor,
              COUNT(*) AS entries, COUNT(*) - COUNT(e.target_minor) AS unconverted
-      FROM matching_categories e JOIN categories c ON c.id = e.category_id
+      FROM matching_categories e LEFT JOIN categories c ON c.id = e.category_id
       GROUP BY c.id ORDER BY total_minor DESC, c.id
       '''
         : '''

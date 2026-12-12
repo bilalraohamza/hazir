@@ -530,14 +530,14 @@ class _EntryFormState extends ConsumerState<EntryFormScreen> {
         final id = await showEntryChoiceSheet(context, label, {
           for (final a in accounts) a.id: '${a.name}, ${a.currency}',
         }, current?.id);
-        if (id != null && mounted) {
+        if (id != null && mounted && id != current?.id) {
           change(() {
             if (to) {
               destination = id;
             } else {
               source = id;
             }
-            resetConversion();
+            if (current?.currency != account(id)?.currency) resetConversion();
           });
         }
       },

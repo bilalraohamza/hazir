@@ -1,6 +1,9 @@
 import 'package:budget_app/app/providers.dart';
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/features/agent/tools/tool_spec.dart';
+import 'package:decimal/decimal.dart';
+import 'package:budget_app/features/agent/tools/read_tools.dart';
+import 'package:budget_app/features/agent/tools/tool_registry.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:budget_app/data/db/app_database.dart';
 import 'package:budget_app/features/budgets/budget_limit_service.dart';
@@ -83,6 +86,148 @@ void main() {
         amount: amount,
         at: at ?? current,
       );
+
+  Future<void> legacy(
+    String kind,
+    String note, {
+    int account = 1,
+    DateTime? at,
+  }) async {
+    final seconds = (at ?? current).millisecondsSinceEpoch ~/ 1000;
+    await fixture.db.customStatement(
+      'INSERT INTO transactions(kind,account_id,amount_minor,currency,occurred_at,created_at,note) VALUES (?,?,?,?,?,?,?)',
+      [
+        kind,
+        account,
+        1000,
+        account == 5 ? 'PKR' : 'CNY',
+        seconds,
+        seconds,
+        note,
+      ],
+    );
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final income in [false, true]) {
+      testWidgets(
+        'Uncategorized ${income ? "income" : "spending"} drill-down in ${brightness.name}',
+        (tester) async {
+          final kind = income ? 'income' : 'expense';
+          await tester.runAsync(() async {
+            await legacy(kind, 'This row');
+            await legacy(kind, 'Past row', at: past);
+            await legacy(income ? 'expense' : 'income', 'Other kind');
+            await ledger.addTransfer(
+              fromAccountId: 1,
+              toAccountId: 2,
+              amount: const Money(500, 'CNY'),
+              at: current,
+              note: 'Transfer note',
+            );
+            await budgets.setLimit(1, current, const Money(5000, 'CNY'));
+            await budgets.setOverallLimit(current, const Money(10000, 'CNY'));
+          });
+          await open(
+            tester,
+            child: MaterialApp(
+              theme: buildTheme(brightness),
+              home: SpendingScreen(clock: () => current),
+            ),
+          );
+          if (income) await tap(tester, find.text('Income'));
+          expect(find.text('Uncategorized'), findsOneWidget);
+          await tap(tester, find.text('Uncategorized'));
+          expect(find.text('This row'), findsOneWidget);
+          for (final note in ['Past row', 'Other kind', 'Transfer note']) {
+            expect(find.text(note), findsNothing);
+          }
+          await tap(tester, find.text('This row'));
+          await tap(tester, find.text('Save'));
+          expect(find.text('Choose an active category.'), findsOneWidget);
+          await tap(tester, find.byTooltip('Close'));
+          await tester.runAsync(() async {
+            expect(
+              (await ledger.entries(noteContains: 'This row'))
+                  .single
+                  .categoryId,
+              isNull,
+            );
+            expect((await budgets.status(current)).single.spent.minor, 0);
+            expect((await budgets.overallStatus(current)).spent.minor, 1000);
+          });
+          if (!income) {
+            await tap(tester, find.text('This row'));
+            await tap(tester, find.text('Food'));
+            await tap(tester, find.text('Save'));
+            expect(find.text('This row'), findsNothing);
+            await tester.runAsync(() async {
+              expect((await budgets.status(current)).single.spent.minor, 1000);
+              expect((await budgets.overallStatus(current)).spent.minor, 1000);
+              final spent = await ledger.spending(
+                DateTime(current.year, current.month),
+                DateTime(current.year, current.month + 1),
+              );
+              expect(spent.total.minor, 1000);
+              expect(spent.categories.single.categoryName, 'Food');
+            });
+          }
+        },
+      );
+    }
+  }
+
+  test(
+    'Uncategorized totals match Chat, scope by account and recover missing FX',
+    () async {
+      await legacy('expense', 'First');
+      await legacy('expense', 'Second', account: 2);
+      await legacy('expense', 'Foreign', account: 5);
+      final filtered = await ledger
+          .watchCategoryEntries(
+            categoryId: null,
+            kind: 'expense',
+            month: current,
+            accountId: 2,
+          )
+          .first;
+      expect(filtered.map((row) => row.note), ['Second']);
+      await expense(1, const Money(3000, 'CNY'));
+      final registry = ToolRegistry();
+      final fx = FxService(fixture.db, fixture.api, clock: () => current);
+      registerReadTools(registry, fixture.db, ledger, fx, clock: () => current);
+      final tool = registry.byName('get_spending')!;
+      Future<Map<String, Object?>> read([int? account]) async =>
+          (await tool.run!({
+            'period': 'this_month',
+            'account_id': ?account,
+          }) as ToolOk).data;
+
+      final data = await read();
+      expect(data['total'], containsPair('minor', 5000));
+      expect(data['unconverted_count'], 1);
+      expect((data['categories'] as List).last, containsPair('count', 3));
+      expect((await read(2))['total'], containsPair('minor', 1000));
+      expect(
+        ((await read(2))['categories'] as List).single,
+        containsPair('name', 'Uncategorized'),
+      );
+
+      fixture.api.response.complete({
+        'CNY': Decimal.fromInt(7),
+        'PKR': Decimal.fromInt(280),
+      });
+      await fx.refreshIfNeeded();
+      final fresh = await read();
+      expect(fresh['total'], containsPair('minor', 5025));
+      expect(fresh['unconverted_count'], 0);
+      final status = await ledger.watchSpending(current).first;
+      expect(
+        status.singleWhere((row) => row.category == null).total.minor,
+        2025,
+      );
+    },
+  );
 
   Future<void> setPastLimit(int category, Money amount) async {
     budgetClock = past;

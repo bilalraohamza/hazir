@@ -714,6 +714,838 @@ void main() {
     },
   );
 
+  group('financial replay', () {
+    LlmResponse offline() =>
+        throw const LlmException(LlmErrorKind.network, 'Offline');
+    ToolCall rewritten({String amount = '28.00'}) => toolCall('add_expense', {
+      ...expense().arguments,
+      'amount': amount,
+      'category_id': '$food',
+      'account_id': '$wechat',
+      'note': 'Lunch out',
+      'summary': 'A different summary',
+      'assumed': <String>[],
+    }, id: 'another');
+
+    group('H01 review', () {
+      ToolCall purchase(
+        String amount, {
+        int? account,
+        int? category,
+        DateTime? at,
+      }) => toolCall('add_expense', {
+        ...expense(amount: amount).arguments,
+        'account_id': account ?? wechat,
+        'category_id': category ?? food,
+        if (at != null) 'at': at.toIso8601String(),
+      });
+
+      group('mixed kinds', () {
+        late ToolCall income, taxi;
+        setUp(() async {
+          final categories = await db.select(db.categories).get();
+          income = toolCall('add_income', {
+            'account_id': wechat,
+            'category_id': categories.firstWhere((c) => c.kind == 'income').id,
+            'amount': '28',
+            'currency': 'CNY',
+          }, id: 'income');
+          taxi = purchase(
+            '15',
+            category: categories.singleWhere((c) => c.name == 'Transport').id,
+          );
+        });
+
+        Future<List<(String, int)>> posted() async =>
+            (await entries()).map((e) => (e.kind, e.amountMinor)).toList();
+
+        test('equal income does not authorize another lunch', () async {
+          await loopWith([
+            () => calls([expense(), rewritten(), income, income]),
+            reply,
+          ]).send('Record lunch ¥28 and income ¥28.');
+          expect(await posted(), [('expense', 2800), ('income', 2800)]);
+        });
+
+        test('a matching transfer waits for separate confirmation', () async {
+          final transfer = toolCall('add_transfer', {
+            'from_account_id': wechat,
+            'to_account_id': alipay,
+            'amount': '28',
+            'currency': 'CNY',
+          }, id: 'transfer');
+          final loop = loopWith([
+            () => calls([expense(), rewritten(), transfer, transfer]),
+            reply,
+          ]);
+          await loop.send('Lunch ¥28 and transfer ¥28 from WeChat to Alipay.');
+          expect(await posted(), [('expense', 2800)]);
+          final pending = (await latest()).actions
+              .where(isPendingEntryProposal)
+              .single;
+          expect(pending.toolName, 'add_transfer');
+          await loop.confirm(pending.id);
+          await loop.confirm(pending.id);
+          expect(await posted(), [('expense', 2800), ('transfer', 2800)]);
+          expect((await entries()).last.toAccountId, alipay);
+        });
+
+        test('remaining balance is information only', () async {
+          await loopWith([
+            () => calls([expense(), rewritten(), expense()]),
+            reply,
+          ]).send('I spent ¥28 on lunch and my remaining balance is ¥28.');
+          expect(await posted(), [('expense', 2800)]);
+        });
+
+        for (final savedIncome in [false, true]) {
+          test(
+            'reordered restart with income already saved $savedIncome',
+            () async {
+              await loopWith([
+                () => calls([expense(), if (savedIncome) income else taxi]),
+                offline,
+              ]).send('Lunch ¥28 and taxi ¥15 and income ¥28.');
+              final original = await entries();
+              expect(original, hasLength(2));
+              final turn = await latest();
+              expect(turn.actions.last.status, 'failed');
+              chat = ChatRepository(db, clock: () => now);
+              final restarted = loopWith([
+                () => calls([
+                  if (savedIncome) taxi else income,
+                  rewritten(),
+                  expense(),
+                  income,
+                  taxi,
+                ]),
+                reply,
+              ]);
+              await restarted.retry(turn.user.id);
+              expect(
+                await posted(),
+                unorderedEquals([
+                  ('expense', 2800),
+                  ('expense', 1500),
+                  ('income', 2800),
+                ]),
+              );
+              expect((await entries()).take(2), original);
+              expect(
+                (await ledger.balances())
+                    .singleWhere((b) => b.account.id == wechat)
+                    .balance,
+                const Money(-1500, 'CNY'),
+              );
+            },
+          );
+        }
+
+        for (final label in ['income', 'transfer', 'balance']) {
+          test(
+            'a distinct $label price cannot be used for an extra expense',
+            () async {
+              await loopWith([
+                () => calls([expense(), purchase('15')]),
+                reply,
+              ]).send('Lunch ¥28 and $label ¥15');
+              expect(await posted(), [('expense', 2800)]);
+              expect(
+                (await latest()).replies.single.text,
+                contains('new message'),
+              );
+            },
+          );
+        }
+
+        test('a retry cannot substitute a different income account', () async {
+          final other = toolCall('add_income', {
+            ...income.arguments,
+            'account_id': alipay,
+          });
+          final loop = loopWith([
+            () => calls([expense(), income]),
+            offline,
+            () => calls([other]),
+            reply,
+          ]);
+          await loop.send('Lunch ¥28 and income ¥28');
+          await loop.retry((await latest()).user.id);
+          expect(await posted(), [('expense', 2800), ('income', 2800)]);
+          expect((await latest()).replies.single.text, contains('new message'));
+        });
+
+        test(
+          'a non-expense amount stays excluded when its call arrives first',
+          () async {
+            await loopWith([
+              () => calls([purchase('15'), expense()]),
+              reply,
+            ]).send('Income ¥15 and lunch ¥28');
+            expect(await posted(), isEmpty);
+            expect(
+              (await latest()).replies.single.text,
+              contains('new message'),
+            );
+          },
+        );
+
+        test(
+          'a restart after lunch alone can finish both remaining kinds',
+          () async {
+            await loopWith([
+              () => calls([expense()]),
+              offline,
+            ]).send('Lunch ¥28 and taxi ¥15 and income ¥28.');
+            final turn = await latest();
+            chat = ChatRepository(db, clock: () => now);
+            await loopWith([
+              () => calls([income, taxi, rewritten(), expense()]),
+              reply,
+            ]).retry(turn.user.id);
+            expect(await posted(), [
+              ('expense', 2800),
+              ('income', 2800),
+              ('expense', 1500),
+            ]);
+          },
+        );
+
+        test('an unexplained equal amount needs clarification', () async {
+          await loopWith([
+            () => calls([expense(), rewritten()]),
+            reply,
+          ]).send('Lunch ¥28 and another figure ¥28.');
+          expect(await posted(), [('expense', 2800)]);
+          expect((await latest()).replies.single.text, contains('How many'));
+        });
+      });
+
+      test('mixed retry can start with unfinished groceries', () async {
+        final categories = await db.select(db.categories).get();
+        int category(String name) =>
+            categories.singleWhere((c) => c.name == name).id;
+        final taxi = purchase('15', category: category('Transport'));
+        final groceries = purchase('80', category: category('Groceries'));
+        final loop = loopWith([
+          () => calls([expense(), taxi]),
+          offline,
+        ]);
+        await loop.send('Lunch ¥28, taxi ¥15 and groceries ¥80');
+        final before = await entries();
+        expect(before, hasLength(2));
+        final turn = (await latest()).user.id;
+        chat = ChatRepository(db, clock: () => now);
+        await loopWith([
+          () => calls([groceries, taxi, rewritten(), groceries]),
+          reply,
+        ]).retry(turn);
+        final rows = await entries();
+        expect(rows.map((e) => e.amountMinor), [2800, 1500, 8000]);
+        expect(rows.take(2), before);
+        expect(rows.last.categoryId, category('Groceries'));
+        expect(
+          (await ledger.balances())
+              .singleWhere((b) => b.account.id == wechat)
+              .balance,
+          const Money(-12300, 'CNY'),
+        );
+      });
+
+      for (final changed in ['amount', 'account']) {
+        test('mixed retry rejects changed $changed without evidence', () async {
+          final loop = loopWith([
+            () => calls([expense()]),
+            offline,
+            () => calls([
+              changed == 'amount'
+                  ? purchase('29')
+                  : purchase('28', account: alipay),
+            ]),
+            reply,
+          ]);
+          await loop.send('Lunch ¥28 and taxi ¥15');
+          final original = await entries();
+          await loop.retry((await latest()).user.id);
+          expect(await entries(), original);
+          expect((await latest()).replies.single.text, contains('new message'));
+        });
+      }
+
+      test(
+        'a listed price cannot authorize the wrong category on retry',
+        () async {
+          final loop = loopWith([
+            () => calls([expense()]),
+            offline,
+            () => calls([purchase('80')]),
+            reply,
+          ]);
+          await loop.send('Lunch ¥28 and Groceries ¥80');
+          await loop.retry((await latest()).user.id);
+          expect((await entries()).single.amountMinor, 2800);
+          expect((await latest()).replies.single.text, contains('new message'));
+        },
+      );
+
+      test(
+        'ISO days are distinct but a later time on one day is not',
+        () async {
+          final earlier = purchase('28', at: DateTime(2026, 11, 25, 12));
+          final later = purchase('28', at: DateTime(2026, 11, 26, 12));
+          final sameDay = purchase('28', at: DateTime(2026, 11, 25, 16));
+          await loopWith([
+            () => calls([earlier, sameDay, later]),
+            reply,
+          ]).send('Lunch ¥28 on 2026-11-25 and lunch ¥28 on 2026-11-26');
+          expect((await entries()).map((e) => e.occurredAt.toLocal().day), [
+            25,
+            26,
+          ]);
+        },
+      );
+
+      test(
+        'changing account and currency cannot reuse a claimed price',
+        () async {
+          final bank = (await db.select(db.accounts).get()).firstWhere(
+            (a) => a.currency == 'PKR',
+          );
+          final changed = toolCall('add_expense', {
+            ...expense().arguments,
+            'currency': 'PKR',
+            'account_id': bank.id,
+          });
+          final loop = loopWith([
+            () => calls([expense()]),
+            offline,
+            () => calls([changed]),
+            reply,
+          ]);
+          await loop.send('Lunch 28 and taxi 15');
+          await loop.retry((await latest()).user.id);
+          expect((await entries()).single.accountId, wechat);
+          expect(
+            (await latest()).actions.where(isPendingEntryProposal),
+            isEmpty,
+          );
+          expect((await latest()).replies.single.text, contains('new message'));
+        },
+      );
+
+      test(
+        'a third price outside the two requested accounts needs clarification',
+        () async {
+          final loop = loopWith([
+            () => calls([
+              expense(),
+              purchase('28', account: alipay),
+              purchase('29'),
+            ]),
+            reply,
+          ]);
+          await loop.send('Lunch ¥28 from WeChat and Food ¥28 from Alipay.');
+          expect((await entries()).map((e) => e.accountId), [wechat, alipay]);
+          expect((await latest()).replies.single.text, contains('new message'));
+        },
+      );
+
+      test(
+        'a quantity without a price cannot authorize a new purchase',
+        () async {
+          final loop = loopWith([
+            () => calls([expense()]),
+            offline,
+            () => calls([purchase('2')]),
+            reply,
+          ]);
+          await loop.send('Lunch ¥28 and 2 coffees');
+          await loop.retry((await latest()).user.id);
+          expect((await entries()).single.amountMinor, 2800);
+          expect((await latest()).replies.single.text, contains('new message'));
+        },
+      );
+
+      test('names inside unrelated words do not bind a category', () async {
+        await loopWith([
+          () => calls([expense()]),
+          reply,
+        ]).send('Lunch ¥28 with my parents');
+        expect((await entries()).single.categoryId, food);
+      });
+
+      test(
+        'an explicit yuan price cannot authorize an unfinished PKR payment',
+        () async {
+          final bank = (await db.select(db.accounts).get()).firstWhere(
+            (a) => a.currency == 'PKR',
+          );
+          final changed = toolCall('add_expense', {
+            ...expense(amount: '15').arguments,
+            'currency': 'PKR',
+            'account_id': bank.id,
+          });
+          final loop = loopWith([
+            () => calls([expense()]),
+            offline,
+            () => calls([changed]),
+            reply,
+          ]);
+          await loop.send('Lunch ¥28 and taxi ¥15');
+          await loop.retry((await latest()).user.id);
+          expect(
+            (await latest()).actions.where(isPendingEntryProposal),
+            isEmpty,
+          );
+          expect((await latest()).replies.single.text, contains('new message'));
+        },
+      );
+
+      const dated = 'Lunch ¥28 yesterday and lunch ¥28 today.';
+      for (final retry in [false, true]) {
+        test(
+          'explicit dates stay distinct with repeated calls, retry $retry',
+          () async {
+            final yesterday = DateTime(now.year, now.month, now.day - 1, 12);
+            final today = DateTime(now.year, now.month, now.day, 12);
+            final first = purchase('28', at: yesterday);
+            final second = purchase('28', at: today);
+            if (retry) {
+              await loopWith([
+                () => calls([first]),
+                offline,
+              ]).send(dated);
+              expect(await entries(), hasLength(1));
+              final turn = (await latest()).user.id;
+              now = DateTime(now.year, now.month, now.day + 1);
+              await loopWith([
+                () => calls([second, first, second]),
+                reply,
+              ]).retry(turn);
+            } else {
+              await loopWith([
+                () => calls([first, first, second, second]),
+                reply,
+              ]).send(dated);
+            }
+            expect((await entries()).map((e) => e.occurredAt.toLocal()), [
+              yesterday,
+              today,
+            ]);
+          },
+        );
+      }
+
+      test('incidental timestamp does not authorize a purchase', () async {
+        final loop = loopWith([
+          () => calls([expense()]),
+          offline,
+          () => calls([purchase('28', at: DateTime(2026, 11, 27, 16))]),
+          reply,
+        ]);
+        await loop.send('Lunch ¥28');
+        final original = await entries();
+        await loop.retry((await latest()).user.id);
+        expect(await entries(), original);
+      });
+
+      for (final (request, amount, n) in [
+        ('I bought two separate coffees, ¥15 each.', '15', 2),
+        ('Two separate lunches, 28 each.', '28', 2),
+        ('Two coffees for ¥28 total.', '28', 1),
+      ]) {
+        test(request, () async {
+          final call = purchase(amount);
+          await loopWith([
+            () => calls([call, call, call]),
+            reply,
+          ]).send(request);
+          expect(
+            (await entries()).map((e) => e.amountMinor),
+            List.filled(n, int.parse(amount) * 100),
+          );
+        });
+      }
+      for (final retry in [false, true]) {
+        test('repeated WeChat cannot take Alipay slot, retry $retry', () async {
+          const message = 'Lunch ¥28 from WeChat and Food ¥28 from Alipay.';
+          final other = purchase('28', account: alipay);
+          final batch = [expense(), rewritten(), other, other];
+          if (retry) {
+            await loopWith([
+              () => calls([expense()]),
+              offline,
+            ]).send(message);
+            await loopWith([() => calls(batch), reply])
+                .retry((await latest()).user.id);
+          } else {
+            await loopWith([() => calls(batch), reply]).send(message);
+          }
+          expect((await entries()).map((e) => e.accountId), [wechat, alipay]);
+        });
+      }
+    });
+
+    test('two explicitly identical purchases survive failure, restart and reordered retry', () async {
+      final loop = loopWith([
+        () => calls([expense(), expense(id: 'b'), expense(amount: '6')]),
+        offline,
+      ]);
+      await loop.send(
+        'Record two identical lunches at ¥28 each and a ¥6 snack on WeChat',
+      );
+      final original = await entries();
+      expect(original.map((e) => e.amountMinor), [2800, 2800, 600]);
+      final turn = (await latest()).user.id;
+      chat = ChatRepository(db, clock: () => now);
+      final restarted = loopWith([
+        () => calls([
+          rewritten(amount: '6.0'),
+          rewritten(),
+          rewritten(),
+          rewritten(),
+        ]),
+        reply,
+      ]);
+      await restarted.retry(turn);
+      expect(await entries(), original);
+      expect(
+        (await latest()).actions.where((a) => a.status == 'saved'),
+        hasLength(3),
+      );
+    });
+
+    test('single repeated purchase ignores note, formatting and IDs but permits another turn', () async {
+      final loop = loopWith([
+        () => calls([expense(), rewritten()]),
+        reply,
+        () => calls([expense()]),
+        reply,
+      ]);
+      await loop.send('Lunch 28');
+      expect(await entries(), hasLength(1));
+      await loop.send('Lunch 28');
+      expect(await entries(), hasLength(2));
+    });
+
+    for (final request in [
+      'Record two identical ¥28 lunches',
+      'Lunch ¥28 and lunch ¥28',
+      'Log lunch 28 twice',
+      'Lunch 28 do baar',
+      '午餐28元两次',
+    ]) {
+      test(
+        'explicit count is capped across repeated calls for $request',
+        () async {
+          final loop = loopWith([
+            () => calls([expense(), expense(), expense()]),
+            reply,
+          ]);
+          await loop.send(request);
+          expect(await entries(), hasLength(2));
+        },
+      );
+    }
+
+    test(
+      'a partial pair can finish on retry without repeating the first purchase',
+      () async {
+        final loop = loopWith([
+          () => calls([expense()]),
+          offline,
+          () => calls([rewritten(), expense()]),
+          reply,
+        ]);
+        await loop.send('Two separate lunches ¥28 each');
+        final first = (await entries()).single;
+        await loop.retry((await latest()).user.id);
+        expect(await entries(), [first, isA<Transaction>()]);
+      },
+    );
+
+    test('two distinct purchases can be logged on the first successful response after a network error', () async {
+      final loop = loopWith([
+        offline,
+        () => calls([expense(), expense(amount: '6')]),
+        reply,
+      ]);
+      await loop.send('Lunch 28 and snack 6');
+      await loop.retry((await latest()).user.id);
+      expect((await entries()).map((e) => e.amountMinor), [2800, 600]);
+    });
+
+    test('changed account cannot bypass a pending proposal on retry', () async {
+      final loop = loopWith([
+        () => calls([
+          toolCall('add_expense', {
+            ...expense().arguments,
+            'assumed': ['account_id'],
+          }),
+        ]),
+        offline,
+        () => calls([
+          toolCall('add_expense', {
+            ...expense().arguments,
+            'account_id': alipay,
+          }),
+        ]),
+        reply,
+      ]);
+      await loop.send('Lunch 28');
+      await loop.retry((await latest()).user.id);
+      expect(await entries(), isEmpty);
+      expect(
+        (await latest()).actions.where((a) => a.status == 'pending'),
+        hasLength(1),
+      );
+      expect((await latest()).replies.single.text, contains('new message'));
+    });
+
+    test(
+      'one account per lunch does not multiply the two requested purchases',
+      () async {
+        final other = toolCall('add_expense', {
+          ...expense().arguments,
+          'account_id': alipay,
+        });
+        final loop = loopWith([
+          () => calls([expense(), other, expense(), other]),
+          reply,
+        ]);
+        await loop.send(
+          'Two separate lunches at 28 each, one WeChat and one Alipay',
+        );
+        expect((await entries()).map((e) => e.accountId), [wechat, alipay]);
+      },
+    );
+
+    test('a repeated total and a quantity of goods do not authorize extra payments', () async {
+      final loop = loopWith([
+        () => calls([expense(), rewritten()]),
+        reply,
+      ]);
+      await loop.send('I bought two coffees for 28, total 28');
+      expect(await entries(), hasLength(1));
+    });
+
+    test('ambiguous one or two purchases asks first', () async {
+      final loop = loopWith([
+        () => calls([expense(), expense()]),
+        reply,
+      ]);
+      await loop.send('Log one or two ¥28 lunches');
+      expect(await entries(), isEmpty);
+      expect((await latest()).replies.single.text, contains('How many'));
+    });
+
+    test(
+      'two large purchases retain separate confirmations across restart',
+      () async {
+        final large = expense(amount: '500');
+        final loop = loopWith([
+          () => calls([large, large]),
+          offline,
+        ]);
+        await loop.send('Record two identical purchases of 500 each');
+        final turn = await latest();
+        expect(await entries(), isEmpty);
+        final pending = turn.actions.where(isPendingEntryProposal).toList();
+        expect(pending, hasLength(2));
+        await loop.confirm(pending.first.id);
+        chat = ChatRepository(db, clock: () => now);
+        final restarted = loopWith([
+          () => calls([rewritten(amount: '500.00'), large]),
+          reply,
+        ]);
+        await restarted.retry(turn.user.id);
+        expect(await entries(), hasLength(1));
+        expect(
+          (await latest()).actions.where(isPendingEntryProposal).single.id,
+          pending.last.id,
+        );
+        await restarted.confirmAll(turn.user.id);
+        await restarted.confirmAll(turn.user.id);
+        expect(await entries(), hasLength(2));
+      },
+    );
+
+    test('a reworded income retry also reuses its receipt', () async {
+      final category = (await db.select(db.categories).get()).firstWhere(
+        (c) => c.kind == 'income',
+      );
+      ToolCall income(String summary) => toolCall('add_income', {
+        ...expense().arguments,
+        'category_id': category.id,
+        'summary': summary,
+      });
+      final loop = loopWith([
+        () => calls([income('Gift')]),
+        offline,
+        () => calls([income('Received gift')]),
+        reply,
+      ]);
+      await loop.send('Income 28');
+      await loop.retry((await latest()).user.id);
+      expect((await entries()).single.kind, 'income');
+    });
+
+    test('a negative instruction never grants a second slot', () async {
+      final loop = loopWith([
+        () => calls([expense(), rewritten()]),
+        reply,
+      ]);
+      await loop.send("Lunch 28, please don't record it twice");
+      expect(await entries(), hasLength(1));
+    });
+
+    test(
+      'a conflicting guess about the same purchase asks before another write',
+      () async {
+        final loop = loopWith([
+          () => calls([
+            expense(),
+            toolCall('add_expense', {
+              ...expense().arguments,
+              'account_id': alipay,
+            }),
+          ]),
+          reply,
+        ]);
+        await loop.send('Lunch 28');
+        expect(await entries(), hasLength(1));
+        expect((await latest()).replies.single.text, contains('new message'));
+      },
+    );
+
+    test('manual edit survives rewritten retry', () async {
+      final loop = loopWith([
+        () => calls([expense()]),
+        offline,
+        () => calls([rewritten()]),
+        reply,
+      ]);
+      await loop.send('Lunch 28');
+      final id = (await entries()).single.id;
+      await ledger.replaceTransaction(
+        id,
+        TransactionDraft(
+          kind: 'expense',
+          accountId: alipay,
+          categoryId: food,
+          amount: const Money(3160, 'CNY'),
+          at: now,
+          note: 'Manual',
+        ),
+      );
+      final original = await entries();
+      await loop.retry((await latest()).user.id);
+      expect(await entries(), original);
+    });
+
+    for (final action in ['undo', 'cancel', 'delete']) {
+      test(
+        '$action needs a new instruction even after a network failure',
+        () async {
+          final amount = action == 'cancel' ? '500' : '28';
+          final loop = loopWith([
+            () => calls([expense(amount: amount)]),
+            offline,
+            () => calls([rewritten(amount: amount)]),
+            reply,
+          ]);
+          await loop.send('Lunch $amount');
+          final turn = await latest();
+          final saved = turn.actions.first;
+          if (action == 'undo') await loop.undo(saved.id);
+          if (action == 'cancel') await loop.cancel(saved.id);
+          if (action == 'delete') {
+            await deletion.deleteTransaction(saved.transactionId!);
+          }
+          await loop.retry(turn.user.id);
+          expect(await entries(), isEmpty);
+          expect(
+            (await latest()).actions.where((a) => a.toolName == 'add_expense'),
+            hasLength(1),
+          );
+          expect((await latest()).replies.single.text, contains('new message'));
+        },
+      );
+    }
+
+    test('ambiguous count asks before saving', () async {
+      final loop = loopWith([
+        () => calls([expense(), expense()]),
+        reply,
+      ]);
+      await loop.send('Lunch 28, maybe twice?');
+      expect(await entries(), isEmpty);
+      expect((await latest()).replies.single.text, contains('How many'));
+    });
+
+    test(
+      'changed amount on retry asks instead of guessing a second purchase',
+      () async {
+        final loop = loopWith([
+          () => calls([expense()]),
+          offline,
+          () => calls([expense(amount: '29')]),
+          reply,
+        ]);
+        await loop.send('Lunch 28');
+        await loop.retry((await latest()).user.id);
+        expect((await entries()).single.amountMinor, 2800);
+        expect((await latest()).replies.single.text, contains('new message'));
+      },
+    );
+
+    test('rate refresh and changed transfer wording reuse one proposal and require confirmation', () async {
+      final source = (await db.select(db.accounts).get())
+          .firstWhere((a) => a.currency == 'PKR')
+          .id;
+      Future<void> quote(String day, String pkr) => db.batch(
+        (b) => b.insertAll(db.fxSnapshots, [
+          for (final (code, rate) in [('PKR', pkr), ('CNY', '7')])
+            FxSnapshotsCompanion.insert(
+              day: day,
+              currency: code,
+              perUsd: rate,
+              fetchedAt: now,
+            ),
+        ]),
+      );
+      await quote('2026-11-27', '350');
+      ToolCall transfer(String note) => toolCall('add_transfer', {
+        'from_account_id': source,
+        'to_account_id': wechat,
+        'amount': '100',
+        'currency': 'PKR',
+        'note': note,
+      });
+      final loop = loopWith([
+        () => calls([transfer('Rent')]),
+        offline,
+        () => calls([transfer('Rent payment')]),
+        reply,
+      ]);
+      await loop.send('Transfer 100 rupees');
+      final turn = await latest();
+      await quote('2026-11-28', '280');
+      await loop.retry(turn.user.id);
+      expect(
+        (await latest()).actions.where((a) => a.status == 'pending').single.id,
+        turn.actions.first.id,
+      );
+      await loop.confirm(turn.actions.first.id);
+      expect(await entries(), isEmpty);
+      final fresh = (await latest()).actions.singleWhere(
+        (a) => a.status == 'pending',
+      );
+      await loop.confirm(fresh.id);
+      expect((await entries()).single.toAmountMinor, 250);
+    });
+  });
+
   for (final amount in ['28', '500']) {
     test(
       'an identical $amount write executes or proposes only once in one turn',

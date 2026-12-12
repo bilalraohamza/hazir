@@ -212,7 +212,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
     final byCategory = {
       for (final budget in budgets) budget.category.id: budget,
     };
-    final spendingIds = {for (final row in categories) row.category.id};
+    final spendingIds = {for (final row in categories) row.category?.id};
     final pastMonth = month.isBefore(DateTime(now.year, now.month));
     final rows = <Widget>[
       Text(
@@ -253,7 +253,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
           contentView,
           category,
           total,
-          budget: byCategory[category.category.id],
+          budget: byCategory[category.category?.id],
         ),
       for (final budget in budgets)
         if (!spendingIds.contains(budget.category.id) &&
@@ -366,13 +366,17 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
     Money total, {
     BudgetStatus? budget,
   }) => Column(
-    key: ValueKey('${contentView.name}-category-${item.category.id}'),
+    key: ValueKey(
+      '${contentView.name}-category-${item.category?.id ?? 'uncategorized'}',
+    ),
     children: [
       InkWell(
         onTap: () => Navigator.of(context, rootNavigator: true).push(
           MaterialPageRoute<void>(
             builder: (_) => CategoryEntriesScreen(
-              category: item.category,
+              categoryId: item.category?.id,
+              name: item.categoryName,
+              kind: contentView.kind,
               month: month,
               clock: widget.clock,
             ),
@@ -383,7 +387,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
           child: Row(
             children: [
               PhosphorIcon(
-                categoryIcon(item.category.iconKey),
+                categoryIcon(item.category?.iconKey ?? 'tag'),
                 size: 24,
                 color: colors.muted,
                 duotoneSecondaryColor: colors.muted,
@@ -399,7 +403,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(item.category.name, style: text.titleSmall),
+                              Text(item.categoryName, style: text.titleSmall),
                               Text(
                                 item.count == 1
                                     ? '1 entry'
@@ -440,7 +444,7 @@ class _SpendingScreenState extends ConsumerState<SpendingScreen> {
                             width: double.infinity,
                             child: FractionallySizedBox(
                               key: ValueKey(
-                                '${contentView.name}-share-${item.category.id}',
+                                '${contentView.name}-share-${item.category?.id ?? 'uncategorized'}',
                               ),
                               alignment: Alignment.centerLeft,
                               widthFactor: total.minor == 0

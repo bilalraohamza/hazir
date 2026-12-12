@@ -50,6 +50,12 @@ class ChatRepository {
   // Keep a ledger write and its chat action in the same database transaction.
   Future<T> transaction<T>(Future<T> Function() work) => _db.transaction(work);
 
+  Future<bool> transactionExists(int id) async =>
+      await (_db.select(
+        _db.transactions,
+      )..where((row) => row.id.equals(id))).getSingleOrNull() !=
+      null;
+
   Future<ChatMessage> userMessage(int turnId) =>
       (_db.select(_db.chatMessages)
             ..where((row) => row.id.equals(turnId) & row.role.equals('user')))

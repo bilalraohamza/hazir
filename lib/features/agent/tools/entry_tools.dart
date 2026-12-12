@@ -288,7 +288,6 @@ class _EntryTools {
     try {
       resolved = await ledger.validateDraft(
         draft(destination: received, useCustomRate: true),
-        useLatestRate: true,
       );
     } on LedgerException catch (error) {
       if (error.code != 'missing_to_amount') rethrow;

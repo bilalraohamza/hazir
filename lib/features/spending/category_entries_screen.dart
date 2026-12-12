@@ -33,13 +33,24 @@ class _CategoryEntryRow {
 final _entriesProvider = StreamProvider.autoDispose
     .family<
       List<_CategoryEntryRow>,
-      ({int categoryId, String kind, DateTime month, String main})
+      ({
+        int? categoryId,
+        int? accountId,
+        String kind,
+        DateTime month,
+        String main,
+      })
     >((ref, query) {
       final db = ref.watch(databaseProvider);
       final ledger = ref.watch(ledgerServiceProvider);
       final fx = ref.watch(fxServiceProvider);
       return ledger
-          .watchEntries(categoryId: query.categoryId, month: query.month)
+          .watchCategoryEntries(
+            categoryId: query.categoryId,
+            month: query.month,
+            kind: query.kind,
+            accountId: query.accountId,
+          )
           .asyncMap((entries) async {
             final accounts = {
               for (final account in await db.select(db.accounts).get())
@@ -47,9 +58,7 @@ final _entriesProvider = StreamProvider.autoDispose
             };
             final rates = <(String, String), Decimal?>{};
             final rows = <_CategoryEntryRow>[];
-            for (final entry in entries.where(
-              (item) => item.kind == query.kind,
-            )) {
+            for (final entry in entries) {
               final account = accounts[entry.accountId];
               final amount = Money(
                 query.kind == 'income' ? entry.amountMinor : -entry.amountMinor,
@@ -91,11 +100,15 @@ final _entriesProvider = StreamProvider.autoDispose
 class CategoryEntriesScreen extends ConsumerWidget {
   const CategoryEntriesScreen({
     super.key,
-    required this.category,
+    required this.categoryId,
+    required this.name,
+    required this.kind,
+    this.accountId,
     required this.month,
     this.clock,
   });
-  final Category category;
+  final int? categoryId, accountId;
+  final String name, kind;
   final DateTime month;
   final DateTime Function()? clock;
 
@@ -158,14 +171,15 @@ class CategoryEntriesScreen extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = theme.extension<AppColors>()!;
     final text = theme.textTheme;
-    final isIncome = category.kind == 'income';
+    final isIncome = kind == 'income';
     final main = ref.watch(mainCurrencyProvider);
     final entries = main.value == null
         ? null
         : ref.watch(
             _entriesProvider((
-              categoryId: category.id,
-              kind: category.kind,
+              categoryId: categoryId,
+              accountId: accountId,
+              kind: kind,
               month: month,
               main: main.value!,
             )),
@@ -180,7 +194,7 @@ class CategoryEntriesScreen extends ConsumerWidget {
     return Scaffold(
       appBar: PageHeader(
         onBack: () => Navigator.pop(context),
-        title: Text(category.name),
+        title: Text(name),
       ),
       body: SafeArea(
         top: false,
