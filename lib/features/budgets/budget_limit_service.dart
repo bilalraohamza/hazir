@@ -258,7 +258,8 @@ class BudgetLimitService {
 
   Stream<List<BudgetStatus>> watchStatus(DateTime month) => _db
       .customSelect(
-        'SELECT 1',
+        // Drift shares streams by SQL and arguments, independently of readsFrom.
+        'SELECT 1 AS category_budget_status',
         readsFrom: {
           _db.budgetLimits,
           _db.settings,

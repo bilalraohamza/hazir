@@ -82,6 +82,47 @@ void main() {
     at: date,
   );
 
+  for (final ledgerFirst in [true, false]) {
+    test(
+      'synchronization keeps independent subscriptions ledgerFirst=$ledgerFirst',
+      () async {
+        await expense(now, const Money(41110, 'CNY'));
+        await budgets.setLimit(food, now, const Money(100000, 'CNY'));
+        final balances = StreamIterator(
+          ledger.watchBalances().distinct(
+            (a, b) => a.first.account.name == b.first.account.name,
+          ),
+        );
+        final statuses = StreamIterator(
+          budgets
+              .watchStatus(now)
+              .distinct((a, b) => a.firstOrNull?.limit == b.firstOrNull?.limit),
+        );
+        addTearDown(balances.cancel);
+        addTearDown(statuses.cancel);
+        if (ledgerFirst) await balances.moveNext();
+        await statuses.moveNext();
+        if (!ledgerFirst) await balances.moveNext();
+        expect(statuses.current.single.percentage.toString(), '41.11');
+        if (!ledgerFirst) {
+          await (db.update(db.accounts)..where((a) => a.id.equals(wallet)))
+              .write(const AccountsCompanion(name: Value('Renamed')));
+          await balances.moveNext().timeout(const Duration(seconds: 2));
+          expect(balances.current.first.account.name, 'Renamed');
+        }
+        await budgets.setLimit(food, now, const Money(80000, 'CNY'));
+        await statuses.moveNext().timeout(const Duration(seconds: 2));
+        expect(statuses.current.single.percentage.toString(), '51.38');
+        await budgets.removeLimit(food, now);
+        await statuses.moveNext();
+        expect(statuses.current, isEmpty);
+        await budgets.setLimit(food, now, limit);
+        await statuses.moveNext();
+        expect(statuses.current.single.limit, limit);
+      },
+    );
+  }
+
   Future<void> rates(String date, String pkrPerUsd) => db.batch((batch) {
     for (final (currency, rate) in [('CNY', '6'), ('PKR', pkrPerUsd)]) {
       batch.insert(

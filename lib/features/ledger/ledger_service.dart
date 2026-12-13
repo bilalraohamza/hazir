@@ -307,7 +307,7 @@ class LedgerService {
   // Rerun all dependent reads in one SQLite snapshot after a committed change.
   Stream<T> _watch<T>(Future<T> Function() read) => _db
       .customSelect(
-        'SELECT 1',
+        'SELECT 1 AS ledger_update',
         readsFrom: {
           _db.transactions,
           _db.accounts,

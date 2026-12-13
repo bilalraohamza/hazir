@@ -463,6 +463,55 @@ void main() {
     note: note,
   );
 
+  for (final resume in [false, true]) {
+    testWidgets(
+      'synchronization Cash flow follows local month, keeps Income and past month resume=$resume',
+      (t) async {
+        fixture.now = DateTime(2026, 12, 31, 23, 59, 59);
+        await t.pumpWidget(
+          fixture.build(
+            child: MaterialApp(
+              theme: buildTheme(Brightness.light),
+              home: SpendingScreen(clock: () => fixture.now),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await tap(t, find.widgetWithText(TextButton, 'Income'));
+        Future<void> advance(DateTime date) async {
+          if (resume) {
+            t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+          }
+          fixture.now = date;
+          if (resume) {
+            t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          }
+          await t.pump(const Duration(seconds: 1));
+          await t.pumpAndSettle();
+        }
+
+        await advance(DateTime(2027, 1, 1));
+        expect(
+          find.text('No income recorded in January 2027.'),
+          findsOneWidget,
+        );
+        await tap(t, find.text('Add income'));
+        expect(
+          t.widget<EntryFormScreen>(find.byType(EntryFormScreen)).initialDate,
+          fixture.now,
+        );
+        await tap(t, find.byTooltip('Close'));
+        await tap(t, find.byTooltip('Previous month'));
+        await advance(DateTime(2027, 2, 1));
+        if (!resume) await t.pump(const Duration(days: 31));
+        await t.pumpAndSettle();
+        expect(find.text('December 2026'), findsOneWidget);
+        await tap(t, find.byTooltip('Next month'));
+        expect(find.text('January 2027'), findsOneWidget);
+      },
+    );
+  }
+
   final incomeTab = find.widgetWithText(TextButton, 'Income');
   final spendingTab = find.widgetWithText(TextButton, 'Spending');
   final incomeTotal = find.byKey(const Key('income-total'));

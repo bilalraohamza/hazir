@@ -764,6 +764,178 @@ void main() {
     );
   }
 
+  testWidgets(
+    'synchronization updates mounted Cash flow and Plan from Chat and manual budget changes',
+    (t) async {
+      fixture.now = DateTime.now();
+      await open(t, [
+        () => tool('set_budget_limit', {
+          'category_id': food.id,
+          'amount': '800',
+          'currency': 'CNY',
+        }),
+        () => reply,
+      ], fixedClock: true);
+      final container = providers(t);
+      final budgets = container.read(budgetLimitServiceProvider);
+      await budgets.setLimit(food.id, fixture.now, const Money(100000, 'CNY'));
+      await container
+          .read(ledgerServiceProvider)
+          .addExpense(
+            accountId: wechat.id,
+            categoryId: food.id,
+            amount: const Money(41110, 'CNY'),
+            at: fixture.now,
+          );
+      Future<void> tap(String label) async {
+        await t.tap(find.text(label).last);
+        await t.pumpAndSettle();
+      }
+
+      final toolStatus = container
+          .read(toolRegistryProvider)
+          .byName('get_budget_status')!;
+      Future<void> checkChat(String? expected) async {
+        final result =
+            await toolStatus.run!({'category_id': food.id}) as ToolOk;
+        expect(
+          ((result.data['budgets'] as List).single as Map)['percentage'],
+          expected,
+        );
+      }
+
+      await checkChat('41.11');
+      await tap('Cash flow');
+      expect(find.text('41.11%'), findsOneWidget);
+      await tap('Plan');
+      expect(find.textContaining('41.11%'), findsOneWidget);
+      await tap('Chat');
+      await submit(t, 'Set Food budget to 800 CNY');
+      await t.pumpAndSettle();
+      await tap('Confirm');
+      await checkChat('51.38');
+      await tap('Plan');
+      expect(find.textContaining('51.38%'), findsOneWidget);
+      await tap('Cash flow');
+      expect(find.text('51.38%'), findsOneWidget);
+      await tap('Plan');
+      Future<void> editFood() async {
+        await t.tap(find.byKey(const ValueKey('plan-category-limit-1')));
+        await t.pumpAndSettle();
+      }
+
+      await editFood();
+      await t.enterText(
+        find.byKey(const ValueKey('budget-limit-amount')),
+        '1000',
+      );
+      await tap('Save');
+      await tap('Cash flow');
+      expect(find.text('41.11%'), findsOneWidget);
+      await tap('Plan');
+      await editFood();
+      await tap('Remove limit');
+      await checkChat(null);
+      await tap('Cash flow');
+      expect(find.text('Budget'), findsNothing);
+      await tap('Plan');
+      await t.tap(find.byTooltip('Add budget limit'));
+      await t.pumpAndSettle();
+      await tap('Category');
+      await t.tap(find.byKey(const ValueKey('budget-picker-category-1')));
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.byKey(const ValueKey('budget-limit-amount')),
+        '800',
+      );
+      await tap('Save');
+      await tap('Cash flow');
+      expect(find.text('51.38%'), findsOneWidget);
+      await checkChat('51.38');
+    },
+  );
+
+  testWidgets(
+    'synchronization shows confirmed Chat schedules on mounted Upcoming',
+    (t) async {
+      // Monthly rent repeats exactly on the last included day.
+      fixture.now = DateTime(2026, 11, 26);
+      final items = [
+        ('Rent due', 0, 'expense', 'monthly'),
+        ('Pay day', 30, 'income', 'none'),
+        ('Distant', 31, 'expense', 'none'),
+      ];
+      await t.binding.setSurfaceSize(const Size(430, 1100));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await open(t, [
+        for (final (note, offset, kind, repeat) in items) ...[
+          () => tool('add_upcoming_item', {
+            'kind': kind,
+            'account_id': 1,
+            'category_id': kind == 'expense' ? 1 : 13,
+            'amount': '20',
+            'currency': 'CNY',
+            'due_day': DateTime(
+              fixture.now.year,
+              fixture.now.month,
+              fixture.now.day + offset,
+            ).toIso8601String().substring(0, 10),
+            'repeat': repeat,
+            'note': note,
+          }),
+          () => reply,
+        ],
+      ], fixedClock: true);
+      final service = providers(t).read(upcomingServiceProvider);
+      Future<void> tap(String label) async {
+        await t.tap(find.text(label).last);
+        await t.pumpAndSettle();
+      }
+
+      await tap('Plan');
+      await tap('Upcoming');
+      await tap('Chat');
+      for (final (note, _, _, _) in items) {
+        await submit(t, 'Schedule $note');
+        await t.pumpAndSettle();
+        expect(find.text('Confirm'), findsOneWidget);
+        final before = await service.occurrences();
+        expect(before.where((row) => row.note == note), isEmpty);
+        await tap('Confirm');
+        expect(
+          (await fixture.db.select(fixture.db.chatActions).get()).last.status,
+          'confirmed',
+        );
+        final matching = (await service.occurrences()).where(
+          (row) => row.note == note,
+        );
+        expect(
+          matching.length,
+          note == 'Rent due'
+              ? 2
+              : note == 'Pay day'
+              ? 1
+              : 0,
+        );
+      }
+      await tap('Plan');
+      expect(find.text('Rent due'), findsWidgets);
+      expect(find.text('Pay day'), findsOneWidget);
+      expect(find.text('Distant'), findsNothing);
+      final rows = await service.occurrences();
+      expect(
+        rows.map((r) => r.note),
+        unorderedEquals(['Rent due', 'Rent due', 'Pay day']),
+      );
+      await tap('Schedules');
+      expect(find.text('Distant'), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(await service.occurrences(), rows);
+      expect(await entries(), isEmpty);
+    },
+  );
+
   testWidgets('overall limit changes require fresh Chat confirmation', (
     tester,
   ) async {

@@ -12,6 +12,7 @@ import '../../ui/widgets/add_entry_button.dart';
 import '../../ui/widgets/brass_toggle.dart';
 import '../../ui/widgets/tab_header.dart';
 import '../../ui/widgets/category_icons.dart';
+import '../../ui/widgets/local_month_observer.dart';
 import '../budgets/budget_limit_service.dart';
 import '../entry/entry_form_screen.dart';
 import '../ledger/ledger_service.dart';
@@ -45,7 +46,24 @@ class SpendingScreen extends ConsumerStatefulWidget {
 
 class _SpendingScreenState extends ConsumerState<SpendingScreen> {
   DateTime get now => (widget.clock ?? DateTime.now)().toLocal();
-  late DateTime month = DateUtils.dateOnly(DateTime(now.year, now.month));
+  late DateTime month;
+
+  late final LocalMonthObserver _rollover;
+
+  @override
+  void initState() {
+    super.initState();
+    month = DateTime(now.year, now.month);
+    _rollover = LocalMonthObserver(() => now, (previous, current) {
+      if (month == previous) setState(() => month = current);
+    });
+  }
+
+  @override
+  void dispose() {
+    _rollover.dispose();
+    super.dispose();
+  }
 
   _CashFlowView view = _CashFlowView.spending;
 

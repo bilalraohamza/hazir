@@ -353,11 +353,14 @@ class UpcomingService {
     _db.upcomingOccurrences,
   )..where((row) => row.id.equals(id))).getSingleOrNull();
 
-  /// Read an overview after committed changes. Materialization is a separate write.
+  /// A mounted overview can outlive schedule changes made from Chat.
+  /// Only generate dates when a committed schedule cursor enters the window.
   Stream<UpcomingOverview> watchOverview(DateTime through) {
     return _db
         .customSelect(
-          'SELECT 1 AS upcoming_overview_update',
+          'SELECT EXISTS(SELECT 1 FROM upcoming_schedules '
+          'WHERE next_due_day <= ?) AS needs_dates',
+          variables: [Variable.withString(_dayKey(_localDay(through)))],
           readsFrom: {
             _db.upcomingSchedules,
             _db.upcomingOccurrences,
@@ -366,7 +369,14 @@ class UpcomingService {
           },
         )
         .watch()
-        .asyncMap((_) => readOverview(through));
+        .asyncMap((rows) async {
+          // Generation advances the cursor beyond the window (or clears it),
+          // so its own notification only reads the updated overview.
+          if (rows.single.read<bool>('needs_dates')) {
+            await materializeThrough(through);
+          }
+          return readOverview(through);
+        });
   }
 
   Future<UpcomingOverview> readOverview(DateTime through) => _db.transaction(

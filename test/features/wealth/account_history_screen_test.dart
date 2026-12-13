@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:budget_app/app/app.dart';
+import 'package:budget_app/features/wealth/account_history_screen.dart';
+import 'package:budget_app/ui/theme/app_theme.dart';
 import 'package:budget_app/app/providers.dart';
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart' show Transaction;
@@ -75,6 +77,97 @@ void main() {
     thisMonth = DateTime(today.year, today.month);
     lastMonth = DateTime(today.year, today.month - 1);
   });
+
+  for (final resume in [true, false]) {
+    testWidgets(
+      'synchronization History follows leap February and retains past month resume=$resume',
+      (t) async {
+        today = DateTime(2028, 2, 29, 23, 59, 59);
+        await fixture.db.seedIfEmpty();
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) =>
+                  AccountHistoryScreen(accountId: 1, clock: () => today),
+            ),
+            GoRoute(
+              path: '/entry',
+              builder: (_, state) =>
+                  EntryFormScreen(initial: state.extra as EntryDraft),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await t.pumpWidget(
+          fixture.build(
+            child: MaterialApp.router(
+              theme: buildTheme(Brightness.light),
+              routerConfig: router,
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(find.text('February 2028'), findsOneWidget);
+        ledger = ProviderScope.containerOf(
+          t.element(find.byType(AccountHistoryScreen)),
+        ).read(ledgerServiceProvider);
+        final first = await expense('February old row');
+        for (var i = 0; i < 51; i++) {
+          await expense('February $i');
+        }
+        await t.pumpAndSettle();
+        final position = t.state<ScrollableState>(scroll).position;
+        Future<void> pageTwo() async {
+          for (var i = 0; i < 2; i++) {
+            position.jumpTo(position.maxScrollExtent);
+            await t.pumpAndSettle();
+          }
+          expect(row(first), findsOneWidget);
+        }
+
+        await pageTwo();
+        void resumeOn(DateTime at) {
+          t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+          today = at;
+          t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        }
+
+        if (resume) {
+          resumeOn(DateTime(2028, 3, 1));
+        } else {
+          today = DateTime(2028, 3, 1);
+        }
+        await t.pump(const Duration(seconds: 1));
+        await t.pumpAndSettle();
+        expect(find.text('March 2028'), findsOneWidget);
+        expect(position.pixels, 0);
+        expect(row(first), findsNothing);
+        expect(find.text('No entries this month.'), findsOneWidget);
+        await tap(t, add);
+        expect(
+          t.widget<EntryFormScreen>(find.byType(EntryFormScreen)).initial!.date,
+          today,
+        );
+        await tap(t, find.byTooltip('Close'));
+        await tap(t, find.byTooltip('Previous month'));
+        await pageTwo();
+        final oldOffset = position.pixels;
+        resumeOn(DateTime(2028, 4, 1));
+        await t.pumpAndSettle();
+        expect(position.pixels, oldOffset);
+        expect(row(first), findsOneWidget);
+        position.jumpTo(0);
+        await t.pumpAndSettle();
+        expect(find.text('February 2028'), findsOneWidget);
+        await tap(t, add);
+        expect(
+          t.widget<EntryFormScreen>(find.byType(EntryFormScreen)).initial!.date,
+          DateTime(2028, 2, 29, 12),
+        );
+      },
+    );
+  }
 
   for (final brightness in Brightness.values) {
     testWidgets(

@@ -13,6 +13,7 @@ import '../../ui/theme/app_colors.dart';
 import '../../ui/widgets/add_entry_button.dart';
 import '../../ui/widgets/amount_text.dart';
 import '../../ui/widgets/category_icons.dart';
+import '../../ui/widgets/local_month_observer.dart';
 import '../../ui/widgets/page_header.dart';
 import '../entry/entry_form_screen.dart';
 import '../ledger/ledger_service.dart';
@@ -52,6 +53,7 @@ class _AccountHistoryScreenState extends ConsumerState<AccountHistoryScreen> {
   final _scroll = ScrollController();
   late final LedgerService _ledger;
   late DateTime _month;
+  late final LocalMonthObserver _rollover;
   StreamSubscription<List<EntryRow>>? _subscription;
   List<EntryRow>? _rows;
   int _revision = 0;
@@ -77,6 +79,9 @@ class _AccountHistoryScreenState extends ConsumerState<AccountHistoryScreen> {
     super.initState();
     _ledger = ref.read(ledgerServiceProvider);
     _month = _currentMonth;
+    _rollover = LocalMonthObserver(() => _now, (previous, current) {
+      if (_month == previous) _selectMonth(current);
+    });
     _scroll.addListener(_maybeLoadMore);
     _watchRows();
   }
@@ -84,6 +89,7 @@ class _AccountHistoryScreenState extends ConsumerState<AccountHistoryScreen> {
   @override
   void dispose() {
     unawaited(_subscription?.cancel());
+    _rollover.dispose();
     _arrival?.removeStatusListener(_onArrived);
     _scroll.dispose();
     super.dispose();
@@ -175,9 +181,12 @@ class _AccountHistoryScreenState extends ConsumerState<AccountHistoryScreen> {
     }
   }
 
-  void _changeMonth(int delta) {
+  void _changeMonth(int delta) =>
+      _selectMonth(DateTime(_month.year, _month.month + delta));
+
+  void _selectMonth(DateTime month) {
     setState(() {
-      _month = DateTime(_month.year, _month.month + delta);
+      _month = month;
       _revision++;
       _limit = _pageSize;
       _rows = null;
