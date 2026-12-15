@@ -111,7 +111,8 @@ class AgentLoop {
 
   Future<void> _run(ChatMessage user, {bool retrying = false}) async {
     final rejected = <ToolCall, ToolError>{};
-    var readHistory = false;
+    ToolCall? historyRead;
+    var staleRead = false;
     try {
       final context = await _context.build();
       final messages = await _requestMessages(
@@ -137,12 +138,34 @@ class AgentLoop {
             );
             return;
           }
+          final completed =
+              (historyRead == null || replay.explicitPurchase) &&
+              rejected.isEmpty &&
+              await _completePurchases(
+                user,
+                replay,
+                messages,
+                text,
+                withinLimit: round < 5,
+              );
+          if (historyRead != null &&
+              (completed || staleRead || replay.monthlyReport != null) &&
+              rejected.isEmpty) {
+            await _refreshHistory(
+              user,
+              context,
+              historyRead,
+              replay.monthlyReport,
+            );
+            return;
+          }
+          if (completed) return;
           await _finishReply(
             user,
             text,
             messages,
             rejected,
-            readHistory: readHistory,
+            readHistory: historyRead != null,
           );
           return;
         }
@@ -150,6 +173,7 @@ class AgentLoop {
         final previousFailures = rejected.keys.toList();
         messages.add(AssistantMessage(response.text, response.toolCalls));
         var accountReviewShown = false;
+        var excluded = false;
         for (final call in response.toolCalls) {
           var newAction = false;
           final result = await _runTool(
@@ -160,13 +184,24 @@ class AgentLoop {
           );
           if (result is ToolOk &&
               (call.name == 'get_entries' || call.name == 'get_spending')) {
-            readHistory = true;
+            historyRead = call;
+            staleRead = false;
+          } else if (newAction &&
+              historyRead != null &&
+              call.name == 'add_expense' &&
+              result is ToolOk &&
+              result.data['transaction_id'] != null) {
+            staleRead = true;
           }
           dryRun?.onResult(call, result);
           messages.add(
             ToolMessage(call.id, call.name, jsonEncode(result.toJson())),
           );
           if (result is ToolError) {
+            if (result.code == excludedPurchase.code) {
+              excluded = true;
+              continue;
+            }
             if (result.code == budgetScopeClarification.code ||
                 result.code == entryClarification.code) {
               if (await _rejectionText(user.id, rejected) case final failure?) {
@@ -213,6 +248,15 @@ class AgentLoop {
               accountReviewShown = true;
             }
           }
+        }
+        if (excluded &&
+            historyRead == null &&
+            rejected.isEmpty &&
+            !accountReviewShown) {
+          if (!hasOperationCard(await _chat.actionsForTurn(user.id))) {
+            await _chat.addAssistant(user.id, excludedPurchase.message);
+          }
+          return;
         }
         if (accountReviewShown) {
           if (await _rejectionText(user.id, rejected) case final failure?) {
@@ -305,6 +349,173 @@ class AgentLoop {
       failures.add('I couldn’t $what. $reason');
     }
     return failures.toSet().join('\n');
+  }
+
+  bool _asksForDetails(String text) => RegExp(
+    r'[?？]|\b(?:clarify|specify|which account|please confirm|please provide|let me know|i need|could you|tell me|not sure|unsure|missing details)\b',
+    caseSensitive: false,
+  ).hasMatch(text);
+
+  // This is part of the original execution, before wording cleanup. Only
+  // application-identified missing expenses can be offered to the provider.
+  Future<bool> _completePurchases(
+    ChatMessage user,
+    EntryReplay replay,
+    List<LlmMessage> messages,
+    String text, {
+    required bool withinLimit,
+  }) async {
+    if (dryRun != null || needsCheck) return false;
+    if (_asksForDetails(text)) return false;
+    if (replay.uncertainPrice) {
+      await _chat.addAssistant(user.id, priceQuestion.message);
+      return true;
+    }
+    final gap = await replay.outstanding(_chat);
+    if (gap == null) return false;
+    if (gap.eligible && withinLimit) {
+      final response = await _llm.complete(
+        messages: [
+          ...messages,
+          SystemMessage(
+            'Supply only the missing expense calls in this list. Each object is one outstanding purchase. Do not repeat earlier calls. If uncertain ask a question. ${jsonEncode(gap.targets)}',
+          ),
+        ],
+        tools: _tools
+            .schemas()
+            .where((s) => (s['function'] as Map)['name'] == 'add_expense')
+            .toList(),
+      );
+      if (_asksForDetails(response.text ?? '')) {
+        await _chat.addAssistant(user.id, gap.feedback);
+        return true;
+      }
+      for (final call in response.toolCalls.take(gap.indices.length)) {
+        if (call.name != 'add_expense') break;
+        final outcome = await _runTool(
+          user,
+          call,
+          replay: replay,
+          completing: true,
+        );
+        if (outcome is ToolError) break;
+      }
+    }
+    final remaining = await replay.outstanding(_chat);
+    if (remaining != null) {
+      await _chat.addAssistant(user.id, remaining.feedback);
+    }
+    return true;
+  }
+
+  // A lookup made before a later purchase can no longer answer the
+  // question. Refresh through read-only tools without another model round.
+  Future<void> _refreshHistory(
+    ChatMessage user,
+    AgentContext context,
+    ToolCall read,
+    String? report,
+  ) async {
+    const unavailable =
+        'I couldn’t refresh the figures. Please check Cash flow.';
+    var answer = unavailable;
+    try {
+      final args = read.arguments;
+      final month = context.now.toLocal();
+      final current = '${month.year}-${month.month.toString().padLeft(2, '0')}';
+      if (read.name == 'get_spending' || report != null) {
+        // Rebuild a mixed request's monthly filters only from the reporting
+        // clause. The provider may have copied the purchase filters.
+        var parameters = read.arguments;
+        if (report != null) {
+          final categories = context.categories
+              .where(
+                (c) =>
+                    c.kind == 'expense' &&
+                    mentionsTerm(report, c.name.toLowerCase()),
+              )
+              .toList();
+          final accounts = context.accounts
+              .where((a) => mentionsTerm(report, a.name.toLowerCase()))
+              .toList();
+          var qualifiers = report.replaceFirst(
+            RegExp(r'^.*?\b(?:spent|spending|expenses)\b'),
+            '',
+          );
+          for (final name in [
+            ...categories.map((c) => c.name),
+            ...accounts.map((a) => a.name),
+          ]) {
+            qualifiers = qualifiers.replaceAll(name.toLowerCase(), ' ');
+          }
+          qualifiers = qualifiers.replaceAll(
+            RegExp(
+              r'\b(?:this month|across all accounts|in total|overall|on|from|using|with|for|my|in|via)\b|[\s.?!]',
+            ),
+            '',
+          );
+          if (categories.length > 1 ||
+              accounts.length > 1 ||
+              qualifiers.isNotEmpty) {
+            await _chat.addAssistant(
+              user.id,
+              'Which category and account should I include in this month’s spending?',
+              noChangesNotice: false,
+            );
+            return;
+          }
+          parameters = {
+            'period': current,
+            if (categories.isNotEmpty) 'category_id': categories.single.id,
+            if (accounts.isNotEmpty) 'account_id': accounts.single.id,
+          };
+        }
+        final result = await _tools
+            .byName('get_spending')
+            ?.run
+            ?.call(parameters);
+        if (result is ToolOk) {
+          final name = context.categories
+              .where(
+                (c) => c.id.toString() == parameters['category_id'].toString(),
+              )
+              .firstOrNull
+              ?.name;
+          final period = switch (parameters['period']) {
+            'this_month' => 'this month',
+            'last_month' => 'last month',
+            final String s when s == current => 'this month',
+            final String s => 'in $s',
+            _ => '',
+          };
+          final amount = (result.data['total'] as Map)['formatted'];
+          final excluded = result.data['unconverted_count'] as int;
+          final account = context.accounts
+              .where(
+                (a) => a.id.toString() == parameters['account_id'].toString(),
+              )
+              .firstOrNull;
+          final label =
+              (name == null ? 'Spending' : '$name spending') +
+              (account == null ? '' : ' from ${account.name}');
+          answer = excluded == 0
+              ? '$label $period is $amount.'
+              : '$label $period counted so far is $amount. Missing rates excluded $excluded entries.';
+        }
+      } else {
+        final result = await _tools.byName('get_entries')?.run?.call(args);
+        if (result is ToolOk) {
+          final totals = result.data['totals'] as Map;
+          final out = (totals['money_out'] as Map)['total'] as Map?;
+          final incoming = (totals['money_in'] as Map)['total'] as Map?;
+          answer =
+              'Matching entries: ${totals['count']}. Money out: ${out?['formatted'] ?? 'unavailable'}. Money in: ${incoming?['formatted'] ?? 'unavailable'}.';
+        }
+      }
+    } on Exception {
+      // A failed refresh must not cause the committed purchase to be retried.
+    }
+    await _chat.addAssistant(user.id, answer, noChangesNotice: false);
   }
 
   Future<void> _finishReply(
@@ -465,6 +676,7 @@ class AgentLoop {
     ChatMessage user,
     ToolCall call, {
     EntryReplay? replay,
+    bool completing = false,
     bool destinationPicked = false,
     VoidCallback? onRecorded,
   }) async {
@@ -563,7 +775,7 @@ class AgentLoop {
       final previous =
           replay != null &&
               (_newEntryTools.contains(tool.name) || tool.name == 'edit_entry')
-          ? await replay.match(_chat, user.id, preview)
+          ? await replay.match(_chat, user.id, preview, completing: completing)
           : await _findDuplicate(user.id, tool.name, preview);
       if (previous != null && dryRun == null) return previous;
 
@@ -982,12 +1194,11 @@ class AgentLoop {
           'failed',
           resultJson: jsonEncode({'reason': 'changed'}),
         );
-        await _propose(
-          action.turnId,
-          tool.name,
-          fresh.data,
-          await _settings.readLargeAmountThreshold(),
-        );
+        await _propose(action.turnId, tool.name, {
+          ...fresh.data,
+          if (preview['purchase_position'] case final int position)
+            'purchase_position': position,
+        }, await _settings.readLargeAmountThreshold());
       } else {
         await _failConfirmation(actionId, fresh as ToolError);
       }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:budget_app/core/money/money.dart';
@@ -1408,6 +1409,1181 @@ void main() {
         'account_id': account ?? wechat,
         'category_id': category ?? food,
         if (at != null) 'at': at.toIso8601String(),
+      });
+
+      group('P04', () {
+        const typo = 'I bought two separate coffees, 15rmb eavh from Wechat';
+        const pair = 'Two coffees, ¥15 each from WeChat';
+        ToolCall coffee([String amount = '15']) => toolCall('add_expense', {
+          ...expense(amount: amount).arguments,
+          'note': 'Coffee',
+        });
+        Future<int> transport() async => (await db.select(db.categories).get())
+            .firstWhere((c) => c.name == 'Transport')
+            .id;
+        test('phone typo gives separate receipts, edits and Undo affect both budgets once', () async {
+          final budgets = BudgetLimitService(
+            db,
+            ledger,
+            FxService(db, _Rates(), clock: () => now),
+            clock: () => now,
+          );
+          await budgets.setLimit(food, now, const Money(10000, 'CNY'));
+          await budgets.setOverallLimit(now, const Money(100000, 'CNY'));
+          Future<void> check(int spent) async {
+            final status = await budgets.monthStatus(now);
+            expect(status.categories.single.spent.minor, spent);
+            expect(status.overall.spent.minor, spent);
+            expect(
+              (await ledger.balances())
+                  .firstWhere((b) => b.account.id == wechat)
+                  .balance
+                  .minor,
+              -spent,
+            );
+          }
+
+          final loop = loopWith([
+            () => calls([coffee(), coffee('15.00')]),
+            () => reply('Saved both.'),
+          ]);
+          await loop.send(typo);
+          final rows = await entries();
+          expect(rows.map((e) => e.amountMinor), [1500, 1500]);
+          expect(
+            rows.every(
+              (e) =>
+                  e.accountId == wechat &&
+                  e.categoryId == food &&
+                  e.currency == 'CNY',
+            ),
+            isTrue,
+          );
+          final actions = (await latest()).actions;
+          expect(actions.map((a) => a.status), ['saved', 'saved']);
+          expect(actions.map((a) => a.transactionId).toSet(), {
+            rows.first.id,
+            rows.last.id,
+          });
+          expect(rows.first.id, isNot(rows.last.id));
+          await check(3000);
+          await ledger.replaceTransaction(
+            rows.last.id,
+            TransactionDraft(
+              kind: 'expense',
+              accountId: wechat,
+              amount: const Money(2000, 'CNY'),
+              categoryId: food,
+              at: now,
+            ),
+          );
+          await check(3500);
+          await loop.undo(actions.first.id);
+          await check(2000);
+          expect((await entries()).single.id, rows.last.id);
+          await loop.undo(actions.last.id);
+          await check(0);
+        });
+        test(
+          'one supplied operation fills only the outstanding position',
+          () async {
+            await loopWith([
+              () => calls([coffee()]),
+              () => reply('Both saved.'),
+              () => calls([coffee('15.0'), coffee()]),
+            ]).send(pair);
+            expect((await entries()).map((e) => e.amountMinor), [1500, 1500]);
+            expect(client.requests, hasLength(3));
+            expect(
+              client.requests.last.tools.map(
+                (s) => (s['function'] as Map)['name'],
+              ),
+              ['add_expense'],
+            );
+            expect(
+              (await latest()).actions.map((a) => a.transactionId).toSet(),
+              hasLength(2),
+            );
+          },
+        );
+        for (final (text, price, count) in [
+          ('Two coffees, ¥15 each', '15', 2),
+          ('2 separate coffees, 15 RMB each', '15', 2),
+          ('I bought three coffees at ¥12 each', '12', 3),
+          ('Two coffees for ¥30 total', '30', 1),
+          ('I spent ¥30 on two coffees', '30', 1),
+          ('TWO SEPARATE COFFEES,15rmb EACH', '15', 2),
+          ('Two separate coffees; 15 RMB eahc', '15', 2),
+          ('Maine do coffee li, har ek 15 RMB ki WeChat se', '15', 2),
+          ('Do alag coffee 15 RMB ki ek ek', '15', 2),
+          ('Do coffee ka total 30 RMB tha', '30', 1),
+          ('Coffee 15 RMB do baar WeChat se', '15', 2),
+          ('Coffee 15 do baar mat likhna', '15', 1),
+          ('Two coffees ¥15', '15', 0),
+          ('Do coffee 15 RMB ki', '15', 0),
+          ('Shayad do coffee 15 ki thi', '15', 0),
+          ('Two coffees for ¥30 total', '15', 0),
+        ]) {
+          test('interpret $text at $price', () async {
+            await loopWith([() => calls(List.filled(4, coffee(price))), reply])
+                .send(text);
+            expect(
+              (await entries()).map((e) => e.amountMinor),
+              List.filled(count, int.parse(price) * 100),
+            );
+            if (count == 0) expect((await latest()).actions, isEmpty);
+          });
+        }
+        test(
+          'distinct categories with equal amounts and repeated first call',
+          () async {
+            final taxi = purchase('15', category: await transport());
+            await loopWith([
+              () => calls([coffee(), coffee(), taxi, taxi]),
+              reply,
+            ]).send('Coffee ¥15 and taxi ¥15');
+            expect((await entries()).map((e) => e.categoryId), [
+              food,
+              await transport(),
+            ]);
+          },
+        );
+        test(
+          'individual prices and deliberate repetition across turns',
+          () async {
+            for (var i = 0; i < 2; i++) {
+              await loopWith([
+                () => calls([coffee('20'), coffee(), coffee()]),
+                reply,
+              ]).send('Two coffees, one ¥15 and another ¥20');
+            }
+            expect((await entries()).map((e) => e.amountMinor), [
+              2000,
+              1500,
+              2000,
+              1500,
+            ]);
+          },
+        );
+        for (final reason in [
+          'amount',
+          'account',
+          'currency',
+          'category',
+          'date',
+          'unrelated',
+          'none',
+        ]) {
+          test('reject recovery $reason and report shortfall', () async {
+            final wrong = toolCall(
+              reason == 'unrelated' ? 'add_income' : 'add_expense',
+              {
+                ...coffee().arguments,
+                if (reason == 'amount') 'amount': '30',
+                if (reason == 'account') 'account_id': alipay,
+                if (reason == 'currency') 'currency': 'PKR',
+                if (reason == 'category') 'category_id': await transport(),
+                if (reason == 'date') 'at': '2026-11-27',
+                if (reason == 'unrelated')
+                  'category_id': (await db.select(db.categories).get())
+                      .firstWhere((c) => c.kind == 'income')
+                      .id,
+              },
+            );
+            await loopWith([
+              () => calls([coffee()]),
+              () => reply('Both saved.'),
+              () => reason == 'none' ? reply('Done.') : calls([wrong]),
+            ]).send(pair);
+            expect(client.requests, hasLength(3));
+            expect((await entries()).single.amountMinor, 1500);
+            expect((await latest()).actions.single.status, 'saved');
+            expect((await latest()).replies.single.text, contains('1 of 2'));
+          });
+        }
+        test(
+          'genuine question without calls never triggers recovery',
+          () async {
+            await loopWith([() => reply('Which account did you use?')])
+                .send('Two coffees ¥15 each');
+            expect(client.requests, hasLength(1));
+            expect(await entries(), isEmpty);
+          },
+        );
+        test('large positions survive confirm cancel and restart', () async {
+          final loop = loopWith([
+            () => calls([coffee('600'), coffee('600')]),
+            offline,
+          ]);
+          await loop.send('Two separate coffees, 600 RMB each from WeChat');
+          final turn = await latest();
+          final actions = turn.actions.where(isPendingEntryProposal).toList();
+          expect(actions, hasLength(2));
+          expect(await entries(), isEmpty);
+          await loop.confirm(actions.first.id);
+          await loop.cancel(actions.last.id);
+          chat = ChatRepository(db, clock: () => now);
+          await loopWith([
+            () => calls([coffee('600'), coffee('600')]),
+            reply,
+          ]).retry(turn.user.id);
+          expect(await entries(), hasLength(1));
+          expect((await chat.action(actions.last.id))!.status, 'cancelled');
+        });
+        test(
+          'restart after partial network failure and single repeated call',
+          () async {
+            await loopWith([
+              () => calls([coffee()]),
+              offline,
+            ]).send(typo);
+            expect(client.requests, hasLength(2));
+            final first = (await entries()).single;
+            final turn = await latest();
+            chat = ChatRepository(db, clock: () => now);
+            final retry = loopWith([
+              () => calls([coffee()]),
+              reply,
+              () => calls([coffee()]),
+            ]);
+            await retry.retry(turn.user.id);
+            await retry.retry(turn.user.id);
+            expect(await entries(), [first, isA<Transaction>()]);
+          },
+        );
+      });
+
+      group('P04 safety', () {
+        const pair = 'Two separate coffees, ¥15 each from WeChat';
+        ToolCall pending() => toolCall('add_expense', {
+          ...expense(amount: '15').arguments,
+          'assumed': ['account_id'],
+        });
+        for (final question in [
+          'Show two separate coffees, ¥15 each from WeChat',
+          'If I bought two coffees at ¥15 each from WeChat what would I have left?',
+          'Can I afford two coffees at ¥15 each from WeChat?',
+        ]) {
+          test('never recover an informational request $question', () async {
+            await loopWith([
+              () => reply('Here is the information.'),
+              () => calls([purchase('15')]),
+            ]).send(question);
+            expect(await entries(), isEmpty);
+            expect(client.requests, hasLength(1));
+          });
+        }
+        test(
+          'explicit zero-call logging request gets one restricted round',
+          () async {
+            await loopWith([
+              () => reply('All done.'),
+              () => calls([purchase('15'), purchase('15'), purchase('15')]),
+            ]).send('Record two coffees at ¥15 each from WeChat');
+            expect(client.requests, hasLength(2));
+            expect(await entries(), hasLength(2));
+          },
+        );
+        test(
+          'no guessing an omitted account or overriding clarification',
+          () async {
+            await loopWith([
+              () => calls([purchase('15')]),
+              () => reply('Which account for the other coffee?'),
+            ]).send(pair);
+            expect(client.requests, hasLength(2));
+            expect(await entries(), hasLength(1));
+            expect(
+              (await latest()).replies.single.text,
+              contains('Which account'),
+            );
+          },
+        );
+        test(
+          'zero calls with no explicit logging intent never initiates a write',
+          () async {
+            await loopWith([
+              () => reply('Interesting.'),
+              () => calls([purchase('15')]),
+            ]).send('Two coffees at ¥15 each from WeChat');
+            expect(await entries(), isEmpty);
+          },
+        );
+        test(
+          'do not turn a combined price into a unit price on first call',
+          () async {
+            await loopWith([
+              () => calls([purchase('15'), purchase('15')]),
+              reply,
+            ]).send('I spent ¥30 on two coffees');
+            expect(await entries(), isEmpty);
+          },
+        );
+        test(
+          'question about two purchases cannot create real receipts',
+          () async {
+            await loopWith([
+              () => calls([purchase('15'), purchase('15')]),
+              reply,
+            ]).send('Did I buy two coffees at ¥15 each from WeChat?');
+            expect(await entries(), isEmpty);
+          },
+        );
+        test(
+          'no extra purchase when negative instruction follows a comma',
+          () async {
+            await loopWith([
+              () => calls([purchase('15'), purchase('15')]),
+              reply,
+            ]).send('Coffee 15, do not log twice');
+            expect(await entries(), hasLength(1));
+          },
+        );
+        test('a price is not another quantity', () async {
+          final groceries = (await db.select(db.categories).get()).firstWhere(
+            (c) => c.name == 'Groceries',
+          );
+          await loopWith([
+            () =>
+                calls([purchase('15'), purchase('20', category: groceries.id)]),
+            reply,
+          ]).send('Coffee 15 RMB and 20 RMB for groceries');
+          expect(await entries(), hasLength(2));
+        });
+        test(
+          'a single priced pair cannot authorize a different operation',
+          () async {
+            final incomeId = (await db.select(db.categories).get())
+                .firstWhere((c) => c.kind == 'income')
+                .id;
+            await loopWith([
+              () => calls([
+                purchase('15'),
+                toolCall('add_income', {
+                  ...purchase('15').arguments,
+                  'category_id': incomeId,
+                }),
+              ]),
+              reply,
+            ]).send(pair);
+            expect(await entries(), hasLength(1));
+          },
+        );
+        for (final message in [
+          'Coffee ¥15 and coffee ¥15',
+          '2coffees,15RMB each',
+          'Two coffees ¥15 each, total ¥30',
+          'Two coffees ¥15 each, ¥30 total',
+        ]) {
+          test('bound quantity and repeated total $message', () async {
+            await loopWith([
+              () => calls([purchase('15'), purchase('15'), purchase('30')]),
+              reply,
+            ]).send(message);
+            expect((await entries()).map((e) => e.amountMinor), [1500, 1500]);
+          });
+        }
+        test('conflicting total cannot be used as another purchase', () async {
+          await loopWith([
+            () => calls([purchase('15'), purchase('15')]),
+            reply,
+          ]).send('Two coffees ¥15 each, ¥40 total');
+          expect(await entries(), isEmpty);
+        });
+        test('provider waiting for details without question mark', () async {
+          await loopWith([
+            () => calls([purchase('15')]),
+            () => reply('I need the date for the other coffee.'),
+            () => calls([purchase('15')]),
+          ]).send(pair);
+          expect(await entries(), hasLength(1));
+          expect(client.requests, hasLength(2));
+        });
+        test('completion itself asks for clarification without executing a sibling call', () async {
+          await loopWith([
+            () => calls([purchase('15')]),
+            reply,
+            () => LlmResponse(text: 'What date?', toolCalls: [purchase('15')]),
+          ]).send(pair);
+          expect(await entries(), hasLength(1));
+        });
+        test('another figure is not a third purchase', () async {
+          await loopWith([
+            () => calls([purchase('15'), purchase('15'), purchase('80')]),
+            reply,
+          ]).send('Two coffees ¥15 each and another figure ¥80');
+          expect((await entries()).map((e) => e.amountMinor), [1500, 1500]);
+        });
+        test('no recovery from an uncertain relative date', () async {
+          await loopWith([
+            () => calls([purchase('15')]),
+            reply,
+            () => calls([purchase('15')]),
+          ]).send('Two coffees ¥15 each from WeChat last week');
+          expect((await entries()).length, lessThanOrEqualTo(1));
+          expect(client.requests, hasLength(2));
+        });
+        test(
+          'close and reopen the ledger before retrying the missing coffee',
+          () async {
+            final dir = await Directory.systemTemp.createTemp('hazir-p04-');
+            addTearDown(() => dir.delete(recursive: true));
+            final file = File('${dir.path}/ledger.sqlite');
+            Future<void> reopen() async {
+              db = AppDatabase(NativeDatabase(file));
+              await db.seedIfEmpty();
+              final fx = FxService(db, _Rates(), clock: () => now);
+              ledger = LedgerService(db, fx, clock: () => now);
+              deletion = DeletionService(db);
+              settings = AgentSettingsRepository(db, FakeAgentKeyStore());
+              chat = ChatRepository(db, clock: () => now);
+              context = AgentContextBuilder(db, settings, clock: () => now);
+              tools = ToolRegistry();
+              registerEntryTools(
+                tools,
+                db,
+                ledger,
+                fx,
+                settings,
+                clock: () => now,
+              );
+            }
+
+            await reopen();
+            late ChatTurn original;
+            try {
+              await loopWith([
+                () => calls([purchase('15')]),
+                offline,
+              ]).send(pair);
+              original = await latest();
+            } finally {
+              await db.close();
+            }
+            await reopen();
+            addTearDown(db.close);
+            await loopWith([
+              () => calls([purchase('15'), purchase('15')]),
+              reply,
+            ]).retry(original.user.id);
+            final saved = (await latest()).actions.where(
+              (a) => a.status == 'saved',
+            );
+            expect(saved.first, original.actions.first);
+            expect(saved.map((a) => a.transactionId).toSet(), hasLength(2));
+            expect((await entries()).map((e) => e.amountMinor), [1500, 1500]);
+          },
+        );
+        test(
+          'recheck after provider delay detects a deleted first transaction',
+          () async {
+            await loopWith([
+              () => calls([purchase('15')]),
+              reply,
+              () async {
+                await deletion.deleteTransaction((await entries()).single.id);
+                return calls([purchase('15')]);
+              },
+            ]).send(pair);
+            expect(client.requests, hasLength(3));
+            expect(await entries(), isEmpty);
+            expect((await latest()).actions, hasLength(1));
+          },
+        );
+        test('one saved and one pending are accounted for', () async {
+          final loop = loopWith([
+            () => calls([purchase('15'), pending()]),
+            () => reply('Both saved.'),
+          ]);
+          await loop.send(pair);
+          final turn = await latest();
+          expect(turn.actions.map((a) => a.status), ['saved', 'pending']);
+          expect(client.requests, hasLength(2));
+          expect(await entries(), hasLength(1));
+          await loop.confirm(turn.actions.last.id);
+          expect(await entries(), hasLength(2));
+        });
+        test('completion still proposes large expense', () async {
+          await loopWith([
+            () => calls([purchase('600')]),
+            () => reply('Prepared.'),
+            () => calls([purchase('600')]),
+          ]).send('Two coffees at ¥600 each from WeChat');
+          expect((await latest()).actions.map((a) => a.status), [
+            'pending',
+            'pending',
+          ]);
+          expect(await entries(), isEmpty);
+        });
+        test('interrupted recovery waits for explicit retry', () async {
+          final loop = loopWith([
+            () => calls([purchase('15')]),
+            reply,
+            offline,
+          ]);
+          await loop.send(pair);
+          final turn = await latest();
+          expect(turn.actions.last.status, 'failed');
+          expect(client.requests, hasLength(3));
+          expect(await entries(), hasLength(1));
+          await loopWith([
+            () => calls([purchase('15'), purchase('15'), purchase('15')]),
+            reply,
+          ]).retry(turn.user.id);
+          expect(await entries(), hasLength(2));
+        });
+        test(
+          'separate dates preserve days even with reordered calls',
+          () async {
+            final yesterday = DateTime(2026, 11, 27);
+            final today = purchase('15');
+            await loopWith([
+              () => calls([today, today, purchase('15', at: yesterday)]),
+              reply,
+            ]).send('Coffee ¥15 yesterday and ¥15 today');
+            expect((await entries()).map((e) => e.occurredAt.day).toSet(), {
+              27,
+              28,
+            });
+            expect(await entries(), hasLength(2));
+          },
+        );
+        for (final change in ['edit', 'undo', 'delete', 'legacy']) {
+          test('retained original identities after $change', () async {
+            final call = purchase('15');
+            final loop = loopWith([
+              () => calls([call, call]),
+              offline,
+            ]);
+            await loop.send(pair);
+            final turn = await latest();
+            final first = turn.actions.first;
+            final original = first.argumentsJson!;
+            if (change == 'undo') await loop.undo(first.id);
+            if (change == 'delete') {
+              await deletion.deleteTransaction(first.transactionId!);
+            }
+            if (change == 'edit') {
+              await ledger.replaceTransaction(
+                first.transactionId!,
+                TransactionDraft(
+                  kind: 'expense',
+                  accountId: wechat,
+                  amount: const Money(2600, 'CNY'),
+                  categoryId: food,
+                  at: now,
+                ),
+              );
+            }
+            if (change == 'legacy') {
+              for (final a in turn.actions.take(2)) {
+                final data = jsonDecode(a.argumentsJson!) as Map;
+                data.remove('purchase_position');
+                await db.customStatement(
+                  'UPDATE chat_actions SET arguments_json=? WHERE id=?',
+                  [jsonEncode(data), a.id],
+                );
+              }
+            }
+            final before = await entries();
+            final snapshot = await chat.actionsForTurn(turn.user.id);
+            chat = ChatRepository(db, clock: () => now);
+            await loopWith([
+              () => calls([call, call, call]),
+              reply,
+            ]).retry(turn.user.id);
+            expect(await entries(), before);
+            expect(
+              (await chat.actionsForTurn(turn.user.id)).take(2),
+              snapshot.take(2),
+            );
+            if (change != 'legacy') {
+              expect((await chat.action(first.id))!.argumentsJson, original);
+            }
+          });
+        }
+        test(
+          'two accounts and currencies remain distinct across reorder',
+          () async {
+            final bank = (await db.select(db.accounts).get()).firstWhere(
+              (a) => a.name == 'Pakistani bank',
+            );
+            final pkr = toolCall('add_expense', {
+              ...expense(amount: '15').arguments,
+              'account_id': bank.id,
+              'currency': 'PKR',
+            });
+            final cny = purchase('15');
+            await loopWith([
+              () => calls([pkr, cny]),
+              offline,
+            ]).send(
+              'Coffee 15 PKR from Pakistani bank and coffee 15 CNY from WeChat',
+            );
+            final turn = await latest();
+            expect(
+              turn.actions.where((a) => a.toolName == 'add_expense'),
+              hasLength(2),
+            );
+            await loopWith([
+              () => calls([cny, pkr]),
+              reply,
+            ]).retry(turn.user.id);
+            final actions = (await latest()).actions.where(
+              (a) => a.toolName == 'add_expense',
+            );
+            expect(actions, hasLength(2));
+            expect(
+              actions
+                  .map((a) => jsonDecode(a.argumentsJson!)['account_id'])
+                  .toSet(),
+              {wechat, bank.id},
+            );
+          },
+        );
+        for (final request in [
+          'Two coffees, 15 RMB',
+          'Two coffees,15rmb',
+          'two coffees 15rmb eavh',
+          '2 coffees, one ¥15 and another ¥20',
+        ]) {
+          test('unclear price or two stated prices $request', () async {
+            await loopWith([
+              () => calls([purchase('15'), purchase('20')]),
+              reply,
+            ]).send(request);
+            expect(
+              (await entries()).map((e) => e.amountMinor),
+              request.contains('another') ? [1500, 2000] : <int>[],
+            );
+          });
+        }
+      });
+
+      group('P04 review', () {
+        late BudgetLimitService budgets;
+        setUp(() async {
+          budgets = BudgetLimitService(
+            db,
+            ledger,
+            FxService(db, _Rates(), clock: () => now),
+            clock: () => now,
+          );
+          await budgets.setLimit(food, now, const Money(100000, 'CNY'));
+          await budgets.setOverallLimit(now, const Money(200000, 'CNY'));
+        });
+        Future<void> verifyPurchases(
+          List<int> expected, {
+          int prior = 0,
+        }) async {
+          final rows = await entries();
+          expect(rows.map((e) => e.amountMinor), [
+            if (prior > 0) prior,
+            ...expected,
+          ]);
+          final actions = (await latest()).actions;
+          expect(actions.where(isPendingEntryProposal), isEmpty);
+          expect(
+            actions.map((a) => a.status),
+            List.filled(expected.length, 'saved'),
+          );
+          expect(
+            actions.map((a) => a.transactionId).toSet(),
+            rows.skip(prior > 0 ? 1 : 0).map((e) => e.id).toSet(),
+          );
+          final spent = expected.fold<int>(prior, (a, b) => a + b);
+          expect(
+            (await ledger.balances())
+                .firstWhere((b) => b.account.id == wechat)
+                .balance
+                .minor,
+            -spent,
+          );
+          final status = await budgets.monthStatus(now);
+          expect(status.overall.spent.minor, spent);
+          expect(status.categories.single.spent.minor, spent);
+        }
+
+        for (final (label, request, wrong) in [
+          (
+            'order',
+            'I bought two separate coffees at ¥15 each from WeChat order #42.',
+            '42',
+          ),
+          (
+            'comma',
+            'I bought two separate coffees at ¥15 each from WeChat, order #42.',
+            '42',
+          ),
+          ('invoice', 'Two coffees ¥15 each from WeChat invoice 1234.', '1234'),
+          ('time', 'Two coffees at ¥15 each at 10:30.', '30'),
+          ('receipt', 'Two coffees ¥15 each, receipt number 987.', '987'),
+          ('leading', 'Order #42, two coffees ¥15 each from WeChat.', '42'),
+        ]) {
+          for (final valid in [true, false]) {
+            test('numbers $label valid=$valid', () async {
+              final call = purchase(valid ? '15' : wrong);
+              await loopWith([
+                () => calls([call, call]),
+                reply,
+              ]).send(request);
+              await verifyPurchases(valid ? [1500, 1500] : []);
+            });
+          }
+        }
+        group('P04 scope', () {
+          late int transport;
+          setUp(() async {
+            transport = (await db.select(db.categories).get())
+                .firstWhere((c) => c.name == 'Transport')
+                .id;
+          });
+          for (final (good, bad, source, other) in [
+            ('lunch', 'taxi', '', ''),
+            ('coffee', 'taxi', '', ''),
+            ('lunch', 'taxi', ' from WeChat', ' from WeChat'),
+            ('coffee', 'coffee', ' from WeChat', ' from Alipay'),
+            ('lunch', 'dinner', '', ''),
+          ]) {
+            final request =
+                'Record $good ¥15$source but do not record $bad ¥15$other.';
+            for (final mode in [
+              'valid first',
+              'excluded first',
+              'only excluded',
+              'repeated',
+              'retry',
+            ]) {
+              test('equal $request $mode', () async {
+                final allowed = toolCall('add_expense', {
+                  ...purchase('15').arguments,
+                  'note': good,
+                });
+                final denied = toolCall('add_expense', {
+                  ...purchase(
+                    '15',
+                    account: other.contains('Alipay') ? alipay : wechat,
+                    category: bad == 'taxi' ? transport : food,
+                  ).arguments,
+                  'note': bad,
+                });
+                if (mode == 'retry') {
+                  await loopWith([
+                    () => calls([allowed]),
+                    offline,
+                  ]).send(request);
+                  final turn = await latest();
+                  expect(turn.actions.any((a) => a.kind == 'error'), isTrue);
+                  await loopWith([
+                    () => calls([denied, allowed]),
+                    reply,
+                  ]).retry(turn.user.id);
+                } else {
+                  await loopWith([
+                    () => calls(switch (mode) {
+                      'valid first' => [allowed, denied],
+                      'excluded first' => [denied, allowed],
+                      'repeated' => [denied, denied],
+                      _ => [denied],
+                    }),
+                    reply,
+                  ]).send(request);
+                }
+                final save = mode != 'only excluded' && mode != 'repeated';
+                final rows = await entries();
+                expect(
+                  rows.map(
+                    (e) => (e.accountId, e.categoryId, e.amountMinor, e.note),
+                  ),
+                  [if (save) (wechat, food, 1500, good)],
+                );
+                final actions = (await latest()).actions.where(
+                  (a) => a.kind != 'error',
+                );
+                expect(actions.map((a) => (a.status, a.transactionId)), [
+                  if (save) ('saved', rows.single.id),
+                ]);
+                final balances = await ledger.balances();
+                expect(
+                  balances
+                      .firstWhere((b) => b.account.id == wechat)
+                      .balance
+                      .minor,
+                  save ? -1500 : 0,
+                );
+                expect(
+                  balances
+                      .firstWhere((b) => b.account.id == alipay)
+                      .balance
+                      .minor,
+                  0,
+                );
+                expect(
+                  (await budgets.monthStatus(now)).overall.spent.minor,
+                  save ? 1500 : 0,
+                );
+              });
+            }
+          }
+          test('equal prohibition after the report remains binding', () async {
+            await loopWith([
+              () => calls([
+                toolCall('add_expense', {
+                  ...purchase('15', category: transport).arguments,
+                  'note': 'taxi',
+                }),
+                purchase('15'),
+                toolCall('get_spending', {'period': 'this_month'}),
+              ]),
+              () => reply('Spending this month is ¥15.00.'),
+            ]).send(
+              'Record lunch ¥15 and tell me how much I spent this month but do not record taxi ¥15.',
+            );
+            await verifyPurchases([1500]);
+            expect((await entries()).single.categoryId, food);
+            expect((await latest()).replies.single.text, contains('¥15.00'));
+          });
+          test('equal unresolved meal needs clarification', () async {
+            await loopWith([
+              () => calls([
+                toolCall('add_expense', {
+                  ...purchase('15').arguments,
+                  'note': 'Meal',
+                }),
+              ]),
+              reply,
+            ]).send('Record lunch ¥15 but do not record dinner ¥15.');
+            await verifyPurchases([]);
+            expect((await latest()).replies.single.text, contains('?'));
+          });
+          for (final (scope, full, partial) in [
+            ('', 137, 122),
+            (' on Food', 37, 22),
+            (' on Transport', 100, 100),
+            (' across all accounts', 137, 122),
+            (' from WeChat', 30, 15),
+            (' from Alipay', 107, 107),
+          ]) {
+            for (final mode in [
+              'before',
+              'between',
+              'after',
+              'completion',
+              'partial',
+            ]) {
+              test('report "$scope" $mode', () async {
+                for (final (id, value) in [(transport, 10000), (food, 700)]) {
+                  await ledger.addExpense(
+                    accountId: alipay,
+                    categoryId: id,
+                    amount: Money(value, 'CNY'),
+                    at: now,
+                  );
+                }
+                final read = toolCall('get_spending', {
+                  'period': 'this_month',
+                  if (scope.contains('Food')) 'category_id': food,
+                  if (scope.contains('Transport')) 'category_id': transport,
+                  if (scope.contains('WeChat')) 'account_id': wechat,
+                  if (scope.contains('Alipay')) 'account_id': alipay,
+                });
+                final call = purchase('15');
+                await loopWith([
+                  if (mode == 'before') () => calls([read]),
+                  () => calls([
+                    call,
+                    if (mode == 'before' || mode == 'after') call,
+                  ]),
+                  if (mode != 'before') () => calls([read]),
+                  if (mode == 'between') () => calls([call]),
+                  () => reply(
+                    'Spending this month is ¥${mode == 'after' ? full : partial}.00.',
+                  ),
+                  if (mode == 'completion' || mode == 'partial')
+                    () => calls([mode == 'partial' ? purchase('42') : call]),
+                ]).send(
+                  'Record two Food expenses of ¥15 each from WeChat and tell me how much I spent$scope this month.',
+                );
+                final short = mode == 'partial';
+                expect((await entries()).map((e) => e.amountMinor), [
+                  10000,
+                  700,
+                  1500,
+                  if (!short) 1500,
+                ]);
+                final answer = (await latest()).replies
+                    .map((m) => m.text)
+                    .join(' ');
+                expect(answer, contains('¥${short ? partial : full}.00'));
+                if (short) expect(answer, contains('1 of 2'));
+              });
+            }
+          }
+          for (final scope in [
+            '',
+            ' on Transport',
+            ' on Mystery',
+            ' on Food and Transport',
+          ]) {
+            test('report override purchase filters "$scope"', () async {
+              await ledger.addExpense(
+                accountId: alipay,
+                categoryId: transport,
+                amount: const Money(10000, 'CNY'),
+                at: now,
+              );
+              final call = purchase('15');
+              await loopWith([
+                () => calls([call, call]),
+                () => calls([
+                  toolCall('get_spending', {
+                    'period': 'this_month',
+                    'account_id': wechat,
+                    'category_id': food,
+                  }),
+                ]),
+                () => reply('Food spending this month is ¥30.00.'),
+              ]).send(
+                'Record two Food expenses of ¥15 each from WeChat and tell me how much I spent$scope this month.',
+              );
+              final answer = (await latest()).replies.single.text;
+              expect(answer, isNot(contains('¥30.00')));
+              expect(
+                answer,
+                contains(
+                  scope.isEmpty
+                      ? '¥130.00'
+                      : scope == ' on Transport'
+                      ? '¥100.00'
+                      : '?',
+                ),
+              );
+              expect(await entries(), hasLength(3));
+            });
+          }
+          test('polite threshold still proposes', () async {
+            await loopWith([
+              () => calls([purchase('600')]),
+              reply,
+            ]).send('Could you add my ¥600 lunch from WeChat?');
+            expect(await entries(), isEmpty);
+            expect(
+              (await latest()).actions.where(isPendingEntryProposal),
+              hasLength(1),
+            );
+          });
+          const unnamed = 'Would you record two separate coffees for ¥15 each?';
+          for (final count in [1, 2]) {
+            test('polite unnamed account with $count assumed calls', () async {
+              final call = toolCall('add_expense', {
+                ...purchase('15').arguments,
+                'assumed': ['account_id'],
+              });
+              await loopWith([() => calls(List.filled(count, call)), reply])
+                  .send(unnamed);
+              expect(await entries(), isEmpty);
+              expect(
+                (await latest()).actions.where(isPendingEntryProposal),
+                hasLength(count),
+              );
+              expect(client.requests, hasLength(2));
+              if (count == 1) {
+                expect(
+                  (await latest()).replies.single.text,
+                  contains('1 of 2'),
+                );
+              }
+            });
+          }
+          for (final (question, amount, n) in [
+            ('Can you record a coffee if I were to buy it?', 15, 0),
+            ('Can you record two coffees at ¥15 each from WeChat?', 15, 2),
+            ('Could you add my ¥20 lunch from WeChat?', 20, 1),
+            ('Please add my ¥15 coffee expense?', 15, 1),
+            ('Can I afford two coffees at ¥15 each?', 15, 0),
+            ('Did I buy two coffees yesterday?', 15, 0),
+            ('Could you tell me how much I spent on coffee?', 15, 0),
+            ('What would happen if I spent ¥30 on coffee?', 30, 0),
+            ('Can you check whether I already recorded this expense?', 600, 0),
+          ]) {
+            test('polite $question', () async {
+              final call = purchase('$amount');
+              await loopWith([
+                () => calls([call]),
+                reply,
+                if (n == 2) () => calls([call]),
+              ]).send(question);
+              await verifyPurchases(List.filled(n, amount * 100));
+            });
+          }
+        });
+        test('numbers quantity alone is not a unit price', () async {
+          await loopWith([
+            () => calls([purchase('2')]),
+            reply,
+          ]).send('I bought 2 separate coffees from WeChat order #42.');
+          await verifyPurchases([]);
+          expect((await latest()).replies.single.text, contains('?'));
+        });
+        test('numbers recovery rejects reference', () async {
+          await loopWith([
+            () => calls([purchase('15')]),
+            reply,
+            () => calls([purchase('42')]),
+          ]).send(
+            'I bought two separate coffees at ¥15 each from WeChat order #42.',
+          );
+          await verifyPurchases([1500]);
+          expect(client.requests, hasLength(3));
+          expect((await latest()).replies.single.text, contains('1 of 2'));
+        });
+        test(
+          'numbers ambiguous competing prices require clarification',
+          () async {
+            await loopWith([
+              () => calls([purchase('42')]),
+              reply,
+            ]).send('Two coffees ¥15 each ¥42 from WeChat');
+            await verifyPurchases([]);
+            expect((await latest()).replies.single.text, contains('?'));
+          },
+        );
+        test('numbers decimal price at clock time on explicit day', () async {
+          final call = purchase('15.50', at: DateTime(2026, 11, 27, 10, 30));
+          await loopWith([
+            () => calls([call, call]),
+            reply,
+          ]).send('Two coffees ¥15.50 each on 2026-11-27 at 10:30, order #42');
+          await verifyPurchases([1550, 1550]);
+          expect(
+            (await entries()).every((e) => e.occurredAt.day == 27),
+            isTrue,
+          );
+        });
+        for (final (request, count) in [
+          ('Do not record two coffees at ¥15 each from WeChat', 0),
+          ("Don't add any coffee expense", 0),
+          ('Do not save this ¥15 expense', 0),
+          ('Coffee ka expense mat likhna', 0),
+          ('Coffee ¥15, do not record it twice', 1),
+          ('Coffee 15 do baar mat likhna', 1),
+          ('Show my coffee spending', 0),
+          ('How much did I spend on coffee?', 0),
+          ('If I bought a coffee for ¥15 from WeChat what would be left?', 0),
+          ('Can I afford coffee for ¥15', 0),
+          ('Do not record a ¥600 lunch', 0),
+        ]) {
+          test('intent $request', () async {
+            final call = purchase(request.contains('600') ? '600' : '15');
+            await loopWith([
+              () => calls([call, call]),
+              reply,
+            ]).send(request);
+            await verifyPurchases(List.filled(count, 1500));
+          });
+        }
+        for (final taxiFirst in [true, false]) {
+          test('intent mixed prohibition taxi first=$taxiFirst', () async {
+            final taxi = purchase(
+              '15',
+              category: (await db.select(db.categories).get())
+                  .firstWhere((c) => c.name == 'Transport')
+                  .id,
+            );
+            await loopWith([
+              () => calls(taxiFirst ? [taxi, expense()] : [expense(), taxi]),
+              reply,
+            ]).send('Record lunch ¥28 but do not record taxi ¥15');
+            await verifyPurchases([2800]);
+          });
+        }
+        const mixed =
+            'Record two coffees at ¥15 each from WeChat and tell me how much I spent on Food this month.';
+        for (final mode in [
+          'after',
+          'before',
+          'entries',
+          'complete',
+          'partial',
+          'question',
+          'late second',
+        ]) {
+          test('mixed read $mode', () async {
+            await ledger.addExpense(
+              accountId: wechat,
+              categoryId: food,
+              amount: const Money(700, 'CNY'),
+              at: now,
+            );
+            final read = mode == 'entries'
+                ? toolCall('get_entries', {
+                    'kind': 'expense',
+                    'from': '2026-11-01',
+                    'to': '2026-11-30',
+                    'category_id': food,
+                  })
+                : toolCall('get_spending', {
+                    'period': '2026-11',
+                    'category_id': food,
+                  });
+            final call = purchase('15');
+            final original = mode == 'before'
+                ? '¥7.00'
+                : mode == 'complete'
+                ? '¥37.00'
+                : '¥22.00';
+            final loop = loopWith([
+              if (mode == 'before') () => calls([read]),
+              () => calls([call, if (mode == 'complete') call]),
+              if (mode != 'before') () => calls([read]),
+              if (mode == 'late second') () => calls([call]),
+              () => reply('Food spending this month is $original.'),
+              if (mode != 'complete' && mode != 'late second')
+                () => calls([mode == 'partial' ? purchase('42') : call]),
+              () => reply('Details?'),
+            ]);
+            await loop.send(
+              mode == 'question'
+                  ? mixed.replaceFirst(
+                      'tell me how much I spent on Food this month.',
+                      'how much have I spent on Food this month?',
+                    )
+                  : mixed,
+            );
+            await verifyPurchases(
+              mode == 'partial' ? [1500] : [1500, 1500],
+              prior: 700,
+            );
+            final text = (await latest()).replies.map((r) => r.text).join(' ');
+            expect(text, contains('Food'));
+            expect(text, contains(mode == 'partial' ? '¥22.00' : '¥37.00'));
+            if (mode == 'partial') expect(text, contains('1 of 2'));
+            if (mode != 'complete' && mode != 'partial') {
+              expect(text, isNot(contains(original)));
+            }
+            await loop.send('Details please');
+            final dialogue = client.requests.last.messages
+                .whereType<AssistantMessage>()
+                .map((m) => m.text)
+                .join(' ');
+            expect(dialogue, contains(mode == 'partial' ? '¥22.00' : '¥37.00'));
+          });
+        }
+        test('mixed read alone cannot authorize a purchase', () async {
+          await loopWith([
+            () => calls([
+              toolCall('get_spending', {
+                'period': '2026-11',
+                'category_id': food,
+              }),
+            ]),
+            () => reply('Food spending is ¥0.00.'),
+            () => calls([purchase('15')]),
+          ]).send('How much did I spend on Food this month?');
+          await verifyPurchases([]);
+          expect(client.requests, hasLength(2));
+          expect((await latest()).replies.single.text, contains('¥0.00'));
+        });
       });
 
       group('mixed kinds', () {

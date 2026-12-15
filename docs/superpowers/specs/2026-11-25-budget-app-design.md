@@ -217,6 +217,14 @@ Provider handling
 Extensibility
 - Tools are registered per module. Todos and plans later add their own tables and tools without changing the agent loop.
 
+### Separate purchases and incomplete execution
+
+Use the original user turn to establish the quantity, the price of each item or the combined total, and any named accounts, currencies, categories and dates. For “I bought two separate coffees, 15rmb eavh from Wechat”, the explicit separate purchases and adjacent unit price support two independent ¥15 Food expenses. A spelling similarity alone grants no permission. Ask whether “Two coffees ¥15” means ¥15 each or ¥15 in total before posting. A stated total for a priced group is a consistency check, never another expense.
+
+Allocate identifiable purchases within their turn. Keep each position with its original action preview, including on refreshed confirmation. Apply the ordinary save policy per entry. Retain independent receipts, Edit, Undo and confirmation. Count pending actions as already allocated. Manual edits never free the original position. Cancellation, Undo or external deletion never create a replacement request. Match old previews conservatively without rewriting them.
+
+During the original execution, allow at most one additional request within the round limit for clearly identified outstanding expenses. Offer only add_expense and check each normalized candidate against the outstanding positions again inside the write transaction. With no previous operation require explicit logging intent. Leave unresolved details for the user. Respect questions and stop on interruption or uncertain storage. Never enter financial completion from a wording correction. Report an incomplete count alongside the existing cards when completion falls short. A network interruption still needs explicit Retry.
+
 ### Private Chat history and truthful replies
 
 Chat keeps the last eight messages as dialogue with user text intact. Supply follow-up references separately as compact JSON data. Use recorded action state and current transaction values where available. Treat names as untrusted data, escape them and omit stored notes, raw previews and comparison snapshots from action context. The selected provider still receives the user’s messages and the identifiers needed to use tools.

@@ -2125,6 +2125,40 @@ void main() {
     },
   );
 
+  testWidgets('P04 phone pair renders independent Edit and Undo receipts', (
+    t,
+  ) async {
+    final coffee = tool('add_expense', {
+      'amount': '15',
+      'currency': 'CNY',
+      'account_id': wechat.id,
+      'category_id': food.id,
+      'note': 'Coffee',
+    }).toolCalls.single;
+    await open(t, [
+      () => LlmResponse(text: null, toolCalls: [coffee, coffee]),
+      () => const LlmResponse(text: 'Both saved.', toolCalls: []),
+    ]);
+    await submit(t, 'I bought two separate coffees, 15rmb eavh from Wechat');
+    await t.pumpAndSettle();
+    expect(find.byType(ChatActionCard), findsNWidgets(2));
+    expect(find.text('Edit'), findsNWidgets(2));
+    expect(find.text('Undo'), findsNWidgets(2));
+    final turn = await latest();
+    await t.tap(find.text('Edit').last);
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('Amount')), '20');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    final values = {for (final row in await entries()) row.id: row.amountMinor};
+    expect(values[turn.actions.first.transactionId], 1500);
+    expect(values[turn.actions.last.transactionId], 2000);
+    await t.tap(find.text('Undo').first);
+    await t.pumpAndSettle();
+    expect((await entries()).single.id, turn.actions.last.transactionId);
+    expect((await latest()).actions.map((a) => a.status), ['undone', 'saved']);
+  });
+
   testWidgets(
     'shows the stored user message, thinking and saved receipt, then undoes it',
     (tester) async {
