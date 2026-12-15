@@ -7,6 +7,8 @@ import '../../../core/money/money.dart';
 import '../../ledger/deletion_service.dart';
 import '../../ledger/ledger_errors.dart';
 import '../chat/chat_repository.dart';
+import '../chat/assistant_response.dart';
+import '../chat/assistant_text_cleanup.dart';
 import '../llm/llm_client.dart';
 import '../policy/save_policy.dart';
 import '../settings/agent_settings.dart';
@@ -21,12 +23,8 @@ import 'system_prompt.dart';
 
 const _newEntryTools = {'add_expense', 'add_income', 'add_transfer'};
 const _completed = {'saved', 'confirmed'};
-final _completionClaim = RegExp(
-  r'\b(saved|added|recorded|logged|deleted|removed|created|renamed|archived|updated|changed|moved|transferred|done)\b',
-  caseSensitive: false,
-);
 const _completionCheck =
-    'Check your last reply. No tool saved, changed or deleted anything in this message. If Rao asked for a change, call the tool now. If you were only describing earlier entries or asking a question, repeat your reply.';
+    'Rewrite only. Do not call tools or claim a change. Ask a short clarification if needed.';
 
 typedef DryRunTrace = ({
   void Function(ToolCall, ToolResult, Decision?) onValidation,
@@ -112,6 +110,8 @@ class AgentLoop {
   }
 
   Future<void> _run(ChatMessage user, {bool retrying = false}) async {
+    final rejected = <ToolCall, ToolError>{};
+    var readHistory = false;
     try {
       final context = await _context.build();
       final messages = await _requestMessages(
@@ -122,7 +122,6 @@ class AgentLoop {
       final schemas = _tools.schemas();
       final replay = EntryReplay(user, context, retrying: retrying);
       (String, String)? lastFailedCall;
-      var checkedCompletion = false;
       for (var round = 0; round < 6; round++) {
         final response = await _llm.complete(
           messages: messages,
@@ -131,31 +130,38 @@ class AgentLoop {
         if (response.toolCalls.isEmpty) {
           final text = response.text;
           if (text == null || text.trim().isEmpty) {
-            await _recordError(user.id, LlmErrorKind.badResponse.name);
+            await _recordError(
+              user.id,
+              LlmErrorKind.badResponse.name,
+              rejected: await _rejectionText(user.id, rejected),
+            );
             return;
           }
-          final unsupportedClaim =
-              _completionClaim.hasMatch(text) &&
-              (await _chat.actionsForTurn(user.id))
-                  .every((action) => action.kind == 'answer');
-          if (unsupportedClaim && !checkedCompletion && round < 5) {
-            checkedCompletion = true;
-            messages.add(AssistantMessage(text, const []));
-            messages.add(const SystemMessage(_completionCheck));
-            continue;
-          }
-          await _chat.addAssistant(
-            user.id,
+          await _finishReply(
+            user,
             text,
-            noChangesNotice: unsupportedClaim ? true : null,
+            messages,
+            rejected,
+            readHistory: readHistory,
           );
           return;
         }
 
+        final previousFailures = rejected.keys.toList();
         messages.add(AssistantMessage(response.text, response.toolCalls));
         var accountReviewShown = false;
         for (final call in response.toolCalls) {
-          final result = await _runTool(user, call, replay: replay);
+          var newAction = false;
+          final result = await _runTool(
+            user,
+            call,
+            replay: replay,
+            onRecorded: () => newAction = true,
+          );
+          if (result is ToolOk &&
+              (call.name == 'get_entries' || call.name == 'get_spending')) {
+            readHistory = true;
+          }
           dryRun?.onResult(call, result);
           messages.add(
             ToolMessage(call.id, call.name, jsonEncode(result.toJson())),
@@ -163,6 +169,9 @@ class AgentLoop {
           if (result is ToolError) {
             if (result.code == budgetScopeClarification.code ||
                 result.code == entryClarification.code) {
+              if (await _rejectionText(user.id, rejected) case final failure?) {
+                await _chat.addAssistant(user.id, failure);
+              }
               await _chat.addAssistant(user.id, result.message);
               return;
             }
@@ -172,13 +181,30 @@ class AgentLoop {
               accountReviewShown = true;
               continue;
             }
+            if (_tools.byName(call.name)?.kind
+                case ToolKind.write || ToolKind.destructive) {
+              rejected[call] = result;
+            }
             final failedCall = (call.name, call.rawArguments);
             if (failedCall == lastFailedCall) {
-              await _recordToolFailure(user.id);
+              await _recordToolFailure(user.id, rejected);
               return;
             }
             lastFailedCall = failedCall;
           } else {
+            // Only a subsequent round can repair an earlier validation error.
+            // A sibling success in the same response is a different operation.
+            final matches = previousFailures
+                .where(
+                  (failed) =>
+                      failed.name == call.name &&
+                      rejected.containsKey(failed) &&
+                      _sameTarget(failed, call, rejected[failed]!.code),
+                )
+                .toList();
+            if (newAction && matches.length == 1) {
+              rejected.remove(matches.single);
+            }
             lastFailedCall = null;
             if ((call.name == 'delete_account' ||
                     call.name == 'move_upcoming_account_links') &&
@@ -188,14 +214,154 @@ class AgentLoop {
             }
           }
         }
-        if (accountReviewShown) return;
+        if (accountReviewShown) {
+          if (await _rejectionText(user.id, rejected) case final failure?) {
+            await _chat.addAssistant(user.id, failure);
+          }
+          return;
+        }
       }
-      await _recordToolFailure(user.id);
+      await _recordToolFailure(user.id, rejected);
     } on LlmException catch (error) {
-      await _recordError(user.id, error.kind.name, detail: error.detail);
+      await _chat.transaction(() async {
+        await _recordError(
+          user.id,
+          error.kind.name,
+          detail: error.detail,
+          rejected: await _rejectionText(user.id, rejected),
+        );
+      });
     } catch (_) {
       await _recordError(user.id, LlmErrorKind.badResponse.name);
     }
+  }
+
+  // Presentation only. Never use this comparison to authorize a write.
+  bool _sameTarget(ToolCall failed, ToolCall corrected, String error) {
+    final rejectedField = switch (error) {
+      'unknown_category' ||
+      'wrong_category_kind' ||
+      'archived_category' => 'category_id',
+      'unknown_account' || 'archived_account' => 'account_id',
+      'unknown_currency' => 'currency',
+      'invalid_amount' ||
+      'amount_must_be_string' ||
+      'non_positive_amount' => 'amount',
+      _ => null,
+    };
+    for (final key in [
+      'entry_id',
+      'schedule_id',
+      'occurrence_id',
+      'account_id',
+      'to_account_id',
+      'category_id',
+      'currency',
+      'note',
+      'amount',
+    ]) {
+      final old = failed.arguments[key], next = corrected.arguments[key];
+      if (key == rejectedField || old == null || old == next) continue;
+      if (key == 'amount') {
+        final currency = corrected.arguments['currency'];
+        if (currency is! String) return false;
+        try {
+          if (Money.parse(old.toString(), currency) ==
+              Money.parse(next.toString(), currency)) {
+            continue;
+          }
+        } on FormatException {
+          continue;
+        }
+      }
+      return false;
+    }
+    return true;
+  }
+
+  Future<String?> _rejectionText(
+    int turnId,
+    Map<ToolCall, ToolError> rejected,
+  ) async {
+    if (rejected.isEmpty) return null;
+    final cards = hasOperationCard(await _chat.actionsForTurn(turnId));
+    final failures = <String>[];
+    for (final e in rejected.entries) {
+      final what = switch (e.key.name) {
+        'add_expense' =>
+          cards ? 'record another expense' : 'record the expense',
+        'add_income' => 'record the income',
+        'add_transfer' => 'record the transfer',
+        _ => 'complete the requested change',
+      };
+      final reason = switch (e.value.code) {
+        'invalid_amount' ||
+        'amount_must_be_string' ||
+        'non_positive_amount' => 'Check the amount.',
+        'archived_account' => 'Unarchive the account first.',
+        'unknown_category' => 'Check the category.',
+        _ => 'Please check the details.',
+      };
+      failures.add('I couldn’t $what. $reason');
+    }
+    return failures.toSet().join('\n');
+  }
+
+  Future<void> _finishReply(
+    ChatMessage user,
+    String raw,
+    List<LlmMessage> messages,
+    Map<ToolCall, ToolError> rejected, {
+    required bool readHistory,
+  }) async {
+    final turnId = user.id;
+    final actions = await _chat.actionsForTurn(turnId);
+    final cards = hasOperationCard(actions);
+    final text = cleanAssistantText(raw);
+    if (await _rejectionText(turnId, rejected) case final failure?) {
+      await _chat.addAssistant(turnId, failure);
+      return;
+    }
+    final useful = withoutOutcomeClaims(
+      text,
+      request: user.text,
+      readHistory: readHistory,
+    );
+    if (cards || (useful.isNotEmpty && !requiresReceipt(user.text, useful))) {
+      if (useful.isNotEmpty) {
+        // Persist the read interpretation only after filtering the reply.
+        // Null keeps the legacy path. True is the old unsupported-change notice.
+        await _chat.addAssistant(
+          turnId,
+          useful,
+          noChangesNotice: readHistory ? false : null,
+        );
+      }
+      return;
+    }
+    // Isolated from the tool loop. A provider may return unsolicited tool
+    // calls even with an empty schema list. Never dispatch them or retry.
+    var safe = unverifiedChange;
+    try {
+      final response = await _llm.complete(
+        messages: [
+          ...messages,
+          if (text.isNotEmpty) AssistantMessage(text, const []),
+          const SystemMessage(_completionCheck),
+        ],
+        tools: const [],
+      );
+      final rewrite = cleanAssistantText(response.text ?? '');
+      if (response.toolCalls.isEmpty &&
+          rewrite.endsWith('?') &&
+          !rewrite.contains(RegExp(r'[.!?]\s')) &&
+          !hasOutcomeClaim(rewrite)) {
+        safe = rewrite;
+      }
+    } on Exception {
+      // The optional rewrite cannot justify retrying the financial request.
+    }
+    await _chat.addAssistant(turnId, safe);
   }
 
   Future<List<LlmMessage>> _requestMessages(
@@ -203,101 +369,104 @@ class AgentLoop {
     AgentContext context, {
     required bool retrying,
   }) async {
-    final messages = <LlmMessage>[SystemMessage(systemPrompt(context))];
     final history = await _chat.historyBefore(user.id, 8);
-    final turnsWithReplies = {
-      for (final message in history)
-        if (message.role == 'assistant') message.turnId,
+    final dialogue = <LlmMessage>[];
+    final questions = {
+      for (final m in history)
+        if (m.role == 'user') m.id: m.text,
     };
-    final describedTurns = <int>{};
+    final turns = <int, List<ChatAction>>{};
+    final records = <Map<String, Object?>>[];
     for (final message in history) {
       final isUser = message.role == 'user';
       final turnId = isUser ? message.id : message.turnId!;
+      if (!turns.containsKey(turnId)) {
+        final actions = await _chat.actionsForTurn(turnId);
+        turns[turnId] = actions;
+        for (final action in distinctReceipts(actions)) {
+          if (action.kind == 'answer' || action.kind == 'error') continue;
+          records.add({
+            'message_index': dialogue.length,
+            ...await _contextRecord(action),
+          });
+        }
+      }
       if (isUser) {
-        messages.add(UserMessage(message.text));
-        if (turnsWithReplies.contains(turnId)) continue;
-      }
-      final actionLines = describedTurns.add(turnId)
-          ? _historyActionLines(await _chat.actionsForTurn(turnId))
-          : const <String>[];
-      if (!isUser || actionLines.isNotEmpty) {
-        messages.add(
-          AssistantMessage(
-            [if (!isUser) message.text, ...actionLines].join('\n'),
-            const [],
-          ),
+        dialogue.add(UserMessage(message.text));
+      } else {
+        final text = visibleReply(
+          message,
+          turns[turnId]!,
+          request: questions[turnId] ?? '',
         );
+        if (text.isNotEmpty) dialogue.add(AssistantMessage(text, const []));
       }
     }
-    if (retrying) {
-      final actionLines = _savedLines(await _chat.actionsForTurn(user.id));
-      if (actionLines.isNotEmpty) {
-        messages.add(
-          SystemMessage(
-            'Already done in this turn, do not repeat: ${actionLines.join('\n')}',
-          ),
-        );
-      }
-    }
-    messages.add(UserMessage(user.text));
-    return messages;
+    final retry = [
+      if (retrying)
+        for (final action in await _chat.actionsForTurn(user.id))
+          if (_completed.contains(action.status)) await _contextRecord(action),
+    ];
+    return [
+      SystemMessage(
+        [
+          systemPrompt(context),
+          if (records.isNotEmpty) jsonEncode({'recent_actions': records}),
+        ].join('\n'),
+      ),
+      ...dialogue,
+      if (retry.isNotEmpty) SystemMessage(jsonEncode({'retry_actions': retry})),
+      UserMessage(user.text),
+    ];
   }
 
-  List<String> _historyActionLines(List<ChatAction> actions) => [
-    for (final action in actions)
-      if (_accountOutcome(action) case final outcome?)
-        outcome
-      else if (_completed.contains(action.status))
-        _savedLine(action),
-  ];
-
-  String? _accountOutcome(ChatAction action) {
+  // Allowlist only the fields needed for follow-ups. Never forward full
+  // previews, comparison snapshots, provider summaries or transaction notes.
+  Future<Map<String, Object?>> _contextRecord(ChatAction action) async {
     final preview = _storedMap(action.argumentsJson);
-    final account = preview['account_name'];
-    final destination = preview['to_account_name'];
-    final result = _storedMap(action.resultJson);
-    if (account is! String) return null;
-    if (action.toolName == 'move_upcoming_account_links' &&
-        destination is String) {
-      return switch (action.status) {
-        'confirmed' =>
-          '[done: Moved Upcoming items from $account to $destination. This action did not delete $account.]',
-        'pending' =>
-          '[pending: Move Upcoming items from $account to $destination awaits confirmation.]',
-        _ =>
-          '[${action.status}: Move Upcoming items from $account to $destination.]',
-      };
-    }
-    if (action.toolName != 'delete_account') return null;
-    return switch (action.status) {
-      'confirmed' => '[done: Deleted $account and its entries.]',
-      'pending' =>
-        '[pending: Deletion of $account is awaiting confirmation. The account and its entries are intact.]',
-      'failed' when result['code'] == 'upcoming_reference' =>
-        "${result['message']} You can name an active account in the same currency to move the Upcoming items to.",
-      _ => '[${action.status}: Deletion of $account.]',
+    final id = action.transactionId;
+    final live = id == null || !_completed.contains(action.status)
+        ? null
+        : await _chat.entry(id);
+    return {
+      'operation': action.toolName,
+      'status': action.status,
+      'transaction_id': ?id,
+      if (id != null && _completed.contains(action.status))
+        'exists': live != null,
+      if (live != null) ...{
+        'account_id': live.accountId,
+        'category_id': ?live.categoryId,
+        'to_account_id': ?live.toAccountId,
+        'amount_minor': live.amountMinor,
+        'currency': live.currency,
+      } else
+        for (final key in [
+          'account_id',
+          'to_account_id',
+          'category_id',
+          'occurrence_id',
+          'schedule_id',
+          'entry_id',
+          'account_name',
+          'to_account_name',
+          'category_name',
+          'month',
+          'scope',
+        ])
+          if (preview[key] is int || preview[key] is String) key: preview[key],
+      if (action.status == 'failed' &&
+          _storedMap(action.resultJson)['code'] == 'upcoming_reference')
+        'blocked_by_upcoming': true,
     };
   }
-
-  List<String> _savedLines(List<ChatAction> actions) => [
-    for (final action in actions)
-      if (_completed.contains(action.status)) _savedLine(action),
-  ];
-
-  String _savedLine(ChatAction action) =>
-      '[done: ${_savedSummary(action)}'
-      '${action.transactionId == null ? '' : '; internal entry id ${action.transactionId}'}]';
-
-  String _savedSummary(ChatAction action) =>
-      (_storedMap(action.argumentsJson)['summary'] as String?) ??
-      action.toolName ??
-      'Completed action';
 
   Future<ToolResult> _runTool(
     ChatMessage user,
     ToolCall call, {
     EntryReplay? replay,
     bool destinationPicked = false,
+    VoidCallback? onRecorded,
   }) async {
     final tool = _tools.byName(call.name);
     if (tool == null) {
@@ -409,6 +578,7 @@ class AgentLoop {
       if (previous != null) return previous;
       if (decision == Decision.propose) {
         await _propose(user.id, tool.name, preview, threshold);
+        onRecorded?.call();
         return _pendingResult(preview);
       }
 
@@ -427,6 +597,7 @@ class AgentLoop {
           transactionId: _transactionId(result),
           resultJson: jsonEncode(result.toJson()),
         );
+        onRecorded?.call();
       }
       return result;
     });
@@ -531,20 +702,38 @@ class AgentLoop {
     'summary': preview['summary'],
   });
 
-  Future<int> _recordError(int turnId, String kind, {String? detail}) =>
-      _chat.addAction(
-        turnId: turnId,
-        kind: 'error',
-        status: 'failed',
-        resultJson: jsonEncode({'kind': kind, 'detail': ?detail}),
-      );
+  Future<int> _recordError(
+    int turnId,
+    String kind, {
+    String? detail,
+    String? rejected,
+  }) => _chat.addAction(
+    turnId: turnId,
+    kind: 'error',
+    status: 'failed',
+    resultJson: jsonEncode({
+      'kind': kind,
+      'detail': ?detail,
+      'rejected': ?rejected,
+    }),
+  );
 
-  Future<void> _recordToolFailure(int turnId) => _chat.transaction(() async {
-    await _chat.addAssistant(
+  Future<void> _recordToolFailure(
+    int turnId,
+    Map<ToolCall, ToolError> rejected,
+  ) => _chat.transaction(() async {
+    final mixed = hasOperationCard(await _chat.actionsForTurn(turnId));
+    if (!mixed) {
+      await _chat.addAssistant(
+        turnId,
+        "I couldn't do that. You can add it manually.",
+      );
+    }
+    await _recordError(
       turnId,
-      "I couldn't do that. You can add it manually.",
+      'tool_failed',
+      rejected: mixed ? await _rejectionText(turnId, rejected) : null,
     );
-    await _recordError(turnId, 'tool_failed');
   });
 
   Future<ToolError?> proposeAccountFollowup(

@@ -61,7 +61,7 @@ void main() {
   final send = find.byWidgetPredicate(
     (w) => w is IconButton && w.tooltip == 'Send',
   );
-  const reply = LlmResponse(text: 'All set.', toolCalls: []);
+  const reply = LlmResponse(text: 'Lunch details.', toolCalls: []);
 
   setUp(() async {
     fixture = ShellFixture();
@@ -124,6 +124,143 @@ void main() {
       fixture.db.select(fixture.db.transactions).get();
   Future<ChatTurn> latest() async =>
       (await chat.watchTurns(limit: 1).first).single;
+
+  for (final (label, question, answer, minor) in [
+    (
+      'rent',
+      'Can you tell me how much rent I paid?',
+      'The rent you paid was ¥800.',
+      80000,
+    ),
+    (
+      'salary',
+      'Could you check my salary?',
+      'Your employer paid you ¥5,000.',
+      500000,
+    ),
+    (
+      'transfer',
+      'Tell me about my last transfer.',
+      'The amount you transferred was ¥200.',
+      20000,
+    ),
+    (
+      'food',
+      'Can you check my food spending?',
+      'Food expenses recorded totaled ¥350.',
+      35000,
+    ),
+  ]) {
+    for (final mixed in [false, true]) {
+      testWidgets(
+        'response safety financial read survives reopening $label mixed=$mixed',
+        (t) async {
+          final db = fixture.db;
+          final categories = await db.select(db.categories).get();
+          final transfer = label == 'transfer';
+          final spending = label == 'food';
+          final category = switch (label) {
+            'salary' => categories.firstWhere((c) => c.kind == 'income'),
+            'rent' => categories.firstWhere((c) => c.name == 'Rent'),
+            'food' => food,
+            _ => null,
+          };
+          final stamp = fixture.now.millisecondsSinceEpoch ~/ 1000;
+          await db.customStatement(
+            "INSERT INTO transactions(kind,account_id,category_id,amount_minor,currency,to_account_id,to_amount_minor,to_currency,note,occurred_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            [
+              category?.kind ?? 'transfer',
+              wechat.id,
+              category?.id,
+              minor,
+              'CNY',
+              transfer ? 2 : null,
+              transfer ? minor : null,
+              transfer ? 'CNY' : null,
+              label == 'salary' ? 'Employer salary' : label,
+              stamp,
+              stamp,
+            ],
+          );
+          final before = await entries();
+          final client = FakeLlmClient([
+            () => spending
+                ? tool('get_spending', {
+                    'period': '2026-11',
+                    'category_id': food.id,
+                  })
+                : tool(
+                    'get_entries',
+                    transfer ? {'kind': 'transfer'} : {'note_contains': label},
+                  ),
+            () => LlmResponse(
+              text: mixed
+                  ? '$answer\nInternal entry IDs: 42, 43\nYour payment went through.'
+                  : answer,
+              toolCalls: [],
+            ),
+          ]);
+          await t.pumpWidget(fixture.build(llmClient: client));
+          await t.pumpAndSettle();
+          await submit(t, question);
+          await t.pumpAndSettle();
+          final read = client.requests.last.messages
+              .whereType<ToolMessage>()
+              .single;
+          final data = jsonDecode(read.jsonContent);
+          final money = spending
+              ? data['total']
+              : data['entries'].single['amount'];
+          expect(money['minor'], minor);
+          expect(money['currency'], 'CNY');
+          final turn = await latest();
+          expect(turn.replies.single.text, answer);
+          expect(turn.actions, isEmpty);
+          String? copied;
+          final messenger = t.binding.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(SystemChannels.platform, (
+            call,
+          ) async {
+            if (call.method == 'Clipboard.setData') {
+              copied = (call.arguments as Map)['text'] as String;
+            }
+            return null;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              SystemChannels.platform,
+              null,
+            ),
+          );
+          final followUp = FakeLlmClient([() => reply]);
+          for (final reopen in [false, true]) {
+            if (reopen) {
+              await t.pumpWidget(const SizedBox.shrink());
+              await t.pumpAndSettle();
+              await t.pumpWidget(fixture.build(llmClient: followUp));
+              await t.pumpAndSettle();
+            }
+            expect(find.text(answer), findsOneWidget);
+            expect(find.textContaining('verify a change'), findsNothing);
+            copied = null;
+            await t.tap(find.byTooltip('Copy').last);
+            await t.pumpAndSettle();
+            expect(copied, answer);
+          }
+          await submit(t, 'More details please');
+          await t.pumpAndSettle();
+          expect(
+            followUp.requests.single.messages
+                .whereType<AssistantMessage>()
+                .single
+                .text,
+            answer,
+          );
+          expect(await entries(), before);
+        },
+      );
+    }
+  }
 
   for (final transfer in [false, true]) {
     testWidgets(
@@ -1728,14 +1865,14 @@ void main() {
     await open(tester, [
       () => expense('28'),
       () => const LlmResponse(
-        text: '**Lunch** recorded.\n- One\n* Two\nUnmatched **',
+        text: '**Lunch** from WeChat.\n- One\n* Two\nUnmatched **',
         toolCalls: [],
       ),
     ]);
     await submit(tester);
     await tester.pumpAndSettle();
     final rich = find.byWidgetPredicate(
-      (w) => w is Text && w.textSpan?.toPlainText() == 'Lunch recorded.',
+      (w) => w is Text && w.textSpan?.toPlainText() == 'Lunch from WeChat.',
     );
     final span = tester.widget<Text>(rich).textSpan! as TextSpan;
     expect(
@@ -1752,7 +1889,197 @@ void main() {
     );
   });
 
-  testWidgets('shows the notice below unsupported completion text', (
+  testWidgets(
+    'response safety a pending card cannot expose provider metadata or claim success',
+    (t) async {
+      await open(t, [
+        () => tool('add_expense', {
+          ...expense('500').toolCalls.single.arguments,
+          'summary': 'I saved it. Internal ID 23',
+        }),
+        () => const LlmResponse(
+          text: 'I saved it. Internal ID 23',
+          toolCalls: [],
+        ),
+      ]);
+      await submit(t);
+      await t.pumpAndSettle();
+      expect(find.textContaining('Internal ID'), findsNothing);
+      expect(find.textContaining('I saved it'), findsNothing);
+      expect(find.text('Confirm'), findsOneWidget);
+      expect(await entries(), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'response safety an explicit retry retires the interrupted failure after a real save',
+    (t) async {
+      final first = expense('28').toolCalls.single;
+      await open(t, [
+        () => LlmResponse(
+          text: null,
+          toolCalls: [
+            first,
+            ToolCall(
+              id: 'bad',
+              name: first.name,
+              arguments: {...first.arguments, 'amount': 'bad'},
+              rawArguments: '{}',
+            ),
+          ],
+        ),
+        () => throw const LlmException(LlmErrorKind.network, 'Offline'),
+        () => expense('15'),
+        () => const LlmResponse(text: 'Both saved.', toolCalls: []),
+      ]);
+      await submit(t, 'Lunch 28 and taxi 15');
+      await t.pumpAndSettle();
+      expect(find.textContaining('Check the amount'), findsOneWidget);
+      expect(await entries(), hasLength(1));
+      await t.ensureVisible(find.text('Try again'));
+      await t.tap(find.text('Try again'));
+      await t.pumpAndSettle();
+      expect(await entries(), hasLength(2));
+      expect(find.textContaining('Check the amount'), findsNothing);
+      expect(find.text('Saved'), findsNWidgets(2));
+    },
+  );
+
+  testWidgets(
+    'response safety historical unsupported success without notice and duplicate receipt references',
+    (t) async {
+      await open(t, [
+        () => expense('28'),
+        () => const LlmResponse(text: 'I saved it.', toolCalls: []),
+      ]);
+      await submit(t);
+      await t.pumpAndSettle();
+      final turn = await latest();
+      final action = turn.actions.single;
+      await chat.addAction(
+        turnId: turn.user.id,
+        kind: 'saved',
+        status: 'saved',
+        toolName: action.toolName,
+        transactionId: action.transactionId,
+        argumentsJson: action.argumentsJson,
+        resultJson: action.resultJson,
+      );
+      await chat.addAssistant(turn.user.id, 'Both purchases were saved.');
+      await t.pumpAndSettle();
+      expect(find.text('Both purchases were saved.'), findsNothing);
+      expect(find.text('Undo'), findsOneWidget);
+      expect(await entries(), hasLength(1));
+      final other = await chat.addUser('Add rent');
+      await chat.addAssistant(other, 'I saved the rent.');
+      await t.pumpAndSettle();
+      expect(find.text('I saved the rent.'), findsNothing);
+      expect(await entries(), hasLength(1));
+    },
+  );
+
+  for (final answer in [
+    'The rent you paid last month was ¥800.',
+    'Your employer paid you ¥5,000 in November.',
+    'The amount you transferred yesterday was ¥200.',
+    'Food expenses recorded last week totaled ¥350.',
+    'The last payment you received was on 10 December.',
+    'Order #43 cost ¥28 on 10 December.',
+  ]) {
+    testWidgets('response safety review reopen and copy $answer', (t) async {
+      final id = await chat.addUser('Show my history');
+      await chat.addAssistant(id, 'old');
+      final annotated = answer.replaceFirst(
+        ' ',
+        ' (Internal entry IDs: 42, 43) ',
+      );
+      final raw =
+          '$annotated\nAccount IDs: 3, 4\nInternal transaction IDs: 42 and 43';
+      await fixture.db.customStatement(
+        "UPDATE chat_messages SET text = ? WHERE role = 'assistant'",
+        [raw],
+      );
+      String? copied;
+      final messenger = t.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      for (var i = 0; i < 2; i++) {
+        await open(t, []);
+        expect(find.text(answer), findsOneWidget);
+        await t.tap(find.byTooltip('Copy').last);
+        await t.pumpAndSettle();
+        expect(copied, answer);
+        copied = null;
+        expect((await latest()).replies.single.text, raw);
+        expect(await entries(), isEmpty);
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.pumpAndSettle();
+      }
+    });
+  }
+
+  testWidgets(
+    'response safety historical display and copy match on reopening',
+    (t) async {
+      const marker =
+          '[done: Coffee from WeChat, under Food; internal entry id 42]';
+      const safe = 'Invoice 42, order #38, ¥15.00.';
+      final id = await chat.addUser('Order 38');
+      await chat.addAssistant(id, 'old');
+      const raw = '$safe\n$marker\n$marker';
+      await fixture.db.customStatement(
+        "UPDATE chat_messages SET text = ? WHERE role = 'assistant'",
+        [raw],
+      );
+      String? copied;
+      final messenger = t.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      for (var i = 0; i < 2; i++) {
+        await open(t, []);
+        expect(find.text(safe), findsOneWidget);
+        expect(find.textContaining('internal entry'), findsNothing);
+        await t.tap(find.byTooltip('Copy').last);
+        await t.pumpAndSettle();
+        expect(copied, safe);
+        expect((await latest()).replies.single.text, raw);
+        expect(await entries(), isEmpty);
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.pumpAndSettle();
+      }
+    },
+  );
+
+  testWidgets(
+    'response safety old contradictory notice cannot show a success',
+    (t) async {
+      final id = await chat.addUser('Burger');
+      await chat.addAssistant(
+        id,
+        'I saved the expense.',
+        noChangesNotice: true,
+      );
+      await open(t, []);
+      expect(find.text('I saved the expense.'), findsNothing);
+      expect(find.textContaining('couldn’t verify'), findsOneWidget);
+    },
+  );
+
+  testWidgets('response safety replaces unsupported completion text', (
     tester,
   ) async {
     const claimed = LlmResponse(text: 'Done.', toolCalls: []);
@@ -1760,10 +2087,9 @@ void main() {
     await submit(tester);
     await tester.pumpAndSettle();
     final notice = find.text('No changes were made in this message.');
-    expect(
-      tester.getTopLeft(notice).dy,
-      greaterThan(tester.getTopLeft(find.text('Done.')).dy),
-    );
+    expect(notice, findsNothing);
+    expect(find.text('Done.'), findsNothing);
+    expect(find.textContaining('couldn’t verify'), findsOneWidget);
   });
 
   testWidgets('provider details are collapsed and can be opened', (
@@ -1898,7 +2224,7 @@ void main() {
     expect(find.text('Try again'), findsNothing);
     expect(find.text('Add manually'), findsNothing);
     expect(find.text('Lunch please'), findsOneWidget);
-    expect(find.text('All set.'), findsOneWidget);
+    expect(find.text('Lunch details.'), findsOneWidget);
   });
 
   testWidgets('a proposal shows the preview name for an assumed account', (
@@ -2618,7 +2944,7 @@ void main() {
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(find.text('Lunch please'), findsNothing);
-    expect(find.text('All set.'), findsOneWidget);
+    expect(find.text('Lunch details.'), findsOneWidget);
     expect(find.text('Saved'), findsOneWidget);
     expect(await entries(), before);
     expect(

@@ -217,6 +217,14 @@ Provider handling
 Extensibility
 - Tools are registered per module. Todos and plans later add their own tables and tools without changing the agent loop.
 
+### Private Chat history and truthful replies
+
+Chat keeps the last eight messages as dialogue with user text intact. Supply follow-up references separately as compact JSON data. Use recorded action state and current transaction values where available. Treat names as untrusted data, escape them and omit stored notes, raw previews and comparison snapshots from action context. The selected provider still receives the user’s messages and the identifiers needed to use tools.
+
+Clean generated assistant text before saving. For existing replies use the same read-time presentation for display, copy and future dialogue. Preserve stored originals, ordinary financial reports, invoice and order references. Hide internal records and empty bubbles. Cards show verified outcomes and retain their existing actions. Repeated receipts for the same creation count once. Different transaction IDs remain distinct. Show unresolved failures separately from successful or pending cards. Keep Check status for uncertain outcomes.
+
+If the assistant claims completion without supporting actions, allow one wording correction with no tools. Reject unsolicited tool calls. Accept a safe clarification question or use “I couldn’t verify a change. Check your entries before trying again.” Only an explicit Retry re-enters the financial loop with its replay protections.
+
 ### Confirming financial changes in Chat
 
 - Commit the financial change and the Chat action outcome together. Confirm all processes only the pending entry cards captured at the tap, in independent transactions. Report partial results and stop when the next result cannot be verified. Check status only reads stored state. Keep feedback available even when Chat cannot save an error.

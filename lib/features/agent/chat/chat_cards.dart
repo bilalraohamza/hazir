@@ -20,6 +20,7 @@ import '../../entry/entry_form_screen.dart';
 import '../llm/llm_client.dart';
 import '../llm/llm_errors.dart';
 import 'chat_repository.dart';
+import 'assistant_text_cleanup.dart';
 
 String _missingRates(int accounts, int bills) {
   final excluded = [
@@ -270,7 +271,10 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
       'confirmed' => 'Confirmed',
       _ => 'Saved',
     };
-    final summary = preview['summary'] as String? ?? 'Entry';
+    final safeSummary = publicAssistantText(
+      preview['summary'] as String? ?? '',
+    );
+    final summary = safeSummary.isEmpty ? entity : safeSummary;
     final title = pending
         ? switch (action.toolName) {
             'mark_upcoming_paid' when preview['actual_amount'] is Map =>
@@ -528,7 +532,9 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
         check: confirmed,
       ),
       body: [
-        Text(preview['summary'] as String? ?? 'Move Upcoming'),
+        Text(
+          publicAssistantText(preview['summary'] as String? ?? 'Move Upcoming'),
+        ),
         if (pending) ...[
           const Text('Active schedules'),
           ..._moveRows(preview['schedules'], colors, schedule: true),
@@ -836,8 +842,8 @@ class _ChatErrorCardState extends ConsumerState<_ChatErrorCard> {
       LlmErrorKind.unauthorized,
       LlmErrorKind.quotaExceeded,
     }.contains(kind);
-    final detail = result['detail'] as String?;
-    final hasDetail = detail != null && detail.isNotEmpty;
+    final detail = publicAssistantText(result['detail'] as String? ?? '');
+    final hasDetail = detail.isNotEmpty;
     final meta = switch (kind) {
       LlmErrorKind.network ||
       LlmErrorKind.timeout => 'Check your internet. Your message is kept.',
@@ -852,7 +858,7 @@ class _ChatErrorCardState extends ConsumerState<_ChatErrorCard> {
       status: _status(
         colors,
         widget.action.createdAt,
-        'Not sent',
+        toolFailed ? 'Action failed' : 'Reply interrupted',
         dot: colors.warning,
       ),
       body: [
@@ -865,6 +871,8 @@ class _ChatErrorCardState extends ConsumerState<_ChatErrorCard> {
               : llmErrorText(kind),
           meta: meta,
         ),
+        if (result['rejected'] case final String rejected)
+          _muted(publicAssistantText(rejected), colors),
         if (hasDetail && _showDetails)
           DecoratedBox(
             decoration: BoxDecoration(

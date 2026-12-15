@@ -15,6 +15,7 @@ import '../../../ui/theme/app_colors.dart';
 import '../../../ui/widgets/deletion_feedback.dart';
 import '../../../ui/widgets/page_header.dart';
 import 'assistant_text.dart';
+import 'assistant_response.dart';
 import 'chat_cards.dart';
 import 'chat_repository.dart';
 import 'chat_scroll_controller.dart';
@@ -45,10 +46,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _copied = false;
   Timer? _copiedTimer;
 
-  Future<void> _copy(ChatMessage message) async {
-    await Clipboard.setData(
-      ClipboardData(text: AssistantText.plainText(message.text)),
-    );
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: AssistantText.plainText(text)));
     if (!mounted) return;
     _copiedTimer?.cancel();
     setState(() => _copied = true);
@@ -371,7 +370,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (turn.user.deletedAt == null)
             _message(turn.user, colors, newest: newest, busy: busy),
           ..._replies(turn, colors, newest: newest, busy: busy),
-          for (final action in turn.actions)
+          for (final action in distinctReceipts(turn.actions))
             if (action.kind != 'error' || action.status != 'cancelled')
               Padding(
                 key: ValueKey(action.id),
@@ -444,12 +443,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required bool newest,
     required bool busy,
   }) sync* {
-    final showStatusOnCards = turn.actions.any(isEntryProposal);
     for (final reply in turn.replies) {
-      final text = showStatusOnCards
-          ? AssistantText.withoutConfirmationStatus(reply.text)
-          : reply.text;
-      if (text.isEmpty && reply.noChangesNotice != true) continue;
+      final text = visibleReply(reply, turn.actions, request: turn.user.text);
+      if (text.isEmpty) continue;
       yield Padding(
         padding: const EdgeInsets.only(top: 14),
         child: _message(
@@ -527,14 +523,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 : () => setState(() => _revealedMessage = message.id),
             child: content,
           ),
-          if (message.noChangesNotice == true)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                'No changes were made in this message.',
-                style: TextStyle(color: colors.muted, fontSize: 12),
-              ),
-            ),
           if (newest || revealed)
             Align(
               alignment: alignment,
@@ -545,7 +533,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     'Copy',
                     PhosphorIconsRegular.copy,
                     colors,
-                    () => _copy(message),
+                    () => _copy(displayText ?? message.text),
                   ),
                   _messageButton(
                     'Delete message',
