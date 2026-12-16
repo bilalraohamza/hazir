@@ -248,6 +248,31 @@ class EntryReplay {
     final key = _purchase(preview);
     if (key == null) return entryClarification;
     final isExpense = edit == null && key.$1 == 'expense';
+    if (edit == null && (isExpense || key.$1 == 'income')) {
+      if (_request.ambiguousAccount) {
+        return const ToolError(
+          'clarify_entry',
+          'Which account should I use? Please give its full name.',
+        );
+      }
+      if (key.$1 == 'income' &&
+          _request.hasNumberedAccount &&
+          !_request.matchesNumberedIncome(key.$5, preview)) {
+        return const ToolError(
+          'clarify_entry',
+          'Which account and income amount should I use?',
+        );
+      }
+    }
+    if (edit == null &&
+        (isExpense || key.$1 == 'income') &&
+        (_request.conflictingCurrency ||
+            (key.$1 == 'income' && _request.conflictsWithIncome(key.$5)))) {
+      return const ToolError(
+        'clarify_entry',
+        'Which currency should I use, CNY, PKR or USD?',
+      );
+    }
     if (isExpense && _request.ambiguous) return _countQuestion;
     if (edit == null && _request.informational) return excludedPurchase;
     if (_positions.isNotEmpty && !isExpense) return entryClarification;
@@ -272,6 +297,7 @@ class EntryReplay {
     if (isExpense &&
         claims.isEmpty &&
         (_request.hasReferences ||
+            _request.hasNumberedAccount ||
             (_request.explicitTotal && _request.claims.isNotEmpty))) {
       return entryClarification;
     }

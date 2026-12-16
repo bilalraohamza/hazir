@@ -277,6 +277,14 @@ class ChatRepository {
     _db.chatActions,
   )..where((row) => row.id.equals(id))).getSingleOrNull();
 
+  Future<List<ChatAction>> pendingAccountCreations() =>
+      (_db.select(_db.chatActions)..where(
+            (a) =>
+                a.toolName.equals('create_account') &
+                a.status.equals('pending'),
+          ))
+          .get();
+
   Future<List<ChatAction>> actionsForTurn(int turnId) =>
       (_db.select(_db.chatActions)
             ..where((row) => row.turnId.equals(turnId))

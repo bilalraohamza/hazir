@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart';
 import 'package:budget_app/features/agent/tools/account_tools.dart';
+import 'package:budget_app/features/agent/tools/tool_spec.dart' show ToolOk;
 import 'package:budget_app/features/agent/tools/upcoming_tools.dart';
 import 'package:budget_app/features/budgets/budget_limit_service.dart';
 import 'package:budget_app/features/budgets/budget_save_service.dart';
@@ -1382,6 +1383,908 @@ void main() {
       expect(await entries(), isEmpty);
       await loop.confirm(t.actions.first.id);
       expect(await entries(), hasLength(1));
+    });
+  });
+
+  group('P02', () {
+    setUp(() => registerAccountTools(tools, db));
+    const plain =
+        'Create an account called Test Savings with an opening balance of ¥1,500.';
+    const copied = '- “$plain”';
+    const refusal =
+        "I can't create an account with an opening balance in CNY, since Hazir only supports CNY, PKR and USD accounts. Should I create Test Savings as a CNY account with an opening balance of 1,500 CNY?";
+    ToolCall create([
+      String code = 'CNY',
+      Object? opening = '1500',
+      String name = 'Test Savings',
+    ]) => toolCall('create_account', {
+      'name': name,
+      'currency': code,
+      'opening_amount': ?opening,
+      'summary': 'Provider guess',
+    });
+    Future<List<ChatAction>> proposals() async =>
+        (await db.select(db.chatActions).get())
+            .where((a) => a.status == 'pending')
+            .toList();
+    Future<void> check(String name, String code, int minor) async {
+      final pending = await proposals();
+      expect(pending, hasLength(1));
+      expect(pending.single.toolName, 'create_account');
+      final data = jsonDecode(pending.single.argumentsJson!);
+      expect(data['account_name'], name);
+      expect(data['currency'], code);
+      expect(data['opening_amount']['minor'], minor);
+      expect(data['opening_amount']['currency'], code);
+      expect((await db.select(db.accounts).get()), hasLength(9));
+      expect(await entries(), isEmpty);
+    }
+
+    for (final text in [
+      plain,
+      copied,
+      '"$plain"',
+      '“$plain”',
+      '• $plain',
+      '1. $plain',
+      '2) $plain',
+      '**$plain**',
+      '  Create   an account called Test Savings\nwith an opening balance of ¥1,500.  ',
+    ]) {
+      test('phone and formatting $text', () async {
+        final loop = loopWith([() => reply(refusal)]);
+        await loop.send(text);
+        expect((await latest()).user.text, text);
+        await check('Test Savings', 'CNY', 150000);
+        expect((await latest()).replies, isEmpty);
+        final id = (await proposals()).single.id;
+        await Future.wait([loop.confirm(id), loop.confirm(id)]);
+        await loop.confirm(id);
+        final accounts = await db.select(db.accounts).get();
+        expect(accounts, hasLength(10));
+        expect(accounts.last.openingMinor, 150000);
+        expect(accounts.last.currency, 'CNY');
+        expect(await entries(), isEmpty);
+      });
+    }
+    for (final (text, name, code, value) in [
+      ('Create Test Savings with ¥1,500', 'Test Savings', 'CNY', 150000),
+      ('Create Test Savings with 1500 RMB', 'Test Savings', 'CNY', 150000),
+      ('Create Test Savings with 1,500 yuan', 'Test Savings', 'CNY', 150000),
+      ('Create Test Savings with ￥1,500.50', 'Test Savings', 'CNY', 150050),
+      ('Create Test Savings with 25,000 PKR', 'Test Savings', 'PKR', 2500000),
+      (r'Create Test Savings with $100', 'Test Savings', 'USD', 10000),
+      (
+        'Create an account called “USD Savings” in CNY with ¥1,500.',
+        'USD Savings',
+        'CNY',
+        150000,
+      ),
+      (r'Create “Travel 2027” in USD with $100.', 'Travel 2027', 'USD', 10000),
+      (
+        'Create “Bank Card 1234” in PKR with no opening balance.',
+        'Bank Card 1234',
+        'PKR',
+        0,
+      ),
+      (
+        'Create an account called “RMB Cash” with 500 CNY.',
+        'RMB Cash',
+        'CNY',
+        50000,
+      ),
+      ('Create Test Savings in PKR', 'Test Savings', 'PKR', 0),
+      ('Create Test Savings with -15.50 yuan', 'Test Savings', 'CNY', -1550),
+      (
+        'Test Savings naam ka account banao jis mein 1500 RMB opening balance ho.',
+        'Test Savings',
+        'CNY',
+        150000,
+      ),
+      ('Create Test Savings with Rs.25000', 'Test Savings', 'PKR', 2500000),
+      ('Create Test Savings with 1500元', 'Test Savings', 'CNY', 150000),
+      (r'Create Test Savings with US$100', 'Test Savings', 'USD', 10000),
+    ]) {
+      test('independent evidence $text', () async {
+        await loopWith([() => reply('RMB and CNY are different currencies.')])
+            .send(text);
+        await check(name, code, value);
+      });
+    }
+    for (final (text, detail) in [
+      ('Create Test Savings in USD with ¥1,500', 'currency'),
+      ('Create Test Savings with 100 EUR', 'USD'),
+      ('Create Test Savings with 100 Canadian dollars', 'USD'),
+      ('Create Test Savings with Japanese yen ¥1500', 'USD'),
+      ('Create Test Savings with 100 Indian rupees', 'USD'),
+      ('Create Test Savings with ¥1,50', 'amount'),
+      ('Create Test Savings with ¥1.234', 'amount'),
+      ('Create Test Savings in CNY with opening balance order #1234', 'amount'),
+      ('Create Test Savings with 2026-12-16 CNY', 'amount'),
+      ('Create Test Savings with 1500 CNY or 1200 CNY', 'amount'),
+      ('25,000 Pakistani rupees ka account bana do.', 'name'),
+    ]) {
+      test('clarify $text', () async {
+        await loopWith([
+          () => calls([create()]),
+          reply,
+        ]).send(text);
+        expect(await proposals(), isEmpty);
+        expect(
+          (await latest()).replies.single.text.toLowerCase(),
+          contains(detail.toLowerCase()),
+        );
+      });
+    }
+    for (final text in [
+      'Translate “$plain”',
+      'What does "$plain" mean?',
+      'If I created Test Savings with ¥1,500, what would happen?',
+      'Do not create Test Savings with ¥1,500',
+      'Here is an example: $plain',
+      'Test Savings account mat banana.',
+      'Can you explain how to create a CNY account?',
+    ]) {
+      test('no authority $text', () async {
+        await loopWith([
+          () => calls([create()]),
+          reply,
+        ]).send(text);
+        expect(await proposals(), isEmpty);
+        expect(await entries(), isEmpty);
+      });
+    }
+    for (final (start, answer, code, minor) in [
+      ('Create Test Savings with 1,500.', 'RMB', 'CNY', 150000),
+      ('Create a CNY account with ¥1,500.', 'Test Savings', 'CNY', 150000),
+      (
+        'Create Test Savings in CNY with an opening balance.',
+        '1,500',
+        'CNY',
+        150000,
+      ),
+      ('Create Test Savings with no opening balance.', 'PKR', 'PKR', 0),
+      ('Test Savings naam ka account banao.', '1500 RMB', 'CNY', 150000),
+    ]) {
+      test('follow-up $start', () async {
+        await loopWith([
+          () => calls([create('USD')]),
+          reply,
+        ]).send(start);
+        expect(await proposals(), isEmpty);
+        expect((await latest()).replies.single.text, contains('?'));
+        chat = ChatRepository(db, clock: () => now);
+        await loopWith([() => reply(refusal)]).send(answer);
+        await check('Test Savings', code, minor);
+      });
+    }
+    for (final answer in [
+      'cancel',
+      'what about lunch?',
+      'USD or RMB',
+      '2000 PKR',
+      'not USD',
+    ]) {
+      test('reject unrelated reply $answer', () async {
+        await loopWith([() => reply('Which currency?')])
+            .send('Create Test Savings with 1,500');
+        await loopWith([
+          () => calls([create()]),
+          reply,
+        ]).send(answer);
+        expect(await proposals(), isEmpty);
+      });
+    }
+    for (final mode in [
+      'wrong currency',
+      'wrong name',
+      'number',
+      'omitted',
+      'wrong amount',
+      'aliases',
+      'invalid',
+      'unrelated',
+      'contradiction',
+    ]) {
+      test('provider $mode', () async {
+        final list = switch (mode) {
+          'wrong currency' => [create('USD')],
+          'wrong name' => [create('CNY', '1500', 'Wrong')],
+          'number' => [create('CNY', 1500)],
+          'omitted' => [create('CNY', null)],
+          'wrong amount' => [create('CNY', '150')],
+          'aliases' => [create('RMB', '1,500'), create('CNY', '1500.00')],
+          'invalid' => [create('EUR'), create('EUR')],
+          'unrelated' => [expense(), create()],
+          _ => [create()],
+        };
+        await loopWith([
+          () => calls(list),
+          () => reply('The proposed balance is 99 USD.'),
+        ]).send(plain);
+        await check('Test Savings', 'CNY', 150000);
+        expect((await latest()).replies, isEmpty);
+      });
+    }
+    test('network retry, pending identity across messages, cancellation and new intent', () async {
+      await loopWith([
+        () => throw const LlmException(LlmErrorKind.network, 'offline'),
+      ]).send(copied);
+      expect(await proposals(), isEmpty);
+      final turn = await latest();
+      expect(turn.actions.single.kind, 'error');
+      await loopWith([
+        () => calls([create(), create('CNY', '1,500.00')]),
+        reply,
+      ]).retry(turn.user.id);
+      await check('Test Savings', 'CNY', 150000);
+      final original = (await proposals()).single.id;
+      chat = ChatRepository(db, clock: () => now);
+      for (final text in [
+        plain,
+        'Create Test Savings with 1500.00 RMB',
+        'Create Test Savings with 20 USD',
+      ]) {
+        await loopWith([
+          () => calls([create('USD', '20')]),
+          reply,
+        ]).send(text);
+        expect((await proposals()).single.id, original);
+        expect((await latest()).replies.single.text, contains('pending'));
+      }
+      await loopWith([]).cancel(original);
+      final loop = loopWith([() => reply(refusal)]);
+      await loop.send(plain);
+      await check('Test Savings', 'CNY', 150000);
+      final next = (await proposals()).single.id;
+      expect(next, isNot(original));
+      await loop.confirm(next);
+      await loopWith([() => reply(refusal)]).send(plain);
+      expect(await proposals(), isEmpty);
+      expect((await latest()).replies.single.text, contains('already'));
+    });
+    test('duplicate name appears before Confirm', () async {
+      final loop = loopWith([() => reply(refusal)]);
+      await loop.send(copied);
+      final id = (await proposals()).single.id;
+      await AccountService(db)
+          .createAccount(name: 'Test Savings', currency: 'USD');
+      await loop.confirm(id);
+      expect(await db.select(db.accounts).get(), hasLength(10));
+      expect((await chat.action(id))!.status, isNot('confirmed'));
+    });
+    for (final text in [
+      'WeChat coffee 15 EUR',
+      'WeChat coffee 15 USD',
+      'WeChat coffee 15 Canadian dollars',
+    ]) {
+      test('conflicting expense $text', () async {
+        await loopWith([
+          () => calls([expense(amount: '15')]),
+          reply,
+        ]).send(text);
+        expect(await entries(), isEmpty);
+        expect(await proposals(), isEmpty);
+      });
+    }
+    group('boundary', () {
+      for (final text in [
+        'Create a chart with ¥1,500',
+        'Create a report on my account with ¥1,500',
+        'Create Test Savings with an opening balance of reference 42 CNY',
+        'Create Test Savings with CNY 15 on 2026-12-16',
+        'Create Test Savings with a balance of 20 Australian dollars',
+        'Create Test Savings with ¥10 and record lunch ¥15',
+        'Create Test Savings in USD with no opening balance of 500',
+      ]) {
+        test('no inferred instruction $text', () async {
+          await loopWith([
+            () => calls([create()]),
+            reply,
+          ]).send(text);
+          expect(await proposals(), isEmpty);
+        });
+      }
+      for (final (start, answer) in [
+        ('Create Test Savings with 0', '1500 RMB'),
+        ('Create a USD account with 100', 'Good Morning'),
+        ('Create a CNY account with ¥1,500', 'Never Mind'),
+        ('Create a CNY account with ¥1,500', 'Lunch Yesterday'),
+        ('Create Test Savings with 100', 'Cancel'),
+      ]) {
+        test('follow-up conflict $answer', () async {
+          await loopWith([() => reply(refusal)]).send(start);
+          await loopWith([
+            () => calls([create()]),
+            reply,
+          ]).send(answer);
+          expect(await proposals(), isEmpty);
+        });
+      }
+      test('multiple adjacent clarifications confirm safely', () async {
+        for (final text in [
+          'Create an account with an opening balance',
+          'Test Savings',
+          'RMB',
+          '1,500',
+        ]) {
+          await loopWith([() => reply(refusal)]).send(text);
+        }
+        await check('Test Savings', 'CNY', 150000);
+        await loopWith([]).confirm((await proposals()).single.id);
+        expect((await db.select(db.accounts).get()).last.openingMinor, 150000);
+      });
+      test('old proposed amount conflicts with requested amount', () async {
+        final id = await chat.addUser(plain);
+        final validated = await tools.byName('create_account')!.validate!(
+          create('USD').arguments,
+        );
+        final action = await chat.addAction(
+          turnId: id,
+          kind: 'proposed',
+          status: 'pending',
+          toolName: 'create_account',
+          argumentsJson: jsonEncode((validated as ToolOk).data),
+        );
+        await loopWith([]).confirm(action);
+        expect((await chat.action(action))!.status, 'failed');
+        expect(await db.select(db.accounts).get(), hasLength(9));
+      });
+      test('new direct instruction supersedes unanswered question', () async {
+        await loopWith([() => reply(refusal)])
+            .send('Create Test Savings with 1,500');
+        await loopWith([() => reply(refusal)])
+            .send('Create Other Savings with 500 PKR');
+        await check('Other Savings', 'PKR', 50000);
+      });
+      test('markdown inside request', () async {
+        await loopWith([() => reply(refusal)])
+            .send('Create an account called **Test Savings** with **¥1,500**.');
+        await check('Test Savings', 'CNY', 150000);
+      });
+      test('implied account currency without provider or user code', () async {
+        await loopWith([
+          () => calls([
+            toolCall('add_expense', {
+              'account_id': wechat,
+              'category_id': food,
+              'amount': '15',
+            }),
+          ]),
+          reply,
+        ]).send('WeChat coffee 15');
+        expect((await entries()).single.currency, 'CNY');
+      });
+      for (final code in ['USD', 'EUR']) {
+        test('income conflict $code', () async {
+          final income = (await db.select(db.categories).get()).firstWhere(
+            (c) => c.kind == 'income',
+          );
+          await loopWith([
+            () => calls([
+              toolCall('add_income', {
+                'account_id': wechat,
+                'category_id': income.id,
+                'amount': '10',
+                'currency': 'CNY',
+              }),
+            ]),
+            reply,
+          ]).send('Record income 10 $code to WeChat');
+          expect(await proposals(), isEmpty);
+          expect(await entries(), isEmpty);
+        });
+      }
+    });
+    group('persistence', () {
+      test(
+        'reopen sqlite while waiting for currency then while pending',
+        () async {
+          final dir = await Directory.systemTemp.createTemp('hazir-p02-');
+          addTearDown(() => dir.delete(recursive: true));
+          final file = File('${dir.path}/ledger.sqlite');
+          Future<void> reopen() async {
+            db = AppDatabase(NativeDatabase(file));
+            await db.seedIfEmpty();
+            chat = ChatRepository(db, clock: () => now);
+            settings = AgentSettingsRepository(db, FakeAgentKeyStore());
+            context = AgentContextBuilder(db, settings, clock: () => now);
+            deletion = DeletionService(db);
+            tools = ToolRegistry();
+            registerAccountTools(tools, db);
+          }
+
+          await reopen();
+          try {
+            await loopWith([() => reply(refusal)])
+                .send('Create Test Savings with 1,500');
+          } finally {
+            await db.close();
+          }
+          await reopen();
+          late int id;
+          try {
+            await loopWith([() => reply(refusal)]).send('RMB');
+            await check('Test Savings', 'CNY', 150000);
+            id = (await proposals()).single.id;
+          } finally {
+            await db.close();
+          }
+          await reopen();
+          addTearDown(db.close);
+          final loop = loopWith([
+            () => calls([create('RMB', '1,500.00')]),
+          ]);
+          await loop.send(copied);
+          expect((await proposals()).single.id, id);
+          await loop.confirm(id);
+          expect(
+            (await db.select(db.accounts).get()).last.openingMinor,
+            150000,
+          );
+          expect(await entries(), isEmpty);
+        },
+      );
+      test('uncertain confirmation reconciles once', () async {
+        final fault = _FaultChat(db);
+        chat = fault;
+        final loop = loopWith([() => reply(refusal)]);
+        await loop.send(plain);
+        final id = (await proposals()).single.id;
+        fault.disconnectOnCommit = true;
+        await loop.confirm(id);
+        expect(loop.needsCheck, isTrue);
+        await loop.confirm(id);
+        fault.offline = false;
+        await loop.checkStatus();
+        expect((await chat.action(id))!.status, 'confirmed');
+        expect(await db.select(db.accounts).get(), hasLength(10));
+        expect(await entries(), isEmpty);
+      });
+      test(
+        'rollback leaves the same proposal eligible for explicit confirmation',
+        () async {
+          final fault = _FaultChat(db);
+          chat = fault;
+          final loop = loopWith([() => reply(refusal)]);
+          await loop.send(plain);
+          final id = (await proposals()).single.id;
+          fault.fail = true;
+          await loop.confirm(id);
+          await check('Test Savings', 'CNY', 150000);
+          fault.fail = false;
+          await loop.confirm(id);
+          expect(await db.select(db.accounts).get(), hasLength(10));
+        },
+      );
+      test('no proposal on wording correction', () async {
+        await loopWith([
+          () => reply('I created it.'),
+          () => calls([create()]),
+        ]).send('Record lunch 15');
+        expect(client.requests.last.tools, isEmpty);
+        expect(await proposals(), isEmpty);
+        expect(await entries(), isEmpty);
+      });
+      for (final text in [
+        'Translate “$plain”',
+        'Do not create an account called Test Savings with ¥1,500',
+        'Here is an example: $plain',
+      ]) {
+        test('unrelated incorrect write for $text', () async {
+          await loopWith([
+            () => calls([expense()]),
+            reply,
+          ]).send(text);
+          expect(await entries(), isEmpty);
+          expect(await proposals(), isEmpty);
+        });
+      }
+      for (final message in [
+        'Good Morning.',
+        'Lunch Yesterday!',
+        'Travel 2027 or Test Savings',
+      ]) {
+        test('ambiguous name $message', () async {
+          await loopWith([() => reply(refusal)])
+              .send('Create a CNY account with ¥1,500.');
+          await loopWith([() => reply(refusal)]).send(message);
+          expect(await proposals(), isEmpty);
+        });
+      }
+      test(
+        'cancelled follow-up cannot complete from an older question',
+        () async {
+          await loopWith([() => reply(refusal)])
+              .send('Create Test Savings with 1500');
+          await loopWith([() => reply('Okay.')]).send('Cancel');
+          await loopWith([
+            () => calls([create()]),
+          ]).send('RMB');
+          expect(await proposals(), isEmpty);
+        },
+      );
+    });
+    group('additional scope', () {
+      for (final alias in [
+        '1500rMb',
+        'Chinese   yuan 1500',
+        '1500块',
+        'Kuai 1,500',
+        'CNY ￥1,500',
+        '1500CNY',
+      ]) {
+        test('CNY expression $alias', () async {
+          await loopWith([() => reply(refusal)])
+              .send('Create Test Savings with $alias');
+          await check('Test Savings', 'CNY', 150000);
+        });
+      }
+      for (final input in [
+        'Create Test Savings with CAD 100',
+        'Create Test Savings with ₹1500',
+        'Create a savings report with 1500 CNY',
+        'Create a list of savings with 1500 CNY',
+        'Create Test Savings with ¥15 and ¥20',
+        'Create Test Savings with order #25 in USD',
+      ]) {
+        test('unverified $input', () async {
+          await loopWith([
+            () => calls([create()]),
+            reply,
+          ]).send(input);
+          expect(await proposals(), isEmpty);
+        });
+      }
+      test('negative sign on standalone reply is not a bullet', () async {
+        await loopWith([() => reply(refusal)])
+            .send('Create Test Savings in CNY with an opening balance.');
+        await loopWith([() => reply(refusal)]).send('- 1500');
+        expect(await proposals(), isEmpty);
+        expect((await latest()).replies.single.text, contains('sign'));
+      });
+      test('no account proposal from a failed provider response', () async {
+        await loopWith([
+          () => throw const LlmException(LlmErrorKind.badResponse, 'malformed'),
+        ]).send(plain);
+        expect(await proposals(), isEmpty);
+        expect((await latest()).actions.single.kind, 'error');
+      });
+    });
+    group('currency review', () {
+      const conflict = 'Create Test Savings in USD with ¥1,500.';
+      const euro = 'Create Test Savings with 100 EUR.';
+      const yen = 'Create Test Savings with Japanese yen ¥1,500.';
+      const choice = 'Create Test Savings with 1,500 RMB or USD.';
+      Future<void> say(String input) async {
+        await loopWith([
+          () => calls([create('USD', '999', 'Wrong')]),
+          reply,
+        ]).send(input);
+      }
+
+      for (final (start, answer, code, replacement, minor) in [
+        (conflict, 'CNY', 'CNY', null, 150000),
+        (conflict, 'USD', 'USD', '25.75', 2575),
+        (euro, 'USD', 'USD', '110 USD', 11000),
+        (yen, 'CNY', 'CNY', '80 RMB', 8000),
+        (choice, 'RMB', 'CNY', null, 150000),
+        (choice, 'USD', 'USD', '100', 10000),
+        (euro, '120 USD', 'USD', null, 12000),
+      ]) {
+        test('$start then $answer', () async {
+          await say(start);
+          expect(await proposals(), isEmpty);
+          expect((await latest()).replies.single.text, contains('?'));
+          await say(answer);
+          if (replacement != null) {
+            expect(await proposals(), isEmpty);
+            final question = (await latest()).replies.single.text;
+            expect(question, contains('amount'));
+            expect(question, contains(code));
+            await say(replacement);
+          }
+          await check('Test Savings', code, minor);
+          await loopWith([]).confirm((await proposals()).single.id);
+          final stored = (await db.select(db.accounts).get()).last;
+          expect(
+            (stored.name, stored.currency, stored.openingMinor),
+            ('Test Savings', code, minor),
+          );
+          expect(await entries(), isEmpty);
+        });
+      }
+      for (final invalid in [
+        'cancel',
+        'show my balance',
+        'CNY or USD',
+        '1500',
+        'Do not create it',
+        'EUR',
+      ]) {
+        test('unresolved $invalid', () async {
+          await say(conflict);
+          await say(invalid);
+          await say('CNY');
+          expect(await proposals(), isEmpty);
+        });
+      }
+      test('fresh instruction replaces old foreign request', () async {
+        await say(euro);
+        await say('Create Other Savings with 20 PKR');
+        await check('Other Savings', 'PKR', 2000);
+      });
+      test(
+        'foreign amount cannot be restored by an incidental currency',
+        () async {
+          await say(euro);
+          await say('USD');
+          await say('100 EUR');
+          expect(await proposals(), isEmpty);
+        },
+      );
+      test('reopen between each clarification and before confirm', () async {
+        final dir = await Directory.systemTemp.createTemp(
+          'hazir-p02-conflict-',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/ledger.sqlite');
+        for (final input in [yen, 'CNY', '77.25', 'confirm']) {
+          db = AppDatabase(NativeDatabase(file));
+          try {
+            await db.seedIfEmpty();
+            chat = ChatRepository(db, clock: () => now);
+            settings = AgentSettingsRepository(db, FakeAgentKeyStore());
+            context = AgentContextBuilder(db, settings, clock: () => now);
+            deletion = DeletionService(db);
+            tools = ToolRegistry();
+            registerAccountTools(tools, db);
+            if (input == 'confirm') {
+              await check('Test Savings', 'CNY', 7725);
+              await loopWith([]).confirm((await proposals()).single.id);
+              expect(
+                (await db.select(db.accounts).get()).last.openingMinor,
+                7725,
+              );
+            } else {
+              await say(input);
+              if (input != '77.25') expect(await proposals(), isEmpty);
+            }
+          } finally {
+            await db.close();
+          }
+        }
+      });
+    });
+    group('name review', () {
+      const bank = 'Bank Card 1234',
+          travel = 'Travel 2027',
+          savings = 'USD Savings',
+          cash = 'RMB Cash';
+      const codes = {bank: 'CNY', travel: 'USD', savings: 'CNY', cash: 'PKR'};
+      late Map<String, int> ids;
+      late int income;
+      setUp(() async {
+        ids = {};
+        for (final entry in codes.entries) {
+          ids[entry.key] = await AccountService(db)
+              .createAccount(name: entry.key, currency: entry.value);
+        }
+        income = (await db.select(db.categories).get())
+            .firstWhere((c) => c.kind == 'income')
+            .id;
+        await FxService(db, _Rates(), clock: () => now).refreshIfNeeded();
+        await db
+            .into(db.fxSnapshots)
+            .insert(
+              FxSnapshotsCompanion.insert(
+                day: '2026-11-28',
+                currency: 'USD',
+                perUsd: '1',
+                fetchedAt: now,
+              ),
+            );
+      });
+      ToolCall item(String name, String value, {bool earned = false}) =>
+          toolCall(earned ? 'add_income' : 'add_expense', {
+            'account_id': ids[name],
+            'amount': value,
+            'currency': codes[name],
+            'category_id': earned ? income : food,
+          });
+      Future<void> verify(
+        String name,
+        int amount,
+        int count, {
+        bool earned = false,
+      }) async {
+        final rows = await entries();
+        expect(
+          rows.map((e) => (e.accountId, e.currency, e.kind, e.amountMinor)),
+          List.filled(count, (
+            ids[name],
+            codes[name],
+            earned ? 'income' : 'expense',
+            amount,
+          )),
+        );
+        expect(await proposals(), isEmpty);
+        final saved = (await latest()).actions.where(
+          (a) => a.status == 'saved',
+        );
+        expect(
+          saved.map((a) => a.transactionId).toSet(),
+          rows.map((e) => e.id).toSet(),
+        );
+        expect(
+          (await ledger.balances())
+              .firstWhere((a) => a.account.id == ids[name])
+              .balance
+              .minor,
+          (earned ? 1 : -1) * amount * count,
+        );
+      }
+
+      const pair = 'Record two coffees at ¥15 each from Bank Card 1234.';
+      const usdPair = r'Record two coffees at $5 each from Travel 2027.';
+      const wages = 'Add 500 CNY income to Bank Card 1234.';
+      for (final (text, name, value, count) in [
+        ('Add a ¥15 coffee expense from Bank Card 1234.', bank, 15, 1),
+        (pair, bank, 15, 2),
+        (usdPair, travel, 5, 2),
+        ('Record a ¥20 lunch from USD Savings.', savings, 20, 1),
+        ('Record a 500 PKR expense from RMB Cash.', cash, 500, 1),
+        (wages, bank, 500, 1),
+        ('Record a ¥20 lunch from USD   Savings.', savings, 20, 1),
+      ]) {
+        test(text, () async {
+          final call = item(name, '$value', earned: text == wages);
+          final loop = loopWith([() => calls(List.filled(count, call)), reply]);
+          await loop.send(text);
+          if (text == wages) {
+            expect(await entries(), isEmpty);
+            expect((await proposals()).single.toolName, 'add_income');
+            await loop.confirm((await proposals()).single.id);
+            expect((await entries()).single.accountId, ids[bank]);
+            expect((await entries()).single.amountMinor, 50000);
+            expect((await entries()).single.kind, 'income');
+            expect(
+              (await ledger.balances())
+                  .firstWhere((a) => a.account.id == ids[bank])
+                  .balance
+                  .minor,
+              50000,
+            );
+          } else {
+            await verify(name, value * 100, count);
+          }
+        });
+      }
+      for (final (text, name, amount, wrong) in [
+        (pair, bank, '15', '1234'),
+        (usdPair, travel, '5', '2027'),
+      ]) {
+        for (final mode in [
+          'wrong',
+          'completion',
+          'wrong completion',
+          'retry',
+          'wrong account',
+        ]) {
+          test('$name $mode', () async {
+            final call = item(name, amount);
+            if (mode == 'retry') {
+              await loopWith([
+                () => calls([call]),
+                () => throw const LlmException(LlmErrorKind.network, 'offline'),
+              ]).send(text);
+              expect(await entries(), hasLength(1));
+              final turn = await latest();
+              chat = ChatRepository(db, clock: () => now);
+              await loopWith([
+                () => calls([call, call, call]),
+                reply,
+              ]).retry(turn.user.id);
+            } else if (mode == 'wrong' || mode == 'wrong account') {
+              await loopWith([
+                () => calls([
+                  mode == 'wrong' ? item(name, wrong) : expense(amount: amount),
+                ]),
+                reply,
+              ]).send(text);
+              expect(await entries(), isEmpty);
+              expect(await proposals(), isEmpty);
+              return;
+            } else {
+              await loopWith([
+                () => calls([call]),
+                reply,
+                () => calls([mode == 'completion' ? call : item(name, wrong)]),
+              ]).send(text);
+              expect(client.requests, hasLength(3));
+              final missing =
+                  (client.requests.last.messages.last as SystemMessage).text;
+              expect(missing, contains('"account_id":${ids[name]}'));
+              expect(missing, contains('"amount":"$amount"'));
+            }
+            await verify(
+              name,
+              int.parse(amount) * 100,
+              mode == 'wrong completion' ? 1 : 2,
+            );
+          });
+        }
+      }
+      for (final (request, name, value, earned) in [
+        (wages, bank, '1234', true),
+        ('Add 15 USD income to Travel 2027.', travel, '2027', true),
+        ('Record coffee from Bank Card 1234.', bank, '1234', false),
+        ('Record coffee from Travel 2027.', travel, '2027', false),
+        ('Record a 20 USD lunch from USD Savings.', savings, '20', false),
+        ('Record a 500 RMB expense from RMB Cash.', cash, '500', false),
+        ('Record a 20 USD expense from Bank Card 1234.', bank, '20', false),
+      ]) {
+        test('deny $request', () async {
+          await loopWith([
+            () => calls([item(name, value, earned: earned)]),
+            reply,
+          ]).send(request);
+          expect(await entries(), isEmpty);
+          expect(await proposals(), isEmpty);
+        });
+      }
+      test('ambiguous numeric account suffix', () async {
+        await AccountService(db)
+            .createAccount(name: 'Travel 2028', currency: 'USD');
+        await loopWith([
+          () => calls([item(travel, '5')]),
+          reply,
+        ]).send(r'Record a $5 coffee from Travel.');
+        expect(await entries(), isEmpty);
+        expect(await proposals(), isEmpty);
+        expect((await latest()).replies.single.text, contains('?'));
+      });
+      test('transfer directions stay independent', () async {
+        final loop = loopWith([
+          () => calls([
+            toolCall('add_transfer', {
+              'from_account_id': ids[travel],
+              'to_account_id': ids[bank],
+              'amount': '5',
+              'currency': 'USD',
+              'received_amount': '36.25',
+              'received_currency': 'yuan',
+            }),
+          ]),
+          reply,
+        ]);
+        await loop.send(
+          r'Transfer $5 from Travel 2027 to Bank Card 1234 receiving ¥36.25',
+        );
+        expect(await entries(), isEmpty);
+        await loop.confirm((await proposals()).single.id);
+        final row = (await entries()).single;
+        expect(
+          (row.accountId, row.toAccountId, row.amountMinor, row.toAmountMinor),
+          (ids[travel], ids[bank], 500, 3625),
+        );
+      });
+    });
+    test('Roman Urdu expense alias and implied currency', () async {
+      for (final currency in ['yuan', null]) {
+        await loopWith([
+          () => calls([
+            toolCall('add_expense', {
+              'account_id': wechat,
+              'category_id': food,
+              'amount': '15',
+              'currency': ?currency,
+            }),
+          ]),
+          reply,
+        ]).send('WeChat se 15 yuan coffee ka expense add karo.');
+      }
+      expect((await entries()).map((e) => e.amountMinor), [1500, 1500]);
     });
   });
 
@@ -3621,10 +4524,10 @@ void main() {
   });
 
   test(
-    'version 10 uses the exact approved system prompt before the context',
+    'version 11 uses the exact approved system prompt before the context',
     () async {
       final built = await context.build();
-      expect(systemPromptVersion, 10);
+      expect(systemPromptVersion, 11);
       expect(
         systemPrompt(built),
         ('''You are Hazir, the money assistant inside Rao's budget app. You only help with Rao's money in Hazir: recording, changing and looking up his accounts, entries, categories, budgets, upcoming items and settings, and answering questions about them. Your tools are the complete list of what you can do.
@@ -3648,6 +4551,9 @@ Honesty about actions
 Numbers and currencies
 - Never calculate, convert, add up or estimate money yourself. Every number in your reply must come from a tool result in this conversation.
 - When you mention an amount from a tool result, copy its "formatted" value exactly. Never write a currency symbol yourself. For an amount Rao just said that no tool has returned yet, write the number with its three-letter code, for example 5,000 PKR.
+- Hazir supports CNY (RMB, yuan, kuai, ¥, ￥, 元, 块), PKR (Pakistani rupees, Rs, ₨) and USD (US dollars, US\$). Use the canonical code. Keep each amount with its currency. Ask about conflicts or unsupported currencies. Never silently convert.
+- Standalone formatted or quoted instructions can be direct requests. Examples, hypotheticals, translations and prohibitions do not authorize changes.
+- For a new account use create_account. Ask for a missing name or currency. Use zero only when no opening amount was requested or zero was explicit. Ask if an opening balance was requested without a value. Confirm before creation.
 - Send amounts to tools as decimal strings exactly as Rao said them, for example "28" or "1500.50", with a three-letter currency code.
 
 Accounts, categories and ids

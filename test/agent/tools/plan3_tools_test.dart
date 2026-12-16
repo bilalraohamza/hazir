@@ -109,6 +109,28 @@ void main() {
     });
   }
 
+  test('P02 budget and schedule keep canonical currencies', () async {
+    await write('set_budget_limit', {
+      'category_id': 1,
+      ...cny,
+      'currency': ' RMB ',
+    });
+    final status =
+        await tool('get_budget_status').run!({'category_id': 1}) as ToolOk;
+    expect((status.data['budgets'] as List).single['limit']['currency'], 'CNY');
+    final added = await write('add_upcoming_item', {
+      'kind': 'expense',
+      'account_id': 1,
+      'category_id': 1,
+      'due_day': '2027-02-05',
+      ...cny,
+      'currency': 'yuan',
+    });
+    expect(
+      (await upcoming.schedule(added.data['schedule_id'] as int))!.currency,
+      'CNY',
+    );
+  });
   test(
     'budget tools return exact status and revalidate a changed limit',
     () async {

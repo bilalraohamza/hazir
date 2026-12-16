@@ -1,7 +1,8 @@
 import '../../../core/money/money.dart';
 import '../chat/chat_repository.dart';
-import 'ambiguous_accounts.dart' show mentionedCurrencies, mentionsTerm;
+import 'ambiguous_accounts.dart' show mentionsTerm;
 import 'context_builder.dart';
+import 'currency_evidence.dart';
 
 const _numbers = {
   'do': 2,
@@ -93,6 +94,9 @@ class PurchaseRequest {
   final claims = <PurchaseClaim>[];
   final _income = <PurchaseClaim>[];
   bool hasOtherAmounts = false;
+  bool conflictingCurrency = false;
+  bool ambiguousAccount = false;
+  bool hasNumberedAccount = false;
   bool ambiguous = false;
   bool explicitTotal = false;
   bool uncertainPrice = false;
@@ -109,7 +113,28 @@ class PurchaseRequest {
     final anchor = user.createdAt.toLocal();
     // Classify the clause before counting possible purchases. Neither a
     // transfer's two accounts nor a balance belongs to an expense.
-    final parts = <String>[];
+    final parts = <({String text, Set<int> accounts})>[];
+    // Match complete labels first: "Bank Card 1234" supersedes "Bank card".
+    // Keep identities alongside each clause, outside the number parser.
+    final labels = {
+      for (final account in context.accounts)
+        account.name.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' '):
+            account.id,
+    };
+    final names = labels.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final pattern = names
+        .map((n) => n.split(' ').map(RegExp.escape).join(r'\s+'))
+        .join('|');
+    final namedAccount = RegExp(
+      '(?<![\\p{L}\\d])(?:$pattern)(?![\\p{L}\\d])',
+      unicode: true,
+    );
+    final numbered = <String, int>{};
+    for (final name in names) {
+      final base = name.replaceFirst(RegExp(r'\s+\d+$'), '');
+      if (base != name) numbered[base] = (numbered[base] ?? 0) + 1;
+    }
     final original = user.text.toLowerCase();
     hasReferences = _reference.hasMatch(original);
     final text = original
@@ -174,15 +199,23 @@ class PurchaseRequest {
         ).hasMatch(text);
     var prohibited = false;
     for (final raw in clauses) {
-      final part = raw.replaceAll(duplicateGuard, ' ').trim();
-      if (part.isEmpty) continue;
+      final named = <int>{};
+      final cleaned = raw.replaceAll(duplicateGuard, ' ').trim();
+      final part =
+          (names.isEmpty
+                  ? cleaned
+                  : cleaned.replaceAllMapped(namedAccount, (match) {
+                      final label = match[0]!.replaceAll(RegExp(r'\s+'), ' ');
+                      named.add(labels[label]!);
+                      if (_number.hasMatch(label)) hasNumberedAccount = true;
+                      return ' ';
+                    }))
+              .trim();
+      if (part.isEmpty && named.isEmpty) continue;
       if (_negative.hasMatch(part)) {
-        final named = context.accounts.where(
-          (a) => mentionsTerm(part, a.name.toLowerCase()),
-        );
         _prohibited.add((
           text: part,
-          account: named.length == 1 ? named.single.id : null,
+          account: named.length == 1 ? named.single : null,
         ));
         prohibited = true;
         continue;
@@ -196,14 +229,18 @@ class PurchaseRequest {
       if ((info || mentionsTerm(part, 'income')) && _number.hasMatch(part)) {
         hasOtherAmounts = true;
       }
-      if (!info) parts.add(part);
+      if (!info) {
+        if (numbered.entries.any(
+          (e) => e.value > 1 && mentionsTerm(part, e.key),
+        )) {
+          ambiguousAccount = true;
+        }
+        parts.add((text: part, accounts: named));
+      }
     }
-    final expenseText = parts
-        .where((p) => !mentionsTerm(p, 'income'))
-        .join(' ');
-    final accounts = context.accounts
-        .where((a) => mentionsTerm(expenseText, a.name.toLowerCase()))
-        .toList();
+    final expenses = parts.where((p) => !mentionsTerm(p.text, 'income'));
+    final expenseText = expenses.map((p) => p.text).join(' ');
+    final accounts = expenses.expand((p) => p.accounts).toSet();
     final categories = context.categories
         .where(
           (c) =>
@@ -213,7 +250,8 @@ class PurchaseRequest {
         .toList();
     String? restatedTotal;
     for (var i = 0; i < parts.length; i++) {
-      var clause = parts[i].trim();
+      var clause = parts[i].text;
+      final named = {...parts[i].accounts};
       if (_restatement.hasMatch(clause) ||
           (i > 0 &&
               RegExp(r'^[¥￥$]?\s*\d[\d.,]*\s*(?:rmb|cny|pkr|usd)?\s*total\b')
@@ -234,18 +272,19 @@ class PurchaseRequest {
       }).firstOrNull;
       // A quantity and a unit price can straddle punctuation. A spelling
       // slip alone is never evidence that a price applies to each item.
-      final adjacent = i + 1 < parts.length ? parts[i + 1] : '';
+      final adjacent = i + 1 < parts.length ? parts[i + 1].text : '';
       final separate = _perItem.hasMatch(clause);
       final unitSlip = separate && _unitTypo.hasMatch(adjacent);
       final adjacentPrice = RegExp(r'^\s*(?:[¥￥$]\s*)?\d').hasMatch(adjacent);
       if (count != null &&
           i + 1 < parts.length &&
-          !mentionsTerm(parts[i + 1], 'income') &&
+          !mentionsTerm(adjacent, 'income') &&
           (_perItem.hasMatch(adjacent) ||
               unitSlip ||
               (adjacentPrice && !_restatement.hasMatch(adjacent))) &&
           !_number.hasMatch(clause.substring(count.end))) {
-        clause = '$clause ${parts[++i]}';
+        clause = '$clause $adjacent';
+        named.addAll(parts[++i].accounts);
       }
       final twice = _twice.hasMatch(clause);
       if (_uncertain.hasMatch(clause) &&
@@ -293,7 +332,7 @@ class PurchaseRequest {
           _total.hasMatch(clause) ||
           (explicitTotal &&
               !_perItem.hasMatch(clause) &&
-              parts.any((p) => _restatement.hasMatch(p.trim())));
+              parts.any((p) => _restatement.hasMatch(p.text)));
       if (quantified && !combined && !_perItem.hasMatch(clause) && !twice) {
         uncertainPrice = true;
         return;
@@ -302,7 +341,13 @@ class PurchaseRequest {
         ambiguous = true;
         return;
       }
-      final currencies = mentionedCurrencies(clause).toList();
+      final evidence = CurrencyEvidence(clause);
+      if (evidence.unsupported || evidence.codes.length > 1) {
+        conflictingCurrency = true;
+        ambiguous = true;
+        return;
+      }
+      final currencies = evidence.codes;
       // A bare leading quantity ("2 coffees") is not evidence of a price.
       if (prices.length == 1 &&
           price.start == 0 &&
@@ -311,10 +356,6 @@ class PurchaseRequest {
           !_perItem.hasMatch(clause) &&
           !twice) {
         continue;
-      }
-      if (currencies.length > 1) {
-        ambiguous = true;
-        return;
       }
       final currency = currencies.firstOrNull;
       var quantity = 1;
@@ -325,9 +366,10 @@ class PurchaseRequest {
           quantity = units;
         }
       }
-      final named = (isIncome ? context.accounts : accounts)
-          .where((a) => mentionsTerm(clause, a.name.toLowerCase()))
-          .toList();
+      if (named.length > 1) {
+        ambiguousAccount = true;
+        return;
+      }
       if (isIncome) {
         if (prices.length == 1 &&
             named.length <= 1 &&
@@ -339,7 +381,7 @@ class PurchaseRequest {
               clause,
               currency,
               1,
-              named.firstOrNull?.id,
+              named.firstOrNull,
               null,
               day,
             ),
@@ -350,7 +392,7 @@ class PurchaseRequest {
       final kinds = categories
           .where((c) => mentionsTerm(clause, c.name.toLowerCase()))
           .toList();
-      if (dates.length > 1 || named.length > 1 || kinds.length > 1) {
+      if (dates.length > 1 || kinds.length > 1) {
         ambiguous = true;
         return;
       }
@@ -366,10 +408,10 @@ class PurchaseRequest {
           named.isEmpty &&
           accounts.length == quantity &&
           i + 1 < parts.length &&
-          parts.skip(i + 1).every((p) => !_number.hasMatch(p));
+          parts.skip(i + 1).every((p) => !_number.hasMatch(p.text));
       final Iterable<int?> targets = splitAccounts
-          ? accounts.map((a) => a.id)
-          : [named.firstOrNull?.id];
+          ? accounts
+          : [named.firstOrNull];
       for (final target in targets) {
         claims.add(
           PurchaseClaim(
@@ -497,6 +539,18 @@ class PurchaseRequest {
 
   List<PurchaseClaim> forAmount(Money amount) =>
       claims.where((claim) => claim.hasPrice(amount)).toList();
+
+  bool matchesNumberedIncome(Money amount, Map<String, Object?> preview) =>
+      (_income.isEmpty ? claims : _income).any(
+        (claim) => claim.hasPrice(amount) && claim.accepts(preview),
+      );
+
+  bool conflictsWithIncome(Money value) {
+    final candidates = _income.isEmpty ? claims : _income;
+    final priced = candidates.where((c) => c.hasPrice(value));
+    return priced.isNotEmpty &&
+        priced.every((c) => c.currency != null && c.currency != value.currency);
+  }
 
   bool hasSingleIncome(Money amount, Map<String, Object?> preview) =>
       !ambiguous &&

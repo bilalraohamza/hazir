@@ -16,6 +16,7 @@ import '../tools/budget_tools.dart' show budgetScopeClarification;
 import '../tools/tool_registry.dart';
 import '../tools/tool_spec.dart';
 import '../tools/write_tool.dart' show sameJsonValue;
+import 'account_creation_request.dart';
 import 'ambiguous_accounts.dart';
 import 'context_builder.dart';
 import 'entry_replay.dart';
@@ -120,6 +121,7 @@ class AgentLoop {
         context,
         retrying: retrying,
       );
+      final creation = await AccountCreationRequest.resolve(user, _chat);
       final schemas = _tools.schemas();
       final replay = EntryReplay(user, context, retrying: retrying);
       (String, String)? lastFailedCall;
@@ -128,6 +130,24 @@ class AgentLoop {
           messages: messages,
           tools: schemas,
         );
+        // Only a successful original provider response reaches this branch.
+        // Never dispatch provider-selected siblings or use wording correction
+        // to authorize a write. Even a complete instruction only proposes.
+        if (creation != null &&
+            dryRun == null &&
+            (response.toolCalls.isNotEmpty ||
+                (response.text?.trim().isNotEmpty ?? false))) {
+          await _offerAccount(user, creation);
+          return;
+        }
+        if (response.toolCalls.any((call) => call.name == 'create_account') &&
+            dryRun == null) {
+          await _chat.addAssistant(
+            user.id,
+            'To create an account, please give its name, currency and any opening balance.',
+          );
+          return;
+        }
         if (response.toolCalls.isEmpty) {
           final text = response.text;
           if (text == null || text.trim().isEmpty) {
@@ -672,6 +692,66 @@ class AgentLoop {
     };
   }
 
+  Future<void> _offerAccount(
+    ChatMessage user,
+    AccountCreationRequest request,
+  ) => _chat.transaction(() async {
+    if (request.question case final question?) {
+      await _chat.addAssistant(user.id, question);
+      return;
+    }
+    const name = 'create_account';
+    final tool = _tools.byName(name);
+    final validated = await tool?.validate?.call({
+      'name': request.name,
+      'currency': request.currency,
+      'opening_amount': request.amount,
+    });
+    if (validated is! ToolOk) {
+      await _chat.addAssistant(
+        user.id,
+        validated is ToolError && validated.code == 'duplicate_name'
+            ? 'An active account already has that name. Please choose another name.'
+            : 'I couldn’t validate the account. Please check the details.',
+      );
+      return;
+    }
+    final preview = validated.data;
+    for (final action in await _chat.pendingAccountCreations()) {
+      final existing = _storedMap(action.argumentsJson);
+      if (existing['account_name'].toString().trim().toLowerCase() !=
+          request.name!.trim().toLowerCase()) {
+        continue;
+      }
+      if (action.turnId == user.id) return;
+      final opening = existing['opening_amount'];
+      final same =
+          existing['currency'] == request.currency &&
+          opening is Map &&
+          opening['minor'] == (preview['opening_amount'] as Map)['minor'];
+      await _chat.addAssistant(
+        user.id,
+        same
+            ? 'Review the pending proposal for ${request.name} above.'
+            : 'A pending proposal for ${request.name} has different details. Review or cancel it before requesting a change.',
+      );
+      return;
+    }
+    if ((await _chat.actionsForTurn(user.id)).any((a) => a.toolName == name)) {
+      await _chat.addAssistant(
+        user.id,
+        'Please review the previous account request before starting a new one.',
+      );
+      return;
+    }
+    await _propose(
+      user.id,
+      name,
+      preview,
+      await _settings.readLargeAmountThreshold(),
+    );
+  });
+
   Future<ToolResult> _runTool(
     ChatMessage user,
     ToolCall call, {
@@ -738,11 +818,23 @@ class AgentLoop {
     }
     if (_newEntryTools.contains(tool.name) || tool.name == 'edit_entry') {
       // Never trust the model to pick between accounts that share a name.
-      final guessed = ambiguousAccountFields(
-        user.text,
-        await _context.accounts(),
-        args,
-      );
+      final accounts = await _context.accounts();
+      if (_newEntryTools.contains(tool.name) && !args.containsKey('currency')) {
+        final source =
+            args[tool.name == 'add_transfer'
+                ? 'from_account_id'
+                : 'account_id'];
+        final named = accounts
+            .where(
+              (a) =>
+                  !a.archived &&
+                  a.id.toString() == source.toString() &&
+                  mentionsTerm(user.text.toLowerCase(), a.name.toLowerCase()),
+            )
+            .firstOrNull;
+        if (named != null) args['currency'] = named.currency;
+      }
+      final guessed = ambiguousAccountFields(user.text, accounts, args);
       final assumed = args['assumed'] ?? const <Object?>[];
       if (guessed.isNotEmpty && assumed is List) {
         args['assumed'] = {...assumed, ...guessed}.toList();
@@ -1159,6 +1251,29 @@ class AgentLoop {
         return;
       }
       final preview = _storedMap(action.argumentsJson);
+      if (tool.name == 'create_account') {
+        final user = await _chat.userMessage(action.turnId);
+        final request = await AccountCreationRequest.resolve(user, _chat);
+        final opening = preview['opening_amount'];
+        if (user.deletedAt != null ||
+            request == null ||
+            request.question != null ||
+            preview['account_name'] != request.name ||
+            preview['currency'] != request.currency ||
+            opening is! Map ||
+            opening['currency'] != request.currency ||
+            opening['minor'] !=
+                Money.parse(request.amount!, request.currency!).minor) {
+          await _failConfirmation(
+            actionId,
+            const ToolError(
+              'changed',
+              'Please request a fresh account preview.',
+            ),
+          );
+          return;
+        }
+      }
       final result = await tool.execute!(preview);
       if (result is ToolOk) {
         await _chat.setActionStatus(

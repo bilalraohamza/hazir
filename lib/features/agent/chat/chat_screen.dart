@@ -46,8 +46,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _copied = false;
   Timer? _copiedTimer;
 
-  Future<void> _copy(String text) async {
-    await Clipboard.setData(ClipboardData(text: AssistantText.plainText(text)));
+  Future<void> _copy(String text, {required bool isUser}) async {
+    await Clipboard.setData(
+      ClipboardData(text: isUser ? text : AssistantText.plainText(text)),
+    );
     if (!mounted) return;
     _copiedTimer?.cancel();
     setState(() => _copied = true);
@@ -533,7 +535,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     'Copy',
                     PhosphorIconsRegular.copy,
                     colors,
-                    () => _copy(displayText ?? message.text),
+                    () => _copy(displayText ?? message.text, isUser: isUser),
                   ),
                   _messageButton(
                     'Delete message',

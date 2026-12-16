@@ -1,4 +1,4 @@
-import '../../../core/money/currency.dart';
+import '../agent/currency_evidence.dart';
 import '../../../core/money/money.dart';
 import 'tool_spec.dart';
 
@@ -9,11 +9,8 @@ Object currencyArg(Map<String, Object?> args, String name) {
   final value = args[name];
   if (value == null) return missingArgument(name);
   if (value is String) {
-    try {
-      return currencyOf(value).code;
-    } on ArgumentError {
-      // Report a uniform error for unsupported codes and wrong types.
-    }
+    final code = currencyToken(value);
+    if (code != null) return code;
   }
   return ToolError('unknown_currency', '$name must be CNY, PKR or USD.');
 }

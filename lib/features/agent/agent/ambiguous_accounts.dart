@@ -1,19 +1,10 @@
 import '../../../data/db/app_database.dart';
 
+import 'currency_evidence.dart';
+export 'currency_evidence.dart' show mentionedCurrencies;
+
 /// Account arguments the guard checks on entry writes.
 const _accountFields = ['account_id', 'from_account_id', 'to_account_id'];
-
-/// Words that name each currency in Rao's messages.
-const _currencyWords = {
-  'CNY': ['cny', 'rmb', 'yuan', 'kuai', '¥', '￥', '元', '块'],
-  'PKR': ['pkr', 'rs', 'rs.', 'rupee', 'rupees', '₨'],
-  'USD': ['usd', 'dollar', 'dollars', r'$', r'us$'],
-};
-
-/// Explicit currency evidence shared by account disambiguation and retries.
-Iterable<String> mentionedCurrencies(String text) => _currencyWords.entries
-    .where((entry) => entry.value.any((word) => mentionsTerm(text, word)))
-    .map((entry) => entry.key);
 
 /// The account name without any bracketed part, lowercased:
 /// "Cash (CNY)" and "Cash (PKR)" both give "cash".
@@ -60,9 +51,7 @@ bool _namesAccount(String text, Account account) =>
     (accountBaseName(account.name) !=
             account.name.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim() &&
         mentionsTerm(text, account.name.toLowerCase())) ||
-    (_currencyWords[account.currency] ?? const [])
-        .followedBy([account.currency.toLowerCase()])
-        .any((word) => mentionsTerm(text, word));
+    CurrencyEvidence(text).single == account.currency;
 
 /// Whole-word match. Spaces in [phrase] match any whitespace, and letters
 /// next to the match end it, so "cash" does not match "cashback".

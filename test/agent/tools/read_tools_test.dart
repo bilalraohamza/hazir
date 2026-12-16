@@ -23,6 +23,41 @@ class _Rates implements RatesApi {
 }
 
 void main() {
+  for (final group in [
+    [
+      'CNY',
+      'cny',
+      ' RMB ',
+      'yuan',
+      'Chinese   yuan',
+      'KUAI',
+      '¥',
+      '￥',
+      '元',
+      '块',
+      'Renminbi',
+    ],
+    ['PKR', 'pKr', 'Pakistani rupees', 'Rs', 'Rs.', '₨'],
+    ['USD', 'usd', 'US dollars', 'Dollar', 'dollars', r'$', r'US$'],
+  ]) {
+    for (final alias in group) {
+      test('P02 currency token $alias', () {
+        expect(currencyArg({'currency': alias}, 'currency'), group.first);
+      });
+    }
+  }
+  for (final invalid in [
+    'JPY',
+    'Canadian dollars',
+    'RMB USD',
+    'Australian dollar',
+    'Indian rupees',
+    '100USD',
+  ]) {
+    test('P02 unsupported token $invalid', () {
+      expect(currencyArg({'currency': invalid}, 'currency'), isA<ToolError>());
+    });
+  }
   group('Tool arguments and registry', () {
     Matcher code(String code) =>
         isA<ToolError>().having((e) => e.code, 'code', code);

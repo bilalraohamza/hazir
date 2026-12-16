@@ -217,6 +217,14 @@ Provider handling
 Extensibility
 - Tools are registered per module. Todos and plans later add their own tables and tools without changing the agent loop.
 
+### Chat currency and new accounts
+
+Chat accepts aliases for the three supported currencies. RMB, yuan, kuai, ¥, ￥, 元 and 块 identify CNY. Pakistani rupees, Rs, Rs. and ₨ identify PKR. US dollars, dollars, US$ and $ identify USD. Match supported tokens case-insensitively, including beside an amount. Explicit foreign context and conflicting evidence require clarification. Keep transfer sides independent. Use a named existing account’s currency for entries when unambiguous. Keep canonical codes and exact integer minor units in the ledger. Never exchange money implicitly to resolve a conflict.
+
+Preserve user-authored text in Chat, including when copying. Interpret a standalone formatted creation instruction separately from the stored text. Quoted examples, translation requests, prohibitions and hypothetical questions give no permission to create an account. Separate the name from the monetary fields before reading numbers or currency words. Ask for a missing name or currency, including on a zero balance. Default to zero only if the opening amount was omitted entirely or explicitly zero. Ask for a missing value when the user mentions an opening balance.
+
+After an original provider response, a clear instruction can supply one validated creation proposal even when the provider refuses, omits a field or contradicts it. No sibling tool is executed on this path. Keep wording correction tool-free and preserve Retry for provider errors. Adjacent answers to the app’s questions can supply missing fields. Prefer clarification to guessing. Direct repeated requests to an existing pending proposal for that name. Require cancellation before proposing changed values. On Confirm recheck the request and stored preview, validate the active account name again, and save the account opening amount and Chat result atomically. Opening a new account creates no income entry.
+
 ### Separate purchases and incomplete execution
 
 Use the original user turn to establish the quantity, the price of each item or the combined total, and any named accounts, currencies, categories and dates. For “I bought two separate coffees, 15rmb eavh from Wechat”, the explicit separate purchases and adjacent unit price support two independent ¥15 Food expenses. A spelling similarity alone grants no permission. Ask whether “Two coffees ¥15” means ¥15 each or ¥15 in total before posting. A stated total for a priced group is a consistency check, never another expense.

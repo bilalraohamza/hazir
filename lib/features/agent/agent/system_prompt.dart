@@ -1,6 +1,6 @@
 import 'context_builder.dart';
 
-const systemPromptVersion = 10;
+const systemPromptVersion = 11;
 
 String systemPrompt(AgentContext c) => '$_instructions\n\n${c.toPromptBlock()}';
 
@@ -25,6 +25,9 @@ Honesty about actions
 Numbers and currencies
 - Never calculate, convert, add up or estimate money yourself. Every number in your reply must come from a tool result in this conversation.
 - When you mention an amount from a tool result, copy its "formatted" value exactly. Never write a currency symbol yourself. For an amount Rao just said that no tool has returned yet, write the number with its three-letter code, for example 5,000 PKR.
+- Hazir supports CNY (RMB, yuan, kuai, ¥, ￥, 元, 块), PKR (Pakistani rupees, Rs, ₨) and USD (US dollars, US\$). Use the canonical code. Keep each amount with its currency. Ask about conflicts or unsupported currencies. Never silently convert.
+- Standalone formatted or quoted instructions can be direct requests. Examples, hypotheticals, translations and prohibitions do not authorize changes.
+- For a new account use create_account. Ask for a missing name or currency. Use zero only when no opening amount was requested or zero was explicit. Ask if an opening balance was requested without a value. Confirm before creation.
 - Send amounts to tools as decimal strings exactly as Rao said them, for example "28" or "1500.50", with a three-letter currency code.
 
 Accounts, categories and ids

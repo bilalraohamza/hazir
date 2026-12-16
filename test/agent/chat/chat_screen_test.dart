@@ -321,6 +321,61 @@ void main() {
     );
   }
   for (final dark in [true, false]) {
+    const phone =
+        'Create an account called Test Savings with an opening balance of ¥1,500.';
+    for (final text in [phone, '- “$phone”', '- “**$phone**”']) {
+      testWidgets(
+        'P02 original formatting and card after reopen dark=$dark $text',
+        (t) async {
+          await t.binding.setSurfaceSize(const Size(340, 850));
+          t.platformDispatcher.platformBrightnessTestValue = dark
+              ? Brightness.dark
+              : Brightness.light;
+          addTearDown(() async {
+            t.platformDispatcher.clearPlatformBrightnessTestValue();
+            await t.binding.setSurfaceSize(null);
+          });
+          final messenger = t.binding.defaultBinaryMessenger;
+          String? copied;
+          messenger.setMockMethodCallHandler(SystemChannels.platform, (
+            call,
+          ) async {
+            if (call.method == 'Clipboard.setData') {
+              copied = (call.arguments as Map)['text'] as String;
+            }
+            return null;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              SystemChannels.platform,
+              null,
+            ),
+          );
+          await open(t, [
+            () => LlmResponse(text: 'CNY is unsupported.', toolCalls: []),
+          ]);
+          await submit(t, text);
+          await t.pumpAndSettle();
+          expect(find.text(text), findsOneWidget);
+          await t.tap(find.text(text));
+          await t.pumpAndSettle();
+          await t.tap(find.byTooltip('Copy').first);
+          await t.pumpAndSettle();
+          expect(copied, text);
+          for (final reopen in [false, true]) {
+            if (reopen) {
+              await t.pumpWidget(const SizedBox());
+              await open(t, []);
+            }
+            expect(find.textContaining('Create Test Savings'), findsOneWidget);
+            expect(find.textContaining('¥1,500.00 CNY'), findsOneWidget);
+            expect(find.text('Confirm'), findsOneWidget);
+            expect(await entries(), isEmpty);
+            expect(t.takeException(), isNull);
+          }
+        },
+      );
+    }
     testWidgets('financial confirmation values narrow dark=$dark', (t) async {
       await t.binding.setSurfaceSize(const Size(340, 850));
       t.platformDispatcher.platformBrightnessTestValue = dark
@@ -339,14 +394,16 @@ void main() {
           'opening_amount': '1234.56',
           'summary': 'Wrong balance',
         }),
-        () => reply,
         () => tool('set_large_amount_threshold', {
           'currency': 'PKR',
           'amount': '0',
         }),
         () => reply,
       ]);
-      await submit(t, 'Create savings');
+      await submit(
+        t,
+        r'Create "Family savings for next summer" in USD with $1,234.56',
+      );
       await t.pumpAndSettle();
       expect(find.textContaining(r'$1,234.56 USD'), findsOneWidget);
       expect(find.textContaining('Wrong balance'), findsNothing);

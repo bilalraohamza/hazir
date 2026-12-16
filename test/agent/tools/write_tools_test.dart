@@ -341,6 +341,24 @@ void main() {
     expect(await db.select(db.transactions).get(), hasLength(1));
   });
 
+  test('P02 income and independent transfer aliases', () async {
+    await run('add_income', {
+      ...expense(),
+      'category_id': income,
+      'currency': 'Rs.',
+    });
+    await run('add_transfer', {
+      ...transfer(),
+      'currency': 'Pakistani rupees',
+      'received_currency': 'RMB',
+      'received_amount': '2.53',
+    });
+    final rows = await db.select(db.transactions).get();
+    expect(rows.first.currency, 'PKR');
+    expect(rows.last.currency, 'PKR');
+    expect(rows.last.toCurrency, 'CNY');
+    expect(rows.last.toAmountMinor, 253);
+  });
   test('add_income and edit_entry preserve omitted fields and show old and new values', () async {
     final added = await run('add_income', {
       ...expense(),
