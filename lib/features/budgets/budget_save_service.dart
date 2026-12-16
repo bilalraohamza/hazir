@@ -68,6 +68,11 @@ class BudgetSaveService {
     Future<T> Function() write,
   ) => _capture(draft.kind, draft.categoryId, draft.at, write);
 
+  Future<BudgetSaveResult<void>> restore(
+    Transaction row,
+    Future<void> Function() insert,
+  ) => _capture(row.kind, row.categoryId, row.occurredAt, insert);
+
   Future<BudgetSaveResult<UpcomingOccurrence>> settle(
     UpcomingService upcoming,
     int id, {

@@ -237,5 +237,6 @@ final agentLoopProvider = Provider<AgentLoop>(
     ref.watch(agentContextBuilderProvider),
     ref.watch(agentSettingsRepositoryProvider),
     ref.watch(deletionServiceProvider),
+    budgetSaves: ref.watch(budgetSaveServiceProvider),
   ),
 );

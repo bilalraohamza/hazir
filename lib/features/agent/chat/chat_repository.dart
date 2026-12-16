@@ -54,6 +54,37 @@ class ChatRepository {
     _db.transactions,
   )..where((row) => row.id.equals(id))).getSingleOrNull();
 
+  Future<ChatReceipt?> currentReceipt(int id) async {
+    final row = await entry(id);
+    if (row == null) return null;
+    Future<String> name(int accountId) async => (await (_db.select(
+      _db.accounts,
+    )..where((a) => a.id.equals(accountId))).getSingle()).name;
+    final category = row.categoryId == null
+        ? null
+        : await (_db.select(
+            _db.categories,
+          )..where((c) => c.id.equals(row.categoryId!))).getSingle();
+    return (
+      entry: row,
+      account: await name(row.accountId),
+      destination: row.toAccountId == null
+          ? null
+          : await name(row.toAccountId!),
+      category: category?.name,
+      iconKey: category?.iconKey,
+    );
+  }
+
+  Future<(ChatAction?, bool)> receiptState(int id) => _db.transaction(() async {
+    final row = await action(id);
+    return (
+      row,
+      row?.transactionId != null &&
+          await transactionExists(row!.transactionId!),
+    );
+  });
+
   Future<bool> transactionExists(int id) async =>
       await (_db.select(
         _db.transactions,

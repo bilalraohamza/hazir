@@ -133,6 +133,64 @@ class DeletionService {
         );
       });
 
+  /// Called inside the same transaction as the Chat action update.
+  Future<void> restoreTransaction(
+    Transaction original, {
+    required String account,
+    String? destination,
+    String? category,
+  }) async {
+    Never blocked(String message) =>
+        throw LedgerException('restore_blocked', message);
+    if (await (_db.select(
+          _db.transactions,
+        )..where((t) => t.id.equals(original.id))).getSingleOrNull() !=
+        null) {
+      blocked(
+        'This entry conflicts with an existing transaction. Nothing was changed.',
+      );
+    }
+    final archived = <String>[];
+    Future<void> check(int id, String currency, String label) async {
+      final row = await (_db.select(
+        _db.accounts,
+      )..where((a) => a.id.equals(id))).getSingleOrNull();
+      if (row == null) blocked('Can’t restore. $label no longer exists.');
+      if (row.currency != currency) {
+        blocked('Can’t restore. The account currency has changed.');
+      }
+      if (row.archived) archived.add(row.name);
+    }
+
+    await check(original.accountId, original.currency, account);
+    if (original.toAccountId case final id?) {
+      await check(
+        id,
+        original.toCurrency!,
+        destination ?? 'The destination account',
+      );
+    }
+    if (original.categoryId case final id?) {
+      final row = await (_db.select(
+        _db.categories,
+      )..where((c) => c.id.equals(id))).getSingleOrNull();
+      if (row == null) {
+        blocked(
+          'Can’t restore. ${category ?? "The category"} no longer exists.',
+        );
+      }
+      if (row.kind != original.kind) {
+        blocked('Can’t restore. The category type has changed.');
+      }
+      if (row.archived) archived.add(row.name);
+    }
+    if (archived.isNotEmpty) {
+      final kind = original.kind == 'transfer' ? 'transfer' : 'entry';
+      blocked('Unarchive ${archived.join(" and ")} to restore this $kind.');
+    }
+    await _db.into(_db.transactions).insert(original);
+  }
+
   Future<DeletionReceipt> deleteTransaction(int id) => deleteMany([id]);
 
   Future<DeletionReceipt> deleteMany(List<int> transactionIds) {

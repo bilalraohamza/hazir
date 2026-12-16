@@ -669,6 +669,12 @@ void main() {
       await expectStatus('Undone, the entry was removed', 0);
       await reopen();
       await expectStatus('Undone, the entry was removed', 0);
+      await tester.tap(find.text('Restore').hitTestable());
+      await tester.pumpAndSettle();
+      await expectStatus('Confirmed', 1);
+      await reopen();
+      await expectStatus('Confirmed', 1);
+      expect(find.text('Restore'), findsNothing);
     },
   );
 
@@ -1851,7 +1857,7 @@ void main() {
       expect(await entries(), hasLength(1));
     });
 
-    testWidgets('Undo keeps the earlier card in place when scrolled back', (
+    testWidgets('P08 Undo keeps the earlier card in place when scrolled back', (
       tester,
     ) async {
       await openPair(tester);
@@ -1868,6 +1874,11 @@ void main() {
       );
       expect(tester.getTopLeft(foodCard).dy, closeTo(foodTop, 0.5));
       expect(await entries(), hasLength(1));
+      await tester.tap(action(transportCard, 'Restore').hitTestable());
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(foodCard).dy, closeTo(foodTop, 0.5));
+      expect(action(transportCard, 'Confirmed'), findsOneWidget);
+      expect(await entries(), hasLength(2));
     });
 
     testWidgets('new messages, replies and cards still follow latest', (
@@ -2182,6 +2193,91 @@ void main() {
     },
   );
 
+  for (final dark in [false, true]) {
+    testWidgets('P08 latest receipt restores directly narrow dark=$dark', (
+      t,
+    ) async {
+      await t.binding.setSurfaceSize(const Size(340, 850));
+      t.platformDispatcher.platformBrightnessTestValue = dark
+          ? Brightness.dark
+          : Brightness.light;
+      t.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(() async {
+        t.platformDispatcher.clearPlatformBrightnessTestValue();
+        t.platformDispatcher.clearTextScaleFactorTestValue();
+        await t.binding.setSurfaceSize(null);
+      });
+      await open(t, [() => expense('15'), () => reply]);
+      await submit(t, 'Lunch 15 WeChat');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Edit'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('Amount')), '20');
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      final edited = (await entries()).single;
+      expect(edited.amountMinor, 2000);
+      await t.tap(find.text('Undo'));
+      await t.pumpAndSettle();
+      expect(find.text('Restore'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is AmountText &&
+              w.m == const Money(-2000, 'CNY') &&
+              w.decoration == TextDecoration.lineThrough,
+        ),
+        findsOneWidget,
+      );
+      final gate = Completer<void>();
+      final waiting = fixture.db.transaction(() => gate.future);
+      await t.pump();
+      try {
+        await t.tap(find.text('Restore'));
+        await t.pump();
+        expect(find.text('Restoring…'), findsOneWidget);
+      } finally {
+        gate.complete();
+        await waiting;
+      }
+      await t.pumpAndSettle();
+      expect(await entries(), [edited]);
+      expect(find.text('Restore'), findsNothing);
+      expect(find.text('Undo'), findsOneWidget);
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.byType(ChatActionCard), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  }
+  testWidgets('P08 damaged JSON never crashes Chat or enables a write', (
+    t,
+  ) async {
+    await chat.addAction(
+      turnId: await chat.addUser('Coffee'),
+      kind: 'saved',
+      status: 'undone',
+      toolName: 'add_expense',
+      transactionId: 812,
+      resultJson: '{"_restore":',
+    );
+    await open(t, []);
+    expect(t.takeException(), isNull);
+    expect(find.text('Restore unavailable for this entry.'), findsOneWidget);
+    expect(find.text('Restore'), findsNothing);
+  });
+  testWidgets('P08 legacy undone card has no executable Restore', (t) async {
+    await chat.addAction(
+      turnId: await chat.addUser('Lunch'),
+      kind: 'saved',
+      status: 'undone',
+      toolName: 'add_expense',
+      transactionId: 999,
+    );
+    await open(t, []);
+    await t.pumpAndSettle();
+    expect(find.text('Restore unavailable for this entry.'), findsOneWidget);
+    expect(find.text('Restore'), findsNothing);
+  });
   testWidgets('P04 phone pair renders independent Edit and Undo receipts', (
     t,
   ) async {
@@ -2360,6 +2456,7 @@ void main() {
     await fixture.db.delete(fixture.db.transactions).go();
     await tester.pumpAndSettle();
     expect(find.text('Deleted'), findsOneWidget);
+    expect(find.text('Restore'), findsNothing);
     expect(find.text('Undo'), findsNothing);
     expect(find.text('Edit'), findsNothing);
   });

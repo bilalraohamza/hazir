@@ -7,6 +7,7 @@ import '../../../core/money/money.dart';
 import '../../ledger/deletion_service.dart';
 import '../../ledger/ledger_errors.dart';
 import '../chat/chat_repository.dart';
+import '../chat/chat_restore_snapshot.dart';
 import '../chat/assistant_response.dart';
 import '../chat/assistant_text_cleanup.dart';
 import '../llm/llm_client.dart';
@@ -32,7 +33,7 @@ typedef DryRunTrace = ({
   void Function(ToolCall, ToolResult) onResult,
 });
 
-enum _Operation { confirm, cancel, undo }
+enum _Operation { confirm, cancel, undo, restore }
 
 enum _Outcome { completed, changed, failed, uncertain, unavailable }
 
@@ -46,7 +47,13 @@ class AgentLoop {
     this._settings,
     this._deletion, {
     this.dryRun,
-  });
+    BudgetSaveService? budgetSaves,
+  }) : _budgetSaves = budgetSaves,
+       assert(dryRun != null || budgetSaves != null);
+
+  // Only the read-only evaluation harness omits this dependency.
+  final BudgetSaveService? _budgetSaves;
+  int _uncertainGeneration = 0;
 
   final LlmClient _llm;
   final ToolRegistry _tools;
@@ -966,7 +973,7 @@ class AgentLoop {
       if (!matches) continue;
       return action.status == 'pending'
           ? _pendingResult(stored)
-          : ToolOk(_storedMap(action.resultJson));
+          : ToolOk(providerResult(action));
     }
     return null;
   }
@@ -1132,7 +1139,12 @@ class AgentLoop {
     if (pending == null || _busy.value) return;
     _busy.value = true;
     try {
-      await _operate(pending.$1, pending.$2, checkOnly: true);
+      await _operate(
+        pending.$1,
+        pending.$2,
+        checkOnly: true,
+        generation: _uncertainGeneration,
+      );
     } finally {
       _busy.value = false;
     }
@@ -1143,7 +1155,11 @@ class AgentLoop {
     _Operation op, {
     bool bulk = false,
     bool checkOnly = false,
+    int generation = 0,
   }) async {
+    if (op == _Operation.undo || op == _Operation.restore) {
+      return _receiptOperation(id, op, generation, checkOnly);
+    }
     _Outcome report(_Outcome result, String? message) {
       if (!bulk) feedback.value = message;
       return result;
@@ -1153,13 +1169,10 @@ class AgentLoop {
     if (!checkOnly) {
       try {
         original = (await _chat.action(id))?.status;
-        switch (op) {
-          case _Operation.confirm:
-            await _confirm(id);
-          case _Operation.cancel:
-            await _cancel(id);
-          case _Operation.undo:
-            await _undo(id);
+        if (op == _Operation.confirm) {
+          await _confirm(id);
+        } else {
+          await _cancel(id);
         }
       } catch (_) {
         // An exception alone cannot tell us whether the commit succeeded.
@@ -1168,21 +1181,9 @@ class AgentLoop {
     try {
       final row = await _chat.action(id);
       final state = row?.status;
-      final removed =
-          op == _Operation.undo &&
-          row?.transactionId != null &&
-          _completed.contains(state) &&
-          !await _chat.transactionExists(row!.transactionId!);
       _uncertain = null;
       _editorAttempt = null;
-      if (removed) {
-        return report(_Outcome.unavailable, 'This entry was already removed.');
-      }
-      final expected = switch (op) {
-        _Operation.confirm => 'confirmed',
-        _Operation.cancel => 'cancelled',
-        _Operation.undo => 'undone',
-      };
+      final expected = op == _Operation.confirm ? 'confirmed' : 'cancelled';
       if (state == expected && original != state) {
         return report(
           _Outcome.completed,
@@ -1209,14 +1210,6 @@ class AgentLoop {
               : op == _Operation.cancel
               ? 'Couldn’t cancel. The proposal is still pending.'
               : 'Couldn’t confirm. Nothing was saved.',
-        );
-      }
-      if (op == _Operation.undo &&
-          _completed.contains(state) &&
-          _newEntryTools.contains(row?.toolName)) {
-        return report(
-          _Outcome.failed,
-          'Couldn’t undo. The entry is still recorded.',
         );
       }
       return report(_Outcome.unavailable, switch (state) {
@@ -1457,29 +1450,170 @@ class AgentLoop {
     });
   }
 
-  Future<bool> undo(int actionId) async {
-    var outcome = _Outcome.unavailable;
+  Future<bool> undo(int actionId, {int generation = 0}) =>
+      _changeReceipt(actionId, _Operation.undo, generation);
+
+  Future<bool> restore(int actionId, {required int generation}) =>
+      _changeReceipt(actionId, _Operation.restore, generation);
+
+  Future<bool> _changeReceipt(int id, _Operation op, int generation) async {
+    var result = _Outcome.unavailable;
     await _whileIdle(() async {
-      outcome = await _operate(actionId, _Operation.undo);
+      result = await _operate(id, op, generation: generation);
     });
-    return outcome == _Outcome.completed;
+    return result == _Outcome.completed;
   }
 
-  Future<bool> _undo(int actionId) async {
-    if (dryRun != null) return false;
-    return _chat.transaction(() async {
-      final action = await _chat.action(actionId);
-      final entry = action?.transactionId;
-      if (action == null ||
-          entry == null ||
-          !_completed.contains(action.status) ||
-          !_newEntryTools.contains(action.toolName)) {
-        return false;
+  // Compare the cycle as well as status. A delayed tap from an earlier
+  // saved -> undone -> saved sequence has no authority in this one.
+  Future<_Outcome> _receiptOperation(
+    int id,
+    _Operation op,
+    int generation,
+    bool checkOnly,
+  ) async {
+    final restoring = op == _Operation.restore;
+    if (dryRun != null) return _Outcome.unavailable;
+    String? blocked;
+    var attempted = checkOnly;
+    if (!checkOnly) {
+      try {
+        await _chat.transaction(() async {
+          final row = await _chat.action(id);
+          if (row == null || !isCreation(row)) return;
+          final result = restoreResult(row);
+          if (generation < 0 || generationOf(result) != generation) return;
+          if (restoring) {
+            if (row.status != 'undone') return;
+            final snapshot = ChatRestoreSnapshot.read(row, result);
+            if (snapshot == null) {
+              blocked = ChatRestoreSnapshot.unavailable;
+              return;
+            }
+            attempted = true;
+            final receipt = snapshot.receipt;
+            final restored = await _budgetSaves!.restore(
+              receipt.entry,
+              () => _deletion.restoreTransaction(
+                receipt.entry,
+                account: receipt.account,
+                destination: receipt.destination,
+                category: receipt.category,
+              ),
+            );
+            await _chat.setActionStatus(
+              id,
+              snapshot.previousStatus,
+              resultJson: jsonEncode({
+                'transaction_id': row.transactionId,
+                '_generation': generation + 1,
+                if (restored.warning case final warning?)
+                  'budget_warning': warning.toJson(),
+              }),
+            );
+          } else {
+            if (!_completed.contains(row.status) || generation.isOdd) return;
+            // Legacy receipts can lack a result. A contradictory identity
+            // must never authorize deletion of either transaction.
+            if ((result.containsKey('transaction_id') &&
+                    result['transaction_id'] != row.transactionId) ||
+                (row.resultJson != null && result.isEmpty) ||
+                row.status != (row.kind == 'saved' ? 'saved' : 'confirmed')) {
+              blocked = 'The receipt no longer matches this entry. Review it in All entries.';
+              return;
+            }
+            final receipt = await _chat.currentReceipt(row.transactionId!);
+            if (receipt == null) return;
+            final snapshot = ChatRestoreSnapshot(receipt, row.status);
+            final next = {
+              'transaction_id': row.transactionId,
+              '_generation': generation + 1,
+              '_restore': snapshot.encode(row, generation + 1),
+            };
+            if (ChatRestoreSnapshot.read(
+                  row.copyWith(status: 'undone'),
+                  next,
+                ) ==
+                null) {
+              blocked = 'Couldn’t preserve this entry for Restore. Review it in All entries.';
+              return;
+            }
+            attempted = true;
+            await _deletion.deleteTransaction(receipt.entry.id);
+            await _chat.setActionStatus(
+              id,
+              'undone',
+              resultJson: jsonEncode(next),
+            );
+          }
+        });
+      } on LedgerException catch (error) {
+        if (error.code == 'restore_blocked') blocked = error.message;
+      } catch (_) {
+        // Verify from durable state even if the connection failed after commit.
       }
-      await _deletion.deleteTransaction(entry);
-      await _chat.setActionStatus(actionId, 'undone');
-      return true;
-    });
+    }
+    _Outcome report(_Outcome value, String? text) {
+      feedback.value = text;
+      return value;
+    }
+
+    try {
+      final (row, exists) = await _chat.receiptState(id);
+      _uncertain = null;
+      if (row == null || !isCreation(row)) {
+        return report(
+          _Outcome.unavailable,
+          'This action is no longer available.',
+        );
+      }
+      final current = generationOf(restoreResult(row));
+      final completed = _completed.contains(row.status);
+      if (completed && !exists) {
+        return report(_Outcome.unavailable, 'This entry was already removed.');
+      }
+      if (attempted &&
+          current == generation + 1 &&
+          generation >= 0 &&
+          (restoring
+              ? completed && exists
+              : row.status == 'undone' && !exists)) {
+        return report(
+          _Outcome.completed,
+          checkOnly ? 'Action status verified.' : null,
+        );
+      }
+      if (current != generation) {
+        return report(
+          _Outcome.changed,
+          'The entry changed. Check the latest card.',
+        );
+      }
+      if (blocked != null) return report(_Outcome.unavailable, blocked);
+      if (restoring && row.status == 'undone') {
+        return report(
+          _Outcome.failed,
+          'Couldn’t restore. The entry is still undone.',
+        );
+      }
+      if (!restoring && completed) {
+        return report(
+          _Outcome.failed,
+          'Couldn’t undo. The entry is still recorded.',
+        );
+      }
+      return report(
+        _Outcome.unavailable,
+        'This action is no longer available.',
+      );
+    } catch (_) {
+      _uncertain = (id, op);
+      _uncertainGeneration = generation;
+      return report(
+        _Outcome.uncertain,
+        'Couldn’t verify this action. Check its status before trying again.',
+      );
+    }
   }
 }
 

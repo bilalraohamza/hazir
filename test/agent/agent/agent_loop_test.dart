@@ -9,6 +9,7 @@ import 'package:budget_app/features/agent/tools/tool_spec.dart' show ToolOk;
 import 'package:budget_app/features/agent/tools/upcoming_tools.dart';
 import 'package:budget_app/features/budgets/budget_limit_service.dart';
 import 'package:budget_app/features/budgets/budget_save_service.dart';
+import 'package:budget_app/features/upcoming/affordability_service.dart';
 import 'package:budget_app/features/upcoming/upcoming_service.dart';
 import 'package:budget_app/features/accounts/account_service.dart';
 import 'package:budget_app/features/agent/agent/agent_loop.dart';
@@ -106,6 +107,16 @@ void main() {
       context,
       settings,
       deletion,
+      budgetSaves: BudgetSaveService(
+        db,
+        BudgetLimitService(
+          db,
+          ledger,
+          FxService(db, _Rates(), clock: () => now),
+          clock: () => now,
+        ),
+        clock: () => now,
+      ),
     );
   }
 
@@ -4406,6 +4417,701 @@ void main() {
     },
   );
 
+  group('P08', () {
+    late FxService fx;
+    late BudgetLimitService limits;
+    late int salary, pkr;
+    setUp(() async {
+      fx = FxService(db, _Rates(), clock: () => now);
+      limits = BudgetLimitService(db, ledger, fx, clock: () => now);
+      salary = (await db.select(db.categories).get())
+          .firstWhere((c) => c.kind == 'income')
+          .id;
+      pkr = (await db.select(db.accounts).get())
+          .firstWhere((a) => a.currency == 'PKR')
+          .id;
+    });
+
+    Future<int> receipt(int id, {bool confirmed = false}) async {
+      final tx = (await chat.entry(id))!;
+      return chat.addAction(
+        turnId: await chat.addUser('Financial action'),
+        kind: confirmed ? 'proposed' : 'saved',
+        status: confirmed ? 'confirmed' : 'saved',
+        toolName: 'add_${tx.kind}',
+        transactionId: id,
+        resultJson: jsonEncode({'transaction_id': id}),
+      );
+    }
+
+    Future<int> coffee() => ledger.addExpense(
+      accountId: wechat,
+      amount: const Money(1500, 'CNY'),
+      categoryId: food,
+      note: 'Coffee',
+    );
+    Future<int> balance(int id) async => (await ledger.balances())
+        .singleWhere((b) => b.account.id == id)
+        .balance
+        .minor;
+    Future<void> startBalance() async => db.customStatement(
+      'UPDATE accounts SET opening_minor=100000 WHERE id=?',
+      [wechat],
+    );
+    Future<void> income(int account) => ledger.addIncome(
+      accountId: account,
+      categoryId: salary,
+      amount: const Money(50000, 'CNY'),
+    );
+
+    test('independent income survives expense restoration across all financial queries', () async {
+      await startBalance();
+      final loop = loopWith([]);
+      final action = await receipt(await coffee());
+      final original = (await entries()).single;
+      expect(await loop.undo(action), isTrue);
+      await income(wechat);
+      final other = (await entries()).single;
+      expect(await balance(wechat), 150000);
+      expect((await ledger.watchSpending(now).first), isEmpty);
+      expect(await loop.restore(action, generation: 1), isTrue);
+      expect(await entries(), unorderedEquals([original, other]));
+      expect(await balance(wechat), 148500);
+      expect((await ledger.watchWorth().first).total!.minor, 148500);
+      expect(
+        (await ledger.watchAccountMonth(wechat, now).first).moneyOut.minor,
+        1500,
+      );
+      expect(
+        (await ledger.watchEntryTotals(const EntryFilter()).first).net!.minor,
+        48500,
+      );
+      expect((await ledger.watchSpending(now).first).single.total.minor, 1500);
+      expect((await ledger.watchIncome(now).first).single.total.minor, 50000);
+      final affordability = AffordabilityService(
+        db,
+        ledger,
+        fx,
+        UpcomingService(db, ledger, clock: () => now),
+        clock: () => now,
+      );
+      expect((await affordability.calculate()).available!.minor, 148500);
+      final result = await tools.byName('get_spending')!.run!({
+        'period': '2026-11',
+      });
+      expect((result.toJson()['total'] as Map)['minor'], 1500);
+    });
+
+    for (final mode in [
+      'income',
+      'same',
+      'received',
+      'custom',
+      'historical',
+      'missing',
+      'uncategorized',
+    ]) {
+      test('exact confirmed row and independent activity $mode', () async {
+        final loop = loopWith([]);
+        if (mode == 'historical') await fx.refreshIfNeeded();
+        final other = mode == 'same' ? alipay : pkr;
+        final id = switch (mode) {
+          'income' => await ledger.addIncome(
+            accountId: wechat,
+            amount: const Money(50000, 'CNY'),
+            categoryId: salary,
+          ),
+          'uncategorized' => await coffee(),
+          'missing' => await ledger.addExpense(
+            accountId: pkr,
+            amount: const Money(4000, 'PKR'),
+            categoryId: food,
+          ),
+          _ => await ledger.addTransfer(
+            fromAccountId: wechat,
+            toAccountId: other,
+            amount: const Money(1500, 'CNY'),
+            received: mode == 'received' ? const Money(61234, 'PKR') : null,
+            customRate: mode == 'custom' ? Decimal.parse('41.123456789') : null,
+          ),
+        };
+        if (mode == 'uncategorized') {
+          await db.customStatement('UPDATE transactions SET category_id=NULL');
+        }
+        final original = (await entries()).single;
+        final a = await receipt(id, confirmed: true);
+        final from = await balance(wechat), to = await balance(other);
+        expect(await loop.undo(a), isTrue);
+        await income(wechat);
+        await db.customStatement(
+          'UPDATE accounts SET opening_minor=100 WHERE id=?',
+          [other],
+        );
+        await db.customStatement(
+          'UPDATE fx_snapshots SET per_usd=? WHERE currency=?',
+          ['99', 'PKR'],
+        );
+        expect(await loop.restore(a, generation: 1), isTrue);
+        expect(await chat.entry(id), original);
+        expect((await chat.action(a))!.status, 'confirmed');
+        expect(await balance(wechat), from + 50000);
+        expect(await balance(other), to + 100);
+        if (mode == 'missing') {
+          expect(
+            (await ledger.watchSpending(now).first).single.unconvertedCount,
+            1,
+          );
+        }
+      });
+    }
+    test('fresh edits and stale generations, simultaneous operations, multiple cycles', () async {
+      final id = await coffee(), a = await receipt(id);
+      final first = loopWith([]), second = loopWith([]);
+      for (final n in [0, 2, 4]) {
+        if (n > 0) {
+          final category = (await db.select(db.categories).get()).firstWhere(
+            (c) => c.kind == 'expense' && c.id != food,
+          );
+          await ledger.replaceTransaction(
+            id,
+            TransactionDraft(
+              kind: 'expense',
+              accountId: alipay,
+              amount: Money(2000 + n, 'CNY'),
+              categoryId: category.id,
+              note: 'edit $n',
+              at: DateTime(2025, 12, n),
+            ),
+          );
+          expect(await first.undo(a, generation: n - 2), isFalse);
+        }
+        final original = await chat.entry(id);
+        await Future.wait([
+          first.undo(a, generation: n),
+          second.undo(a, generation: n),
+        ]);
+        expect(await entries(), isEmpty);
+        expect((await chat.action(a))!.status, 'undone');
+        if (n > 0) expect(await first.restore(a, generation: n - 1), isFalse);
+        await Future.wait([
+          first.restore(a, generation: n + 1),
+          first.restore(a, generation: n + 1),
+          second.restore(a, generation: n + 1),
+        ]);
+        expect(await entries(), [original]);
+        expect((await chat.action(a))!.resultJson, isNot(contains('_restore')));
+      }
+    });
+    for (final blocker in [
+      'source',
+      'category',
+      'destination',
+      'missing account',
+      'missing category',
+      'currency',
+      'collision',
+      'unknown version',
+      'incomplete',
+      'corrupt',
+      'legacy',
+    ]) {
+      test('fail closed $blocker', () async {
+        final loop = loopWith([]);
+        final id = blocker == 'destination'
+            ? await ledger.addTransfer(
+                fromAccountId: wechat,
+                toAccountId: alipay,
+                amount: const Money(1500, 'CNY'),
+              )
+            : await coffee();
+        final a = await receipt(id);
+        final original = (await chat.entry(id))!;
+        await loop.undo(a);
+        final data = jsonDecode((await chat.action(a))!.resultJson!) as Map;
+        switch (blocker) {
+          case 'source':
+            await db.customStatement(
+              'UPDATE accounts SET archived=1 WHERE id=?',
+              [wechat],
+            );
+          case 'destination':
+            await db.customStatement(
+              'UPDATE accounts SET archived=1 WHERE id=?',
+              [alipay],
+            );
+          case 'category':
+            await db.customStatement(
+              'UPDATE categories SET archived=1 WHERE id=?',
+              [food],
+            );
+          case 'missing account':
+            await deletion.deleteAccount(wechat);
+          case 'missing category':
+            await deletion.deleteCategory(food);
+          case 'currency':
+            await db.customStatement(
+              "UPDATE accounts SET currency='USD' WHERE id=?",
+              [wechat],
+            );
+          case 'collision':
+            await db
+                .into(db.transactions)
+                .insert(original.copyWith(amountMinor: 9000));
+          default:
+            if (blocker == 'legacy') data.remove('_restore');
+            if (blocker == 'unknown version') data['_restore']['version'] = 99;
+            if (blocker == 'incomplete') {
+              data['_restore']['transaction'].remove('fxDay');
+            }
+            if (blocker == 'corrupt') {
+              data['_restore']['transaction']['amountMinor'] = 2500;
+            }
+            await chat.setActionStatus(
+              a,
+              'undone',
+              resultJson: jsonEncode(data),
+            );
+        }
+        expect(await loop.restore(a, generation: 1), isFalse);
+        expect((await chat.action(a))!.status, 'undone');
+        expect(
+          (await entries()).map((e) => e.amountMinor),
+          blocker == 'collision' ? [9000] : isEmpty,
+        );
+        expect(loop.feedback.value, isNotEmpty);
+        if (['source', 'destination', 'category'].contains(blocker)) {
+          expect(loop.feedback.value, contains('Unarchive'));
+          await db.customStatement(
+            "UPDATE accounts SET archived=0,name='Renamed' WHERE archived=1",
+          );
+          await db.customStatement('UPDATE categories SET archived=0');
+          expect(await loop.restore(a, generation: 1), isTrue);
+          expect(await chat.entry(id), original);
+        }
+      });
+    }
+    for (final restore in [false, true]) {
+      for (final failure in ['rollback', 'after', 'offline', 'deleted']) {
+        if (!restore && failure == 'deleted') continue;
+        test('reconcile restore=$restore $failure without replay', () async {
+          final fault = _FaultChat(db);
+          chat = fault;
+          final a = await receipt(await coffee());
+          final loop = loopWith([]);
+          if (restore) await loop.undo(a);
+          final before = await entries();
+          fault.fail = failure == 'rollback';
+          fault.after = failure != 'rollback';
+          fault.disconnectOnCommit = ['offline', 'deleted'].contains(failure);
+          Future<bool> act() =>
+              restore ? loop.restore(a, generation: 1) : loop.undo(a);
+          final success = await act();
+          expect(success, failure == 'after');
+          if (fault.fail) {
+            expect(await entries(), before);
+            expect(
+              (await chat.action(a))!.status,
+              restore ? 'undone' : 'saved',
+            );
+            fault.fail = false;
+            expect(await act(), isTrue);
+          }
+          if (fault.offline) {
+            expect(loop.needsCheck, isTrue);
+            expect(await act(), isFalse);
+            await loop.checkStatus();
+            expect(loop.needsCheck, isTrue);
+            if (failure == 'deleted') {
+              await deletion.deleteTransaction((await entries()).single.id);
+            }
+            fault.offline = false;
+          }
+          final committed = await entries();
+          await loop.checkStatus();
+          await loop.checkStatus();
+          expect(loop.needsCheck, isFalse);
+          expect(await entries(), committed);
+          expect(
+            committed,
+            restore && failure != 'deleted' ? hasLength(1) : isEmpty,
+          );
+          expect((await chat.action(a))!.status, restore ? 'saved' : 'undone');
+          expect(await act(), isFalse);
+          expect(await entries(), committed);
+        });
+      }
+    }
+
+    test('SQLite reopen after interrupted Undo and restored receipt', () async {
+      final dir = await Directory.systemTemp.createTemp('hazir_restore');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/test.sqlite');
+      Future<void> reopen() async {
+        db = AppDatabase(NativeDatabase(file));
+        await db.seedIfEmpty();
+        deletion = DeletionService(db);
+        ledger = LedgerService(db, FxService(db, _Rates()), clock: () => now);
+        chat = _FaultChat(db);
+      }
+
+      await reopen();
+      final a = await receipt(await coffee());
+      final original = (await entries()).single;
+      (chat as _FaultChat).disconnectOnCommit = true;
+      await loopWith([]).undo(a);
+      await db.close();
+      await reopen();
+      expect((await chat.action(a))!.status, 'undone');
+      expect(await loopWith([]).restore(a, generation: 1), isTrue);
+      await db.close();
+      await reopen();
+      addTearDown(db.close);
+      expect((await chat.action(a))!.status, 'saved');
+      expect(await entries(), [original]);
+      expect(await loopWith([]).restore(a, generation: 1), isFalse);
+    });
+
+    test(
+      'one budget warning at highest tied recrossing, no stale warning',
+      () async {
+        const limit = Money(1800, 'CNY');
+        await limits.setLimit(food, now, limit);
+        await limits.setOverallLimit(now, limit);
+        final a = await receipt(await coffee());
+        final loop = loopWith([]);
+        await loop.undo(a);
+        expect((await limits.monthStatus(now)).overall.spent.minor, 0);
+        expect(await loop.restore(a, generation: 1), isTrue);
+        final status = await limits.watchMonthStatus(now).first;
+        expect(status.categories.single.spent.minor, 1500);
+        expect(status.overall.spent.minor, 1500);
+        final data = (await chat.action(a))!.resultJson!;
+        expect(data, contains('80%'));
+        expect(data, contains('Food'));
+        expect(data, contains('Overall'));
+        expect(await loop.restore(a, generation: 1), isFalse);
+        expect((await chat.action(a))!.resultJson, data);
+        await loop.undo(a, generation: 2);
+        await limits.removeLimit(food, now);
+        await limits.removeOverallLimit(now);
+        await loop.restore(a, generation: 3);
+        expect(
+          (await chat.action(a))!.resultJson,
+          isNot(contains('budget_warning')),
+        );
+      },
+    );
+
+    test(
+      'outer transaction identity conflict fails closed on Undo and Restore',
+      () async {
+        final a = await receipt(await coffee());
+        final loop = loopWith([]);
+        final original = (await entries()).single;
+        final result = (await chat.action(a))!.resultJson!;
+        await chat.setActionStatus(
+          a,
+          'saved',
+          resultJson: '{"transaction_id":98765}',
+        );
+        expect(await loop.undo(a), isFalse);
+        expect(await entries(), [original]);
+        await chat.setActionStatus(a, 'saved', resultJson: result);
+        await loop.undo(a);
+        final saved = jsonDecode((await chat.action(a))!.resultJson!) as Map;
+        saved['transaction_id'] = 98765;
+        await chat.setActionStatus(a, 'undone', resultJson: jsonEncode(saved));
+        expect(await loop.restore(a, generation: 1), isFalse);
+        expect(await entries(), isEmpty);
+      },
+    );
+
+    test('unreadable rollback reconciles before an explicit retry', () async {
+      final fault = _FaultChat(db);
+      chat = fault;
+      final a = await receipt(await coffee());
+      final loop = loopWith([]);
+      await loop.undo(a);
+      fault.offline = true;
+      expect(await loop.restore(a, generation: 1), isFalse);
+      expect(loop.needsCheck, isTrue);
+      await loop.checkStatus();
+      expect(loop.needsCheck, isTrue);
+      fault.offline = false;
+      await loop.checkStatus();
+      expect(loop.needsCheck, isFalse);
+      expect((await chat.action(a))!.status, 'undone');
+      expect(await entries(), isEmpty);
+      expect(await loop.restore(a, generation: 1), isTrue);
+      expect(await balance(wechat), -1500);
+    });
+
+    test(
+      'category merge while undone requires original category identity',
+      () async {
+        final original = await coffee();
+        final a = await receipt(original);
+        final loop = loopWith([]);
+        await loop.undo(a);
+        final other = await coffee();
+        final dest = (await db.select(db.categories).get()).firstWhere(
+          (c) => c.kind == 'expense' && c.id != food,
+        );
+        final removed = await deletion.deleteCategory(
+          food,
+          moveToCategoryId: dest.id,
+        );
+        expect(await loop.restore(a, generation: 1), isFalse);
+        expect(loop.feedback.value, contains('no longer exists'));
+        expect(await chat.entry(original), isNull);
+        expect((await chat.entry(other))!.categoryId, dest.id);
+        await removed.restore();
+        expect(await loop.restore(a, generation: 1), isTrue);
+        expect((await chat.entry(original))!.categoryId, food);
+      },
+    );
+
+    test(
+      'edited transfer restored without repricing across an FX refresh',
+      () async {
+        final id = await coffee(), a = await receipt(id);
+        await ledger.replaceTransaction(
+          id,
+          TransactionDraft(
+            kind: 'transfer',
+            accountId: pkr,
+            toAccountId: alipay,
+            amount: const Money(500000, 'PKR'),
+            received: const Money(12200, 'CNY'),
+            at: now,
+            note: 'latest transfer',
+          ),
+        );
+        final original = (await entries()).single;
+        final loop = loopWith([]);
+        await loop.undo(a);
+        await fx.refreshIfNeeded();
+        await income(alipay);
+        expect(await loop.restore(a, generation: 1), isTrue);
+        expect(await chat.entry(id), original);
+        expect(await balance(pkr), -500000);
+        expect(await balance(alipay), 62200);
+      },
+    );
+
+    test(
+      'reconciled historical recrossing only in the complete scope',
+      () async {
+        final fault = _FaultChat(db);
+        chat = fault;
+        await limits.setLimit(food, now, const Money(2000, 'CNY'));
+        await limits.setOverallLimit(now, const Money(2000, 'CNY'));
+        final other = (await db.select(db.categories).get()).firstWhere(
+          (c) => c.kind == 'expense' && c.id != food,
+        );
+        await ledger.addExpense(
+          accountId: pkr,
+          amount: const Money(4000, 'PKR'),
+          categoryId: other.id,
+        );
+        final a = await receipt(await coffee());
+        final loop = loopWith([]);
+        await loop.undo(a);
+        final start = DateTime(now.year, now.month);
+        now = DateTime(2026, 12, 1);
+        fault.disconnectOnCommit = true;
+        expect(await loop.restore(a, generation: 1), isFalse);
+        expect(loop.needsCheck, isTrue);
+        fault.offline = false;
+        final committed = await chat.action(a);
+        await loop.checkStatus();
+        await loop.checkStatus();
+        expect(await chat.action(a), committed);
+        expect(
+          jsonDecode(committed!.resultJson!)['budget_warning']['message'],
+          'Food budget reached 50% for November 2026.',
+        );
+        final report = await ledger.spending(start, now);
+        expect(report.unconvertedCount, 1);
+        expect(report.total.minor, 1500);
+        expect(
+          (await limits.overallStatus(start)).highestReachedThreshold,
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'manual deletion receipt stays independent, reusing the source identity',
+      () async {
+        final original = await coffee();
+        final a = await receipt(original);
+        final loop = loopWith([]);
+        final manual = await deletion.deleteMany([original]);
+        expect(await loop.undo(a), isFalse);
+        expect(await loop.restore(a, generation: 1), isFalse);
+        expect((await chat.action(a))!.status, 'saved');
+        await manual.restore();
+        await manual.restore();
+        expect((await entries()).single.id, original);
+      },
+    );
+
+    test('undo and restore cannot outlive a failed action update', () async {
+      final id = await coffee(), a = await receipt(id);
+      final original = (await entries()).single;
+      final loop = loopWith([]);
+      for (final restore in [false, true]) {
+        final row = await chat.action(a);
+        await db.customStatement(
+          "CREATE TRIGGER reject_status BEFORE UPDATE ON chat_actions BEGIN SELECT RAISE(ABORT, 'failure'); END",
+        );
+        expect(
+          await (restore ? loop.restore(a, generation: 1) : loop.undo(a)),
+          isFalse,
+        );
+        expect(await chat.action(a), row);
+        expect(await entries(), restore ? isEmpty : [original]);
+        await db.customStatement('DROP TRIGGER reject_status');
+        expect(
+          await (restore ? loop.restore(a, generation: 1) : loop.undo(a)),
+          isTrue,
+        );
+      }
+    });
+
+    test(
+      'subsequent requests expose outcomes but never a private edited receipt',
+      () async {
+        final a = await receipt(await coffee());
+        await db.customStatement(
+          "UPDATE transactions SET note='PRIVATE EDIT FOR RESTORE'",
+        );
+        final loop = loopWith([() => reply(), () => reply()]);
+        await loop.undo(a);
+        await loop.send('What was my last action?');
+        await loop.restore(a, generation: 1);
+        await loop.send('And now?');
+        expect(client.requests, hasLength(2));
+        for (final (index, request) in client.requests.indexed) {
+          final system = request.messages.whereType<SystemMessage>().first.text;
+          expect(
+            system,
+            contains(index == 0 ? '"status":"undone"' : '"status":"saved"'),
+          );
+          expect(system, isNot(contains('PRIVATE EDIT FOR RESTORE')));
+          expect(system, isNot(contains('_generation')));
+          expect(system, isNot(contains('_restore')));
+        }
+      },
+    );
+
+    test('two independent purchases preserve positions on retry and never leak private data', () async {
+      await startBalance();
+      final coffee = toolCall('add_expense', {
+        'account_id': wechat,
+        'category_id': food,
+        'amount': '15',
+        'currency': 'CNY',
+        'note': 'Coffee',
+      });
+      final loop = loopWith([
+        () => calls([coffee, coffee]),
+        () => reply(),
+      ]);
+      await loop.send('I bought two separate coffees, 15rmb eavh from Wechat');
+      final turn = await latest();
+      final pair = turn.actions
+          .where((a) => a.toolName == 'add_expense')
+          .toList();
+      expect(pair.map((a) => a.transactionId).toSet(), hasLength(2));
+      final originals = await entries();
+      final a = pair.first.id, b = pair.last.id;
+      expect(await balance(wechat), 97000);
+      await loop.undo(a);
+      expect(await balance(wechat), 98500);
+      await loop.undo(b);
+      expect(await balance(wechat), 100000);
+      Future<void> retry() async {
+        await chat.addAction(
+          turnId: turn.user.id,
+          kind: 'error',
+          status: 'failed',
+          resultJson: '{"kind":"offline"}',
+        );
+        await loopWith([
+          () => calls([coffee, coffee]),
+          () => reply(),
+        ]).retry(turn.user.id);
+        for (final request in client.requests) {
+          for (final m in request.messages) {
+            final payload = switch (m) {
+              ToolMessage() => m.jsonContent,
+              UserMessage() => m.text,
+              AssistantMessage() => m.text ?? '',
+              SystemMessage() => m.text,
+            };
+            for (final private in [
+              '_restore',
+              '_generation',
+              'previous_status',
+              'createdAt',
+            ]) {
+              expect(payload, isNot(contains(private)));
+            }
+          }
+        }
+        final rows = (await chat.actionsForTurn(turn.user.id))
+            .where((e) => e.toolName == 'add_expense');
+        expect(rows.map((e) => e.id), [a, b]);
+        expect(
+          rows.map((e) => e.argumentsJson),
+          pair.map((e) => e.argumentsJson),
+        );
+      }
+
+      await retry();
+      expect(await entries(), isEmpty);
+      await loop.restore(b, generation: 1);
+      expect(await balance(wechat), 98500);
+      await retry();
+      expect((await entries()).single.id, pair.last.transactionId);
+      await loop.restore(a, generation: 1);
+      expect(await balance(wechat), 97000);
+      expect(await loop.restore(a, generation: 1), isFalse);
+      await retry();
+      expect(await entries(), unorderedEquals(originals));
+      expect(await balance(wechat), 97000);
+    });
+  });
+  test('P08 Undo persists latest row without changing authorization', () async {
+    final loop = loopWith([
+      () => calls([expense()]),
+      () => reply(),
+    ]);
+    await loop.send('Lunch 28 WeChat');
+    final action = (await latest()).actions.first;
+    await ledger.replaceTransaction(
+      action.transactionId!,
+      TransactionDraft(
+        kind: 'expense',
+        accountId: alipay,
+        amount: const Money(2000, 'CNY'),
+        categoryId: food,
+        note: 'Edited',
+        at: now.subtract(const Duration(days: 2)),
+      ),
+    );
+    final original = (await entries()).single;
+    expect(await loop.undo(action.id), isTrue);
+    final row = (await chat.action(action.id))!;
+    expect(row.argumentsJson, action.argumentsJson);
+    expect(await entries(), isEmpty);
+    expect(
+      jsonDecode(row.resultJson!)['_restore']?['transaction'],
+      original.toJson(),
+    );
+  });
   test('undo deletes a saved entry and restores its account balance', () async {
     final loop = loopWith([
       () => calls([expense()]),

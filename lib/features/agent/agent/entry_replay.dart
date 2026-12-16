@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../../core/money/money.dart';
 import '../chat/chat_repository.dart';
+import '../chat/chat_restore_snapshot.dart';
 import '../tools/tool_spec.dart';
 import 'purchase_request.dart';
 import 'context_builder.dart';
@@ -126,7 +127,7 @@ class EntryReplay {
         !await chat.transactionExists(id)) {
       return entryClarification;
     }
-    return ToolOk(_data(action.resultJson));
+    return ToolOk(providerResult(action));
   }
 
   Future<ToolResult?> _allocate(

@@ -383,10 +383,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   userText: turn.user.deletedAt == null ? turn.user.text : null,
                   newest: newest,
                   busy: busy,
-                  onTransactionAction: () => _scroll.holdReadingPosition(
-                    _messageList.currentContext,
-                    {action.id},
-                  ),
+                  onTransactionAction: () {
+                    // A changing final receipt can grow at large text sizes.
+                    // Keep its actions above the composer when already at
+                    // the bottom and there is no sibling card to anchor.
+                    if (newest &&
+                        turn.actions.length == 1 &&
+                        const {
+                          'saved',
+                          'confirmed',
+                          'undone',
+                        }.contains(action.status) &&
+                        _scroll.hasClients &&
+                        _scroll.position.pixels <= 0) {
+                      _scroll.releaseReadingPosition();
+                      return;
+                    }
+                    _scroll.holdReadingPosition(_messageList.currentContext, {
+                      action.id,
+                    });
+                  },
                 ),
               ),
           if (pending >= 2)

@@ -20,6 +20,7 @@ import '../../entry/entry_form_screen.dart';
 import '../llm/llm_client.dart';
 import '../llm/llm_errors.dart';
 import 'chat_repository.dart';
+import 'chat_restore_snapshot.dart';
 import 'assistant_text_cleanup.dart';
 
 String _missingRates(int accounts, int bills) {
@@ -169,6 +170,19 @@ class ChatActionCard extends ConsumerStatefulWidget {
 
 class _ChatActionCardState extends ConsumerState<ChatActionCard> {
   bool _confirming = false;
+  bool _restoring = false;
+
+  Future<void> _restore(int id, int generation) async {
+    final loop = ref.read(agentLoopProvider);
+    if (_restoring || loop.busy.value || loop.needsCheck) return;
+    widget.onTransactionAction?.call();
+    setState(() => _restoring = true);
+    try {
+      await loop.restore(id, generation: generation);
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
 
   ChatAction get action => widget.action;
 
@@ -199,7 +213,9 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
     }
 
     final preview = _decode(action.argumentsJson);
-    final result = _decode(action.resultJson);
+    final result = action.status == 'undone'
+        ? restoreResult(action)
+        : _decode(action.resultJson);
     if (action.toolName == 'delete_account' &&
         result['code'] == 'upcoming_reference') {
       return _blockedAccount(colors, preview, result);
@@ -234,7 +250,9 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
       _ => null,
     };
     final assumptions = _assumptionLines(preview).toList();
-    final resolvedReceipt = live == null ? receipt : _Receipt.fromLive(live);
+    final snapshot = ChatRestoreSnapshot.read(action, result);
+    final shown = live ?? snapshot?.receipt;
+    final resolvedReceipt = shown == null ? receipt : _Receipt.fromLive(shown);
     final visibleReceipt = entryTool && !destructive ? resolvedReceipt : null;
     final (icon, entity) = switch (action.toolName) {
       'set_main_currency' || 'set_large_amount_threshold' => (
@@ -253,6 +271,10 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
     };
     final pending = action.status == 'pending';
     final status = switch (action.status) {
+      'undone'
+          when MediaQuery.sizeOf(context).width <
+              MediaQuery.textScalerOf(context).scale(12.5) * 20 =>
+        'Undone',
       'undone' => 'Undone, the entry was removed',
       'cancelled' => 'Cancelled',
       'failed' => _failureText(_decode(action.resultJson)),
@@ -300,6 +322,7 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
           action.createdAt,
           status,
           check: completed && !deleted,
+          transactionDate: snapshot?.receipt.entry.occurredAt,
           dot: pending ? (destructive ? colors.warning : colors.brass) : null,
         ),
         body: [
@@ -339,6 +362,10 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
                 "Opening balance: $old to $updated ${(preview['new_opening_balance'] as Map)['currency']}",
                 colors,
               ),
+          if (action.status == 'undone' &&
+              isCreation(action) &&
+              snapshot == null)
+            _muted(ChatRestoreSnapshot.unavailable, colors),
           if (crossing case {'message': final String message} when completed)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -452,6 +479,14 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
               destructive: destructive,
             ),
           ],
+          if (snapshot != null)
+            _plain(
+              _restoring ? 'Restoring…' : 'Restore',
+              colors,
+              busy || _restoring || loop.needsCheck
+                  ? null
+                  : () => _restore(action.id, generationOf(result)),
+            ),
           if (id != null && live != null) ...[
             if (_addTools.contains(action.toolName))
               _plain(
@@ -462,7 +497,10 @@ class _ChatActionCardState extends ConsumerState<ChatActionCard> {
                     : () async {
                         if (loop.busy.value) return;
                         widget.onTransactionAction?.call();
-                        await loop.undo(action.id);
+                        await loop.undo(
+                          action.id,
+                          generation: generationOf(result),
+                        );
                       },
               ),
             _plain(
@@ -966,6 +1004,7 @@ Widget _status(
   DateTime at,
   String text, {
   bool check = false,
+  DateTime? transactionDate,
   Color? dot,
 }) => Row(
   crossAxisAlignment: CrossAxisAlignment.start,
@@ -988,7 +1027,16 @@ Widget _status(
       ),
     Expanded(child: _muted(text, colors, size: 12.5)),
     const SizedBox(width: 8),
-    _muted(DateFormat('HH:mm').format(at.toLocal()), colors, size: 12.5),
+    if (transactionDate == null)
+      _muted(DateFormat('HH:mm').format(at.toLocal()), colors, size: 12.5)
+    else
+      Flexible(
+        child: _muted(
+          DateFormat('d MMM y, HH:mm').format(transactionDate.toLocal()),
+          colors,
+          size: 12.5,
+        ),
+      ),
   ],
 );
 
