@@ -55,6 +55,34 @@ class AgentContextBuilder {
   /// Every account, so callers can tell active and archived ones apart.
   Future<List<Account>> accounts() => _db.select(_db.accounts).get();
 
+  // Local authorization reads only. Never include candidate records in prompts.
+  Future<List<Transaction>> entryCandidates({
+    int? id,
+    int? accountId,
+    String? kind,
+  }) {
+    final rows = _db.select(_db.transactions);
+    if (id != null) rows.where((t) => t.id.equals(id));
+    if (accountId != null) rows.where((t) => t.accountId.equals(accountId));
+    if (kind != null) rows.where((t) => t.kind.equals(kind));
+    return rows.get();
+  }
+
+  Future<List<UpcomingOccurrence>> pendingItems() => (_db.select(
+    _db.upcomingOccurrences,
+  )..where((t) => t.status.equals('pending'))).get();
+  Future<List<UpcomingSchedule>> activeRules() =>
+      (_db.select(_db.upcomingSchedules)..where(
+            (t) =>
+                t.nextDueDay.isNotNull() |
+                t.id.isInQuery(
+                  _db.selectOnly(_db.upcomingOccurrences)
+                    ..addColumns([_db.upcomingOccurrences.scheduleId])
+                    ..where(_db.upcomingOccurrences.status.equals('pending')),
+                ),
+          ))
+          .get();
+
   Future<AgentContext> build() => _db.transaction(() async {
     final now = _clock();
     final currency = await (_db.select(

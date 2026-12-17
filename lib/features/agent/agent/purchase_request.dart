@@ -88,6 +88,28 @@ class PurchaseClaim {
 final _date = RegExp(r'\b(?:yesterday|today|\d{4}-\d{2}-\d{2})\b');
 final _total = RegExp(r'\b(?:total|altogether|in total)\b');
 
+// A how-to question governs its coordinated verbs too. Do this before
+// splitting the request, including before account creation and gap recovery.
+bool asksForInstructions(String text) => RegExp(
+  r'\b(?:how\s+(?:to|(?:do|can|could|would|should|might)\s+(?:i|we|you))|(?:what|which)\s+(?:are\s+the\s+)?steps|(?:an?\s+)?example\s+of|instructions?\s+(?:for|on|to))\b',
+  caseSensitive: false,
+).hasMatch(text);
+
+// Keep numbers/account names from a leading inquiry out of the write.
+String purchaseInstruction(String text) {
+  if (asksForInstructions(text)) return text;
+  if (!RegExp(r'^(?:how|show|what|list|tell|check)\b').hasMatch(text) ||
+      RegExp(
+        r"\b(?:if|whether|suppose|imagine|never|do not|don['’]t|without|would)\b",
+      ).hasMatch(text)) {
+    return text;
+  }
+  final boundary = RegExp(
+    r'\b(?:and|then)\s+(?:please\s+)?(?=(?:record|log|add|save)\b)',
+  ).firstMatch(text);
+  return boundary == null ? text : text.substring(boundary.end);
+}
+
 // Parse the user's clauses once per turn, independently of tool order.
 // A comma before a unit price is punctuation, not a second purchase.
 class PurchaseRequest {
@@ -135,7 +157,7 @@ class PurchaseRequest {
       final base = name.replaceFirst(RegExp(r'\s+\d+$'), '');
       if (base != name) numbered[base] = (numbered[base] ?? 0) + 1;
     }
-    final original = user.text.toLowerCase();
+    final original = purchaseInstruction(user.text.trim().toLowerCase());
     hasReferences = _reference.hasMatch(original);
     final text = original
         .replaceAll(_reference, ' ')
@@ -353,6 +375,9 @@ class PurchaseRequest {
           price.start == 0 &&
           currencies.isEmpty &&
           count?.start == 0 &&
+          !(named.length == 1 &&
+              categories.length == 1 &&
+              !RegExp(r'^\d+\s+\w+s\b').hasMatch(clause)) &&
           !_perItem.hasMatch(clause) &&
           !twice) {
         continue;

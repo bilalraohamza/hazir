@@ -123,8 +123,8 @@ bool namesMoveDestination(
     return true;
   }
 
-  // Require the destination to belong to the same instruction as the move.
-  return RegExp(
+  // Bind both accounts to the same move, unless a blocked card supplies the source.
+  final instruction = RegExp(
     r'(?:^|[.!?;\n]\s*)(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?'
     r'(?:(?:delete|remove)\s+[^.!?;\n]*?(?:,\s*|\b(?:after|and|then|by)\s+))?'
     r'(?:move|moving|reassign|reassigning)\b[^.!?;\n]*?'
@@ -132,5 +132,11 @@ bool namesMoveDestination(
     r'\b(?:to|into)\s+'
     '$target',
     unicode: true,
-  ).hasMatch(text);
+  ).firstMatch(text);
+  return instruction != null &&
+      (blockedFollowup ||
+          mentionsTerm(
+            instruction[0]!.split(RegExp(r'\b(?:into|to)\b')).first,
+            source.name.toLowerCase(),
+          ));
 }

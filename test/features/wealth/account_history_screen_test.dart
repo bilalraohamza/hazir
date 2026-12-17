@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:budget_app/features/accounts/account_service.dart';
+
 import 'package:budget_app/app/app.dart';
 import 'package:budget_app/features/wealth/account_history_screen.dart';
 import 'package:budget_app/ui/theme/app_theme.dart';
@@ -78,6 +80,63 @@ void main() {
     lastMonth = DateTime(today.year, today.month - 1);
   });
 
+  testWidgets(
+    'R1 mounted Bank history, Wealth, Cash flow and All entries follow one ticket',
+    (tester) async {
+      await openWealth(tester);
+      final db = fixture.db;
+      final bank = (await db.select(db.accounts).get())
+          .singleWhere((a) => a.name == 'Bank card')
+          .id;
+      final transport = (await db.select(db.categories).get())
+          .singleWhere((c) => c.name == 'Transport')
+          .id;
+      await AccountService(db)
+          .setOpeningBalance(bank, const Money(500000, 'CNY'));
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Bank card'));
+      expect(amount(tester, balance).minor, 500000);
+      final id = await ledger.addExpense(
+        accountId: bank,
+        categoryId: transport,
+        amount: const Money(21300, 'CNY'),
+        note: 'Train ticket to Xian',
+        at: today,
+      );
+      await tester.pumpAndSettle();
+      expect(row(id), findsOneWidget);
+      expect(amount(tester, balance).minor, 478700);
+      expect(amount(tester, moneyOut).minor, -21300);
+      expect(amount(tester, moneyIn).minor, 0);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        amount(tester, find.byKey(const Key('wealth-total'))).minor,
+        478700,
+      );
+      await tap(tester, find.text('Cash flow').last);
+      final total = find.byKey(const Key('spending-total'));
+      expect(amount(tester, total).minor, 21300);
+      expect(find.text('Transport'), findsOneWidget);
+      await tap(tester, find.text('All entries'));
+      expect(find.byKey(ValueKey('entries-row-$id')), findsOneWidget);
+      expect(
+        amount(tester, find.byKey(const Key('entries-out'))).minor,
+        -21300,
+      );
+      await ledger.deleteTransaction(id);
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('entries-row-$id')), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Transport'), findsNothing);
+      await tap(tester, find.text('Wealth').last);
+      expect(
+        amount(tester, find.byKey(const Key('wealth-total'))).minor,
+        500000,
+      );
+    },
+  );
   for (final resume in [true, false]) {
     testWidgets(
       'synchronization History follows leap February and retains past month resume=$resume',

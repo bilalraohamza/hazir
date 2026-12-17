@@ -1,16 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:budget_app/core/money/money.dart';
 import 'package:budget_app/data/db/app_database.dart';
-import 'package:budget_app/features/agent/tools/account_tools.dart';
-import 'package:budget_app/features/agent/tools/tool_spec.dart' show ToolOk;
-import 'package:budget_app/features/agent/tools/upcoming_tools.dart';
-import 'package:budget_app/features/budgets/budget_limit_service.dart';
-import 'package:budget_app/features/budgets/budget_save_service.dart';
-import 'package:budget_app/features/upcoming/affordability_service.dart';
-import 'package:budget_app/features/upcoming/upcoming_service.dart';
 import 'package:budget_app/features/accounts/account_service.dart';
 import 'package:budget_app/features/agent/agent/agent_loop.dart';
 import 'package:budget_app/features/agent/agent/context_builder.dart';
@@ -19,13 +12,24 @@ import 'package:budget_app/features/agent/chat/chat_repository.dart';
 import 'package:budget_app/features/agent/llm/llm_client.dart';
 import 'package:budget_app/features/agent/policy/save_policy.dart';
 import 'package:budget_app/features/agent/settings/agent_settings.dart';
+import 'package:budget_app/features/agent/tools/account_tools.dart';
+import 'package:budget_app/features/agent/tools/budget_tools.dart';
+import 'package:budget_app/features/agent/tools/category_tools.dart';
 import 'package:budget_app/features/agent/tools/entry_tools.dart';
 import 'package:budget_app/features/agent/tools/read_tools.dart';
+import 'package:budget_app/features/agent/tools/settings_tools.dart';
 import 'package:budget_app/features/agent/tools/tool_registry.dart';
+import 'package:budget_app/features/agent/tools/tool_spec.dart' show ToolOk;
+import 'package:budget_app/features/agent/tools/upcoming_tools.dart';
+import 'package:budget_app/features/budgets/budget_limit_service.dart';
+import 'package:budget_app/features/budgets/budget_save_service.dart';
 import 'package:budget_app/features/fx/fx_service.dart';
 import 'package:budget_app/features/fx/rates_api.dart';
 import 'package:budget_app/features/ledger/deletion_service.dart';
+import 'package:budget_app/features/ledger/ledger_errors.dart';
 import 'package:budget_app/features/ledger/ledger_service.dart';
+import 'package:budget_app/features/upcoming/affordability_service.dart';
+import 'package:budget_app/features/upcoming/upcoming_service.dart';
 import 'package:decimal/decimal.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,6 +69,7 @@ class _FaultChat extends ChatRepository {
 
 void main() {
   late AppDatabase db;
+  late Future<void> Function() closeFixture;
   late DateTime now;
   late LedgerService ledger;
   late DeletionService deletion;
@@ -78,7 +83,10 @@ void main() {
   setUp(() async {
     now = DateTime(2026, 11, 28, 21, 44, 35);
     db = AppDatabase(NativeDatabase.memory());
-    addTearDown(db.close);
+    final initial = db;
+    Future<void>? closing;
+    closeFixture = () => closing ??= initial.close();
+    addTearDown(closeFixture);
     await db.seedIfEmpty();
     final accounts = await db.select(db.accounts).get();
     wechat = accounts.firstWhere((row) => row.name == 'WeChat').id;
@@ -152,6 +160,1787 @@ void main() {
       client.requests[request].messages.whereType<ToolMessage>();
   Map<String, Object?> result(ToolMessage message) =>
       (jsonDecode(message.jsonContent) as Map).cast<String, Object?>();
+
+  for (final reverse in [false, true]) {
+    test('R1 Xian ticket stays single across budgets and reads reverse=$reverse', () async {
+      final bank = (await context.accounts())
+          .singleWhere((a) => a.name == 'Bank card')
+          .id;
+      await AccountService(db)
+          .setOpeningBalance(bank, const Money(500000, 'CNY'));
+      final transport = (await context.build()).categories
+          .singleWhere((c) => c.name == 'Transport')
+          .id;
+      final budgets = BudgetLimitService(
+        db,
+        ledger,
+        FxService(db, _Rates(), clock: () => now),
+        clock: () => now,
+      );
+      registerBudgetTools(tools, db, budgets, clock: () => now);
+      final ticket = toolCall('add_expense', {
+        'account_id': bank,
+        'category_id': transport,
+        'currency': 'CNY',
+        'amount': '213',
+        'note': 'Train ticket to Xian',
+      }, id: 'ticket');
+      Future<void> check(int id) async {
+        expect((await entries()).map((t) => t.id), [id]);
+        expect(
+          (await ledger.balances())
+              .singleWhere((a) => a.account.id == bank)
+              .balance
+              .minor,
+          478700,
+        );
+        final month = await ledger.accountMonth(bank, now);
+        expect([month.moneyIn.minor, month.moneyOut.minor], [0, 21300]);
+        final spending = await ledger.spending(
+          DateTime(2026, 11),
+          DateTime(2026, 12),
+        );
+        expect(spending.categories.single.categoryName, 'Transport');
+        expect(spending.total.minor, 21300);
+        expect((await ledger.worth()).total!.minor, 478700);
+      }
+
+      await loopWith([
+        () => calls([ticket]),
+        () => reply('Ticket.'),
+      ]).send('Train ticket to Xian 213rmb from Bank');
+      final id = (await entries()).single.id;
+      await check(id);
+      for (final amount in ['1000', '800']) {
+        final budget = toolCall('set_budget_limit', {
+          'category_id': food,
+          'currency': 'CNY',
+          'amount': amount,
+        }, id: 'budget');
+        final batch = [ticket, budget, ticket, budget];
+        final agent = loopWith([
+          () => calls(reverse ? batch.reversed.toList() : batch),
+          if (reverse)
+            () => throw const LlmException(LlmErrorKind.network, 'offline')
+          else
+            () => reply('Review the budget.'),
+        ]);
+        await agent.send('Set my food budget ${amount}rmb');
+        await check(id);
+        final action = (await latest()).actions
+            .where((a) => a.kind != 'error')
+            .single;
+        expect(action.toolName, 'set_budget_limit');
+        expect(action.status, 'pending');
+        await agent.confirm(action.id);
+        expect(
+          (await budgets.status(now)).single.limit.minor,
+          int.parse(amount) * 100,
+        );
+        await check(id);
+        chat = ChatRepository(db, clock: () => now);
+        await loopWith([
+          () => calls([ticket, budget]),
+          () => reply(),
+        ]).retry(action.turnId);
+        expect(client.requests.isNotEmpty, reverse);
+        expect(
+          (await latest()).actions
+              .where((a) => a.kind != 'error')
+              .single
+              .status,
+          'confirmed',
+        );
+        expect((await budgets.status(now)).single.spent.minor, 0);
+        await check(id);
+      }
+      await loopWith([
+        () => calls([
+          ticket,
+          toolCall('get_entries', {'kind': 'expense', 'limit': 5}),
+        ]),
+        () => reply('Two expenses.'),
+      ]).send(
+        'Show me my last five expenses with their account and category names.',
+      );
+      await check(id);
+      expect(
+        (await latest()).replies.single.text,
+        contains('Matching entries: 1'),
+      );
+      expect(
+        (await latest()).replies.single.text,
+        isNot(contains('Two expenses')),
+      );
+      expect(
+        (await latest()).actions.where(
+          (a) => a.kind == 'saved' || a.kind == 'proposed',
+        ),
+        isEmpty,
+      );
+    });
+  }
+
+  group('R1 instruction authorization', () {
+    late ToolCall income, transfer, scheduled;
+    late BudgetLimitService budgets;
+    late int transport;
+    setUp(() async {
+      final ctx = await context.build();
+      transport = ctx.categories.singleWhere((c) => c.name == 'Transport').id;
+      final refund = ctx.categories.singleWhere((c) => c.name == 'Refund').id;
+      final fx = FxService(db, _Rates(), clock: () => now);
+      budgets = BudgetLimitService(db, ledger, fx, clock: () => now);
+      registerBudgetTools(tools, db, budgets, clock: () => now);
+      registerAccountTools(tools, db);
+      registerCategoryTools(tools, db);
+      registerSettingsTools(tools, db, settings);
+      registerUpcomingTools(
+        tools,
+        db,
+        UpcomingService(db, ledger, clock: () => now),
+        BudgetSaveService(db, budgets),
+        clock: () => now,
+      );
+      income = toolCall('add_income', {
+        'account_id': wechat,
+        'category_id': refund,
+        'currency': 'CNY',
+        'amount': '28',
+      });
+      scheduled = toolCall('add_upcoming_item', {
+        ...income.arguments,
+        'kind': 'income',
+        'due_day': '2026-11-29',
+      });
+      transfer = toolCall('add_transfer', {
+        'from_account_id': wechat,
+        'to_account_id': alipay,
+        'currency': 'CNY',
+        'amount': '28',
+      });
+    });
+    Future<void> run(
+      String request,
+      List<ToolCall> batch,
+      List<String> allowed,
+    ) async {
+      await loopWith([() => calls(batch), () => reply('Done.')]).send(request);
+      final turn = await latest();
+      final actions = turn.actions.where(
+        (a) => a.kind == 'saved' || a.kind == 'proposed',
+      );
+      expect(actions.map((a) => a.toolName), allowed);
+      expect(
+        (await entries()).length,
+        actions.where((a) => a.status == 'saved').length,
+      );
+      expect(
+        (await ledger.worth()).total!.minor,
+        (allowed.contains('add_income') ? 2800 : 0) -
+            (allowed.contains('add_expense') ? 2800 : 0),
+      );
+    }
+
+    group('R1 final boundaries', () {
+      final stamp = DateTime(2026, 11, 24, 12, 30);
+      Future<int> balance(int id) async => (await ledger.balances())
+          .singleWhere((b) => b.account.id == id)
+          .balance
+          .minor;
+      Future<void> edit(
+        int id,
+        String text,
+        Map<String, Object?> fields,
+        bool valid,
+      ) async {
+        final before = await entries();
+        final agent = loopWith([
+          () => calls([
+            toolCall('edit_entry', {'entry_id': id, ...fields}),
+          ]),
+          () => reply('Review the edit.'),
+        ]);
+        await agent.send(text);
+        final turn = await latest();
+        expect(await entries(), before);
+        expect(
+          turn.actions
+              .where((a) => a.status == 'pending' || a.status == 'saved')
+              .map((a) => a.toolName),
+          [if (valid) 'edit_entry'],
+        );
+        if (valid) {
+          await agent.confirm(turn.actions.single.id);
+          expect((await latest()).actions.single.status, 'confirmed');
+        } else {
+          await agent.confirmAll(turn.user.id);
+          expect(await entries(), before);
+          expect(turn.replies.map((m) => m.text).join(), contains('?'));
+        }
+        expect((await entries()).single.id, id);
+      }
+
+      for (final (label, extra) in <(String, Map<String, Object?>)>[
+        ('note', {'note': 'Taxi'}),
+        ('clear', {'note': null}),
+        ('date', {'at': '2026-11-25T12:30'}),
+        ('time', {'at': '2026-11-24T19:30'}),
+        ('account', {'account_id': 2}),
+        ('category', {'category_id': 3}),
+        ('kind', {'kind': 'income', 'category_id': 13}),
+        ('amount only', {}),
+      ]) {
+        test('Tuesday lunch $label', () async {
+          final id = await ledger.addExpense(
+            accountId: wechat,
+            categoryId: food,
+            amount: const Money(2800, 'CNY'),
+            note: 'Tuesday lunch',
+            at: stamp,
+          );
+          final valid = extra.isEmpty;
+          await edit(id, "Change Tuesday's lunch to 30.", {
+            'amount': '30',
+            ...extra,
+          }, valid);
+          final row = (await entries()).single;
+          expect(
+            (
+              row.note,
+              row.occurredAt,
+              row.accountId,
+              row.categoryId,
+              row.kind,
+              row.amountMinor,
+            ),
+            (
+              'Tuesday lunch',
+              stamp,
+              wechat,
+              food,
+              'expense',
+              valid ? 3000 : 2800,
+            ),
+          );
+          expect(await balance(wechat), valid ? -3000 : -2800);
+          expect(await balance(alipay), 0);
+        });
+      }
+      for (final (request, note, valid) in <(String, String?, bool)>[
+        ('Change the lunch note to Team lunch', 'Team lunch', true),
+        ('Change the lunch note to Team lunch', 'Taxi', false),
+        ('Change the lunch note', 'Taxi', false),
+        ('Clear the lunch note', null, true),
+      ]) {
+        test('$request provider=$note', () async {
+          final id = await ledger.addExpense(
+            accountId: wechat,
+            categoryId: food,
+            amount: const Money(2800, 'CNY'),
+            note: 'Tuesday lunch',
+            at: stamp,
+          );
+          await edit(id, request, {'note': note}, valid);
+          expect((await entries()).single.note, valid ? note : 'Tuesday lunch');
+          expect(await balance(wechat), -2800);
+        });
+      }
+      for (final (label, extra) in <(String, Map<String, Object?>)>[
+        ('received', {'received_amount': '99'}),
+        ('rate', {'rate': '0.03'}),
+        ('destination', {'to_account_id': 2, 'received_amount': '25'}),
+        ('unchanged', {}),
+      ]) {
+        test('transfer $label', () async {
+          final id = await ledger.addTransfer(
+            fromAccountId: 5,
+            toAccountId: wechat,
+            amount: const Money(100000, 'PKR'),
+            received: const Money(2500, 'CNY'),
+            at: stamp,
+          );
+          await edit(id, 'Change the transfer to 1200 PKR', {
+            'amount': '1200',
+            ...extra,
+          }, extra.isEmpty);
+          expect(await balance(5), extra.isEmpty ? -120000 : -100000);
+          expect(await balance(wechat), 2500);
+          expect(await balance(alipay), 0);
+          expect((await entries()).single.toAmountMinor, 2500);
+        });
+      }
+      for (final (request, key, value, valid) in [
+        ('Change the transfer rate to 0.03', 'rate', '0.03', true),
+        ('Change the transfer rate to 0.03', 'rate', '0.04', false),
+        (
+          'Change the transfer received amount to ¥30',
+          'received_amount',
+          '30',
+          true,
+        ),
+        (
+          'Change the transfer received amount to ¥30',
+          'received_amount',
+          '31',
+          false,
+        ),
+      ]) {
+        test('$request provider=$value', () async {
+          final id = await ledger.addTransfer(
+            fromAccountId: 5,
+            toAccountId: wechat,
+            amount: const Money(100000, 'PKR'),
+            received: const Money(2500, 'CNY'),
+            at: stamp,
+          );
+          await edit(id, request, {key: value}, valid);
+          expect(await balance(5), -100000);
+          expect(await balance(wechat), valid ? 3000 : 2500);
+        });
+      }
+      test('same currency transfer derives new proceeds', () async {
+        final id = await ledger.addTransfer(
+          fromAccountId: wechat,
+          toAccountId: alipay,
+          amount: const Money(2800, 'CNY'),
+          at: stamp,
+        );
+        await edit(id, 'Change the transfer to 30', {'amount': '30'}, true);
+        expect(await balance(wechat), -3000);
+        expect(await balance(alipay), 3000);
+      });
+      for (final (question, price) in [
+        (
+          'How do I create an account and record ¥15 for lunch from WeChat?',
+          15,
+        ),
+        ('How can I open Hazir and add ¥20 for dinner?', 20),
+        ('Show me how to select WeChat and record ¥15 for lunch.', 15),
+        ('Tell me how to choose Food and add ¥30 for groceries.', 30),
+        ('How do I check my balance and log a ¥10 expense?', 10),
+        (
+          'What steps should I follow to open WeChat and record ¥15 for coffee?',
+          15,
+        ),
+        (
+          'Show me an example of how to add an account and record an expense.',
+          15,
+        ),
+        ('Explain how to create a budget and add ¥20 for dinner.', 20),
+      ]) {
+        test(question, () async {
+          final a = loopWith([
+            () => calls([expense(amount: '$price')]),
+            () => reply('Tap + and choose Expense.'),
+          ]);
+          await a.send(question);
+          final turn = await latest();
+          expect(await entries(), isEmpty);
+          expect(
+            turn.actions.where(
+              (a) => a.status == 'pending' || a.status == 'saved',
+            ),
+            isEmpty,
+          );
+          expect(await balance(wechat), 0);
+          expect(turn.replies.map((m) => m.text).join(), contains('Tap +'));
+        });
+      }
+      for (final (request, price, account) in [
+        (
+          'How much have I spent today, and record ¥15 for lunch from WeChat?',
+          15,
+          1,
+        ),
+        ('Show my Food spending and add ¥20 for dinner from Alipay.', 20, 2),
+        ('Check my balance and then record ¥10 for coffee.', 10, 1),
+        ('List my last five expenses and record ¥30 for groceries.', 30, 1),
+      ]) {
+        test(request, () async {
+          await loopWith([
+            () => calls([
+              toolCall('add_expense', {
+                'account_id': account,
+                'amount': '$price',
+                'currency': 'CNY',
+                'category_id': price == 30 ? 2 : food,
+              }),
+            ]),
+            reply,
+          ]).send(request);
+          expect((await latest()).actions.single.status, 'saved');
+          expect((await entries()).single.amountMinor, price * 100);
+          expect(await balance(account), -price * 100);
+        });
+      }
+    });
+    group('R1 review identity', () {
+      late UpcomingService service;
+      setUp(() {
+        now = DateTime(2026, 11, 25, 12);
+        service = UpcomingService(db, ledger, clock: () => now);
+      });
+      Future<void> preview(String request, ToolCall call, bool allowed) async {
+        final original = await entries();
+        final before = await service.occurrences();
+        final schedules = await db.select(db.upcomingSchedules).get();
+        final loop = loopWith([
+          () => calls([call]),
+          reply,
+        ]);
+        await loop.send(request);
+        final turn = await latest();
+        expect(
+          turn.actions
+              .where((a) => a.status == 'pending' || a.status == 'saved')
+              .map((a) => a.toolName),
+          [if (allowed) call.name],
+        );
+        if (!allowed) {
+          expect(turn.replies.map((m) => m.text).join(), contains('?'));
+          await loop.confirmAll(turn.user.id);
+        }
+        expect(await entries(), original);
+        expect(await service.occurrences(), before);
+        expect(await db.select(db.upcomingSchedules).get(), schedules);
+      }
+
+      Future<List<int>> meals() async => [
+        for (final (day, note) in [
+          (23, 'Lunch'),
+          (24, 'Lunch'),
+          (24, 'Dinner'),
+          (24, 'Coffee'),
+        ])
+          await ledger.addExpense(
+            accountId: wechat,
+            categoryId: food,
+            amount: const Money(2800, 'CNY'),
+            at: DateTime(2026, 11, day, 12),
+            note: note,
+          ),
+      ];
+      for (final (request, right, wrong, price) in [
+        ("Delete Monday's lunch expense", 0, 1, null),
+        ("Delete yesterday's lunch", 1, 0, null),
+        ("Change Tuesday's lunch to ¥30", 1, 0, '30'),
+        ('Delete the coffee expense', 3, 2, null),
+        ('Change my dinner expense to ¥35', 2, 1, '35'),
+      ]) {
+        for (final valid in [false, true]) {
+          test('$request valid=$valid', () async {
+            final ids = await meals();
+            await preview(
+              request,
+              toolCall(price == null ? 'delete_entry' : 'edit_entry', {
+                'entry_id': ids[valid ? right : wrong],
+                'amount': ?price,
+              }),
+              valid,
+            );
+            expect((await ledger.worth()).total!.minor, -11200);
+          });
+        }
+      }
+      test('multiple lunches require clarification', () async {
+        final ids = await meals();
+        await preview(
+          'Delete my lunch expense',
+          toolCall('delete_entry', {'entry_id': ids.first}),
+          false,
+        );
+      });
+      test(
+        'rejected ID remains absent after interruption, retry and reopening',
+        () async {
+          final ids = await meals();
+          final wrong = toolCall('delete_entry', {'entry_id': ids.last});
+          final a = loopWith([
+            () => calls([wrong]),
+            () => throw const LlmException(LlmErrorKind.network, 'offline'),
+          ]);
+          await a.send("Delete Monday's lunch expense");
+          final turn = (await latest()).user.id;
+          chat = ChatRepository(db, clock: () => now);
+          final b = loopWith([
+            () => calls([wrong]),
+            reply,
+          ]);
+          await b.retry(turn);
+          await b.confirmAll(turn);
+          await loopWith([
+            () => calls([wrong]),
+            reply,
+          ]).send('Yes');
+          expect(
+            (await chat.actionsForTurn(turn))
+                .where((a) => a.kind == 'proposed'),
+            isEmpty,
+          );
+          expect((await latest()).actions, isEmpty);
+          expect((await entries()).map((e) => e.id), ids);
+        },
+      );
+      test('Delete that entry follows one actual receipt', () async {
+        await meals();
+        await loopWith([
+          () => calls([expense()]),
+          reply,
+        ]).send('Lunch 28 from WeChat');
+        final id = (await latest()).actions.single.transactionId!;
+        await preview(
+          'Delete that entry',
+          toolCall('delete_entry', {'entry_id': id}),
+          true,
+        );
+      });
+      Future<int> bill(String note) => service.createSchedule(
+        TransactionDraft(
+          kind: 'expense',
+          accountId: wechat,
+          categoryId: food,
+          amount: const Money(5000, 'CNY'),
+          at: DateTime(2026, 11, 26),
+          note: note,
+        ),
+        repeat: UpcomingRepeat.monthly,
+      );
+      for (final (request, target, op, rule) in [
+        ('Skip Electricity', 'Electricity', 'skip_upcoming', false),
+        (
+          'Delete Internet from Upcoming',
+          'Internet',
+          'delete_upcoming_item',
+          false,
+        ),
+        ('Mark Rent paid', 'Rent', 'mark_upcoming_paid', false),
+        (
+          'Change Electricity to ¥75',
+          'Electricity',
+          'update_upcoming_item',
+          false,
+        ),
+        (
+          "Skip only tomorrow's Electricity payment",
+          'Electricity',
+          'skip_upcoming',
+          false,
+        ),
+        (
+          'Stop the monthly Internet schedule',
+          'Internet',
+          'delete_upcoming_item',
+          true,
+        ),
+      ]) {
+        for (final valid in [false, true]) {
+          test('$request valid=$valid', () async {
+            final rules = {
+              for (final name in ['Electricity', 'Internet', 'Rent'])
+                name: await bill(name),
+            };
+            await service.materializeThrough(DateTime(2026, 11, 26));
+            final name = valid
+                ? target
+                : rules.keys.firstWhere((n) => n != target);
+            final id = rule
+                ? rules[name]!
+                : (await service.pendingOccurrences())
+                      .singleWhere((e) => e.note == name)
+                      .id;
+            await preview(
+              request,
+              toolCall(op, {
+                (rule ? 'schedule_id' : 'occurrence_id'): id,
+                if (op == 'update_upcoming_item') 'amount': '75',
+              }),
+              valid,
+            );
+          });
+        }
+      }
+      test(
+        'schedule without the requested change cannot invent an amount',
+        () async {
+          final id = await bill('Electricity');
+          await preview(
+            'Change the schedule',
+            toolCall('update_upcoming_item', {
+              'schedule_id': id,
+              'amount': '75',
+            }),
+            false,
+          );
+        },
+      );
+      test('schedule amount edit retains matching explicit anchor', () async {
+        final id = await bill('Electricity');
+        await service.materializeThrough(DateTime(2026, 12, 26));
+        await preview(
+          "Change tomorrow's Electricity schedule amount to ¥75",
+          toolCall('update_upcoming_item', {
+            'schedule_id': id,
+            'amount': '75',
+            'due_day': '2026-11-26',
+          }),
+          true,
+        );
+      });
+      test(
+        'skip the selected date and reject next month on the same rule',
+        () async {
+          await bill('Electricity');
+          await service.materializeThrough(DateTime(2026, 12, 26));
+          final items = await service.pendingOccurrences();
+          for (final item in items) {
+            await preview(
+              "Skip only tomorrow's Electricity payment",
+              toolCall('skip_upcoming', {'occurrence_id': item.id}),
+              item.dueDay == '2026-11-26',
+            );
+          }
+        },
+      );
+      test('skip cannot create a duplicate scheduled bill', () async {
+        await bill('Electricity');
+        await preview(
+          'Skip tomorrow’s Electricity ¥50',
+          toolCall('add_upcoming_item', {
+            'kind': 'expense',
+            'note': 'Electricity',
+            'account_id': wechat,
+            'category_id': food,
+            'amount': '50',
+            'currency': 'CNY',
+            'due_day': '2026-11-26',
+          }),
+          false,
+        );
+      });
+      test('mark paid cannot also record a standalone expense', () async {
+        await bill('Rent');
+        await preview('Mark Rent ¥50 paid', expense(amount: '50'), false);
+      });
+      test('delete Food expense cannot delete the category', () async {
+        await preview(
+          'Delete the Food expense',
+          toolCall('delete_category', {'category_id': food}),
+          false,
+        );
+      });
+      test(
+        'reject an unsolicited date change when changing an entry amount',
+        () async {
+          final ids = await meals();
+          await preview(
+            "Change Tuesday's lunch to ¥30",
+            toolCall('edit_entry', {
+              'entry_id': ids[1],
+              'amount': '30',
+              'at': '2026-12-01T12:00',
+            }),
+            false,
+          );
+        },
+      );
+      test(
+        'reject unspecific recurrence instead of inventing a one-time bill',
+        () async {
+          await preview(
+            'Schedule recurring Electricity ¥50 tomorrow',
+            toolCall('add_upcoming_item', {
+              'kind': 'expense',
+              'note': 'Electricity',
+              'account_id': wechat,
+              'category_id': food,
+              'amount': '50',
+              'currency': 'CNY',
+              'due_day': '2026-11-26',
+              'repeat': 'none',
+            }),
+            false,
+          );
+        },
+      );
+      test(
+        'wrong date cannot be used to locate another schedule for amount edit',
+        () async {
+          final id = await bill('Electricity');
+          await preview(
+            'Change December 25 Electricity schedule amount to ¥75',
+            toolCall('update_upcoming_item', {
+              'schedule_id': id,
+              'amount': '75',
+              'due_day': '2026-12-25',
+            }),
+            false,
+          );
+        },
+      );
+      test('multiple pending dates need clarification', () async {
+        await bill('Electricity');
+        await service.materializeThrough(DateTime(2026, 12, 26));
+        await preview(
+          'Skip Electricity',
+          toolCall('skip_upcoming', {
+            'occurrence_id': (await service.pendingOccurrences()).first.id,
+          }),
+          false,
+        );
+      });
+      test('do not take move source from unrelated sentence', () async {
+        await bill('Electricity');
+        await preview(
+          'WeChat is my main account. Move Upcoming to Alipay',
+          toolCall('move_upcoming_account_links', {
+            'account_id': wechat,
+            'to_account_id': alipay,
+          }),
+          false,
+        );
+      });
+      test('move source is bound to its own clause', () async {
+        await bill('Electricity');
+        await preview(
+          'Move Upcoming from WeChat to Alipay',
+          toolCall('move_upcoming_account_links', {
+            'account_id': wechat,
+            'to_account_id': alipay,
+          }),
+          true,
+        );
+      });
+      test('destination category is not the category to delete', () async {
+        await preview(
+          'Delete Food, moving entries to Transport',
+          toolCall('delete_category', {'category_id': transport}),
+          false,
+        );
+      });
+      test('account mention is not an instruction to delete it', () async {
+        await preview(
+          'Delete the lunch from WeChat',
+          toolCall('delete_account', {'account_id': wechat}),
+          false,
+        );
+      });
+      test('category name shared by two kinds needs clarification', () async {
+        final other = (await context.build()).categories.firstWhere(
+          (c) => c.name == 'Other',
+        );
+        await preview(
+          'Delete Other',
+          toolCall('delete_category', {'category_id': other.id}),
+          false,
+        );
+      });
+    });
+    group('R1 review recurrence', () {
+      setUp(() {
+        now = DateTime(2026, 11, 25, 12);
+      });
+      for (final (request, note, price, day, repeat, bad) in [
+        (
+          'One-time ¥50 electricity tomorrow',
+          'Electricity',
+          '50',
+          '2026-11-26',
+          'none',
+          'monthly',
+        ),
+        ('Monthly rent ¥800', 'Rent', '800', '2026-11-26', 'monthly', 'none'),
+        (
+          'Weekly transport ¥30',
+          'Transport',
+          '30',
+          '2026-11-26',
+          'weekly',
+          'yearly',
+        ),
+        (
+          'Schedule one-time ¥50 Electricity tomorrow',
+          'Electricity',
+          '50',
+          '2026-11-26',
+          'none',
+          'weekly',
+        ),
+        (
+          'Schedule monthly rent ¥800',
+          'Rent',
+          '800',
+          '2026-11-26',
+          'monthly',
+          'none',
+        ),
+        (
+          'Schedule weekly Transport ¥30',
+          'Transport',
+          '30',
+          '2026-11-26',
+          'weekly',
+          'yearly',
+        ),
+      ]) {
+        for (final valid in [true, false]) {
+          test('$request valid=$valid', () async {
+            final category =
+                (await context.build()).categories
+                    .where((c) => c.name == note)
+                    .firstOrNull
+                    ?.id ??
+                food;
+            await run(
+              request,
+              [
+                toolCall('add_upcoming_item', {
+                  'kind': 'expense',
+                  'note': note,
+                  'account_id': wechat,
+                  'category_id': category,
+                  'amount': price,
+                  'currency': 'CNY',
+                  'due_day': day,
+                  'repeat': valid ? repeat : bad,
+                }),
+              ],
+              [if (valid) 'add_upcoming_item'],
+            );
+            expect(await db.select(db.upcomingSchedules).get(), isEmpty);
+          });
+        }
+      }
+      for (final (request, day, note, valid) in [
+        (
+          'Schedule Electricity ¥50 tomorrow',
+          '2026-12-02',
+          'Electricity',
+          false,
+        ),
+        ('Schedule Electricity ¥50 tomorrow', '2026-11-26', 'Internet', false),
+        (
+          'Schedule ¥50 Electricity due December 25',
+          '2026-12-26',
+          'Electricity',
+          false,
+        ),
+        (
+          'Schedule ¥50 Electricity due December 25',
+          '2026-12-25',
+          'Electricity',
+          true,
+        ),
+        (
+          'Schedule expected income ¥50 tomorrow',
+          '2026-11-26',
+          'Electricity',
+          false,
+        ),
+      ]) {
+        test('$request $day $note', () async {
+          await run(
+            request,
+            [
+              toolCall('add_upcoming_item', {
+                'kind': 'expense',
+                'note': note,
+                'account_id': wechat,
+                'category_id': food,
+                'amount': '50',
+                'currency': 'CNY',
+                'due_day': day,
+              }),
+            ],
+            [if (valid) 'add_upcoming_item'],
+          );
+        });
+      }
+      for (final change in <String, Object?>{
+        'repeat': 'weekly',
+        'due_day': '2026-12-25',
+        'note': 'Internet',
+        'account_id': 2,
+        'category_id': 2,
+        'kind': 'income',
+        'none': null,
+      }.entries) {
+        test('amount only cannot change ${change.key}', () async {
+          final service = UpcomingService(db, ledger, clock: () => now);
+          final id = await service.createSchedule(
+            TransactionDraft(
+              kind: 'expense',
+              accountId: wechat,
+              categoryId: food,
+              amount: const Money(5000, 'CNY'),
+              at: DateTime(2026, 11, 26),
+              note: 'Electricity',
+            ),
+            repeat: UpcomingRepeat.monthly,
+          );
+          final before = await service.schedule(id);
+          await run(
+            'Change Electricity schedule amount only to ¥75',
+            [
+              toolCall('update_upcoming_item', {
+                'schedule_id': id,
+                'amount': '75',
+                if (change.value != null) change.key: change.value,
+                if (change.key == 'kind') 'category_id': 13,
+              }),
+            ],
+            [if (change.key == 'none') 'update_upcoming_item'],
+          );
+          expect(await service.schedule(id), before);
+        });
+      }
+      for (final request in [
+        'Skip one occurrence of the Electricity schedule',
+        'Delete one occurrence of the Electricity schedule',
+        'Delete tomorrow’s Electricity payment',
+        'Stop the weekly Electricity schedule',
+      ]) {
+        test(request, () async {
+          final service = UpcomingService(db, ledger, clock: () => now);
+          final id = await service.createSchedule(
+            TransactionDraft(
+              kind: 'expense',
+              accountId: wechat,
+              categoryId: food,
+              amount: const Money(5000, 'CNY'),
+              at: DateTime(2026, 11, 26),
+              note: 'Electricity',
+            ),
+            repeat: UpcomingRepeat.monthly,
+          );
+          await run(request, [
+            toolCall('delete_upcoming_item', {'schedule_id': id}),
+          ], []);
+        });
+      }
+    });
+    group('R1 review language', () {
+      for (final (request, price, account) in [
+        ('5 RMB for drying clothes in WeChat.', 5, 1),
+        ('10 RMB for printing documents from WeChat.', 10, 1),
+        ('15 RMB haircut from Alipay.', 15, 2),
+        ('8 RMB laundry from Bank card.', 8, 3),
+        ('20 RMB medicine from WeChat.', 20, 1),
+        ('6 RMB bottled water from WeChat.', 6, 1),
+        ('3 subway wechat transport.', 3, 1),
+        ('Add 5 RMB expense of fruit in food category WeChat.', 5, 1),
+        ('Record a ¥20 expense from my WeChat account.', 20, 1),
+        ('I spent 12 RMB on stationery from Alipay.', 12, 2),
+        ('Can you please record ¥15 for printing from WeChat?', 15, 1),
+        (
+          'How much have I spent today, and record ¥15 for lunch from WeChat?',
+          15,
+          1,
+        ),
+        ('Show my Food spending and add ¥20 for dinner from Alipay.', 20, 2),
+      ]) {
+        test(request, () async {
+          final mixed = request.startsWith('How') || request.startsWith('Show');
+          final call = toolCall('add_expense', {
+            'account_id': account,
+            'category_id': price == 3 ? transport : food,
+            'amount': '$price',
+            'currency': 'CNY',
+            'note': 'Purchase',
+          });
+          await loopWith([
+            () => calls([
+              if (mixed) toolCall('get_entries', {'kind': 'expense'}),
+              call,
+            ]),
+            reply,
+          ]).send(request);
+          expect((await entries()).map((e) => (e.accountId, e.amountMinor)), [
+            (account, price * 100),
+          ]);
+          expect((await latest()).actions.single.status, 'saved');
+          expect((await ledger.worth()).total!.minor, -price * 100);
+        });
+      }
+      for (final question in [
+        'How much did I spend on lunch?',
+        'Did I spend ¥15 yesterday?',
+        'If I spend ¥20 on dinner, how much will remain?',
+        'Can I afford a ¥100 purchase?',
+        'Do not record this expense.',
+        'Show my last expense without changing it.',
+        'What if I spent ¥15 from WeChat?',
+        'How much did I spend on lunch and dinner ¥15 from WeChat?',
+      ]) {
+        test(
+          question,
+          () => run(question, [
+            expense(
+              amount: question.contains('100')
+                  ? '100'
+                  : question.contains('20')
+                  ? '20'
+                  : '15',
+            ),
+          ], []),
+        );
+      }
+      for (final text in [
+        'Lunch please',
+        'Prepare four expenses',
+        'Change the schedule',
+      ]) {
+        test('missing facts $text', () async {
+          await run(text, [expense()], []);
+          expect((await latest()).replies.single.text, contains('?'));
+        });
+      }
+    });
+    test('R1 purchase cannot borrow budget price or family', () async {
+      final budget = toolCall('set_budget_limit', {
+        'category_id': food,
+        'amount': '800',
+        'currency': 'CNY',
+      });
+      await run(
+        'Record lunch 28 and set Food budget 800 CNY',
+        [expense(amount: '800'), budget, expense()],
+        ['set_budget_limit', 'add_expense'],
+      );
+    });
+    test(
+      'R1 wrong income target or amount cannot borrow an earlier receipt',
+      () => run('Record Refund income 30 from Alipay', [income], []),
+    );
+    test(
+      'R1 same price different operation does not authorize a settlement',
+      () async {
+        final service = UpcomingService(db, ledger, clock: () => now);
+        await service.createSchedule(
+          TransactionDraft(
+            kind: 'expense',
+            accountId: wechat,
+            categoryId: food,
+            amount: const Money(2800, 'CNY'),
+            at: now,
+          ),
+        );
+        await service.materializeThrough(now);
+        final id = (await service.pendingOccurrences()).single.id;
+        await run('Pay attention to my Food budget 28', [
+          toolCall('mark_upcoming_paid', {'occurrence_id': id, 'amount': '28'}),
+        ], []);
+      },
+    );
+    test('R1 account followup requires an actual blocked source', () async {
+      final id = await chat.addUser('Show my balances');
+      final error = await loopWith([])
+          .proposeAccountFollowup(id, 'delete_account', wechat);
+      expect(error, isNotNull);
+      expect(await chat.actionsForTurn(id), isEmpty);
+    });
+    test(
+      'R1 explicit opening balance must not also become a transaction edit',
+      () async {
+        final id = await ledger.addExpense(
+          accountId: wechat,
+          categoryId: food,
+          amount: const Money(2800, 'CNY'),
+        );
+        await loopWith([
+          () => calls([
+            toolCall('edit_entry', {'entry_id': id, 'amount': '80'}),
+            toolCall('set_opening_balance', {
+              'account_id': wechat,
+              'amount': '80',
+            }),
+          ]),
+          reply,
+        ]).send('Change WeChat opening balance to 80 CNY');
+        expect((await latest()).actions.map((a) => a.toolName), [
+          'set_opening_balance',
+        ]);
+        expect((await entries()).single.amountMinor, 2800);
+      },
+    );
+    test('R1 no orphan continuation', () async {
+      final id = await ledger.addExpense(
+        accountId: wechat,
+        categoryId: food,
+        amount: const Money(2800, 'CNY'),
+      );
+      await loopWith([
+        () => calls([
+          toolCall('edit_entry', {'entry_id': id, 'amount': '30'}),
+        ]),
+        reply,
+      ]).send('Make that 30');
+      expect((await latest()).actions, isEmpty);
+    });
+    test(
+      'R1 restricted completion cannot accept an unrelated expense',
+      () async {
+        final coffee = toolCall('add_expense', {
+          ...expense(amount: '15').arguments,
+          'note': 'Coffee',
+        });
+        await loopWith([
+          () => calls([coffee]),
+          () => reply('Coffee.'),
+          () => calls([expense(amount: '213')]),
+        ]).send('Record two coffees at ¥15 each from WeChat');
+        expect((await entries()).map((e) => e.amountMinor), [1500]);
+        expect((await latest()).actions.single.status, 'saved');
+      },
+    );
+    test('R1 transfer destination amount cannot silently change', () async {
+      final source = (await context.accounts())
+          .singleWhere((a) => a.currency == 'USD')
+          .id;
+      final bad = toolCall('add_transfer', {
+        'from_account_id': source,
+        'to_account_id': wechat,
+        'currency': 'USD',
+        'amount': '5',
+        'received_amount': '50',
+        'received_currency': 'CNY',
+      });
+      await run(r'Transfer $5 from USD account to WeChat receiving ¥36', [
+        bad,
+      ], []);
+    });
+    test(
+      'R1 Bank shorthand does not authorize WeChat',
+      () => run('Train ticket to Xian 213rmb from Bank', [
+        expense(amount: '213'),
+      ], []),
+    );
+    test(
+      'R1 restricted completion cannot switch to an unrelated tool',
+      () async {
+        await loopWith([
+          () => calls([expense(amount: '15')]),
+          () => reply('Coffee.'),
+          () => calls([income]),
+        ]).send('Record two coffees at ¥15 each from WeChat');
+        expect((await entries()).map((e) => e.amountMinor), [1500]);
+        expect((await latest()).actions.single.status, 'saved');
+      },
+    );
+    test(
+      'R1 unsupported purchase sibling does not suppress valid budget',
+      () async {
+        final budget = toolCall('set_budget_limit', {
+          'category_id': food,
+          'amount': '800',
+          'currency': 'CNY',
+        });
+        await run(
+          'Set Food budget 800 CNY',
+          [
+            toolCall('create_account', {'name': 'Spare', 'currency': 'CNY'}),
+            budget,
+          ],
+          ['set_budget_limit'],
+        );
+      },
+    );
+    test(
+      'R1 no provider-invented price in an Upcoming proposal',
+      () => run('Schedule expected income', [scheduled], []),
+    );
+    test(
+      'R1 unrelated deletion cannot produce blocked followup actions',
+      () async {
+        final service = UpcomingService(db, ledger, clock: () => now);
+        await service.createSchedule(
+          TransactionDraft(
+            kind: 'expense',
+            accountId: wechat,
+            categoryId: food,
+            amount: const Money(2800, 'CNY'),
+            at: now,
+          ),
+        );
+        await run('Show my spending', [
+          toolCall('delete_account', {'account_id': wechat}),
+        ], []);
+      },
+    );
+    test('R1 edit target must match the requested transaction', () async {
+      final id = await ledger.addExpense(
+        accountId: wechat,
+        categoryId: transport,
+        amount: const Money(2800, 'CNY'),
+        note: 'Train',
+      );
+      await loopWith([
+        () => calls([
+          toolCall('edit_entry', {'entry_id': id, 'amount': '30'}),
+        ]),
+        reply,
+      ]).send('Change my lunch to 30');
+      expect((await latest()).actions, isEmpty);
+      expect((await entries()).single.amountMinor, 2800);
+    });
+    test(
+      'R1 stale reference after a report is not authority to edit',
+      () async {
+        final id = await ledger.addExpense(
+          accountId: wechat,
+          categoryId: food,
+          amount: const Money(2800, 'CNY'),
+        );
+        await loopWith([() => reply('Two entries.')]).send('Show my expenses');
+        await loopWith([
+          () => calls([
+            toolCall('edit_entry', {'entry_id': id, 'amount': '30'}),
+          ]),
+          reply,
+        ]).send('Make that 30');
+        expect((await latest()).actions, isEmpty);
+      },
+    );
+    test(
+      'R1 no unrelated proposal during a settings instruction',
+      () => run('Change my main currency to USD', [
+        toolCall('set_main_currency', {'currency': 'PKR'}),
+        toolCall('set_large_amount_threshold', {
+          'amount': '1',
+          'currency': 'USD',
+        }),
+      ], []),
+    );
+    test(
+      'R1 reporting cannot silently schedule or post',
+      () => run('Could you tell me my expected income 28 tomorrow?', [
+        scheduled,
+        income,
+      ], []),
+    );
+    test(
+      'R1 unknown card expense cannot use a different account',
+      () => run('Record Food 28 from UnknownCard', [expense()], []),
+    );
+    test(
+      'R1 independent mixed scope even with repeated rejected calls',
+      () async {
+        final budget = toolCall('set_budget_limit', {
+          'category_id': food,
+          'currency': 'CNY',
+          'amount': '800',
+        });
+        await run(
+          'Set my Food budget 800 CNY and record lunch 28 from WeChat',
+          [income, income, budget, expense()],
+          ['set_budget_limit', 'add_expense'],
+        );
+      },
+    );
+    test(
+      'R1 no unrelated income target from another turn',
+      () => run('Add income 28 from WeChat to Alipay', [income], []),
+    );
+    test(
+      'R1 one requested bill cannot become both a payment and a schedule',
+      () async {
+        final service = UpcomingService(db, ledger, clock: () => now);
+        await service.createSchedule(
+          TransactionDraft(
+            kind: 'expense',
+            accountId: wechat,
+            categoryId: food,
+            amount: const Money(2800, 'CNY'),
+            at: now,
+          ),
+        );
+        await service.materializeThrough(now);
+        final id = (await service.pendingOccurrences()).single.id;
+        await run('Schedule an expense 28 to pay tomorrow', [
+          toolCall('mark_upcoming_paid', {'occurrence_id': id}),
+        ], []);
+      },
+    );
+    test(
+      'R1 creation of a scheduled expense must respect the requested day',
+      () => run('Schedule refund income 28 on 2026-11-30 to WeChat', [
+        scheduled,
+      ], []),
+    );
+    test('R1 cannot label one transfer as two separate proposals', () async {
+      final second = toolCall('add_transfer', {
+        ...transfer.arguments,
+        'summary': 'Different words',
+      });
+      await run(
+        'Transfer 28 from WeChat to Alipay',
+        [transfer, second],
+        ['add_transfer'],
+      );
+    });
+    test(
+      'R1 budget duplicate with rewritten summary gets only one proposal',
+      () async {
+        final first = toolCall('set_budget_limit', {
+          'category_id': food,
+          'amount': '800',
+          'currency': 'CNY',
+        });
+        final second = toolCall('set_budget_limit', {
+          ...first.arguments,
+          'summary': 'Another summary',
+          'amount': '800.00',
+        });
+        await run(
+          'Set Food budget 800 CNY',
+          [first, second],
+          ['set_budget_limit'],
+        );
+      },
+    );
+    test(
+      'R1 two separate existing receipts do not resolve a singular follow-up',
+      () async {
+        await loopWith([
+          () => calls([expense(), expense()]),
+          reply,
+        ]).send('Two lunches 28 each');
+        final before = await entries();
+        expect(before, hasLength(2));
+        await loopWith([
+          () => calls([
+            toolCall('delete_entry', {'entry_id': before.first.id}),
+          ]),
+          reply,
+        ]).send('Delete that entry');
+        expect((await latest()).actions, isEmpty);
+        expect(await entries(), before);
+      },
+    );
+    test(
+      'R1 question about past income cannot create a proposal',
+      () => run('Was my refund income 28?', [income], []),
+    );
+    test(
+      'R1 one expense cannot consume another category via a matching price',
+      () => run('Record ¥28 lunch from WeChat', [
+        toolCall('add_expense', {
+          ...expense().arguments,
+          'category_id': transport,
+        }),
+      ], []),
+    );
+    test('R1 ambiguous edit cannot hide a changed account', () async {
+      final id = await ledger.addExpense(
+        accountId: wechat,
+        categoryId: food,
+        amount: const Money(2800, 'CNY'),
+      );
+      await loopWith([
+        () => calls([
+          toolCall('edit_entry', {
+            'entry_id': id,
+            'amount': '30',
+            'account_id': alipay,
+          }),
+        ]),
+        reply,
+      ]).send('Change my lunch to 30');
+      expect((await latest()).actions, isEmpty);
+      expect((await entries()).single.accountId, wechat);
+    });
+    test(
+      'expense excludes income even at equal price',
+      () => run('Lunch 28', [income, expense()], ['add_expense']),
+    );
+    test(
+      'transfer excludes independent postings',
+      () => run(
+        'Transfer 28 from WeChat to Alipay',
+        [income, expense(), transfer],
+        ['add_transfer'],
+      ),
+    );
+    test(
+      'scheduled receipt excludes immediate income',
+      () => run(
+        'Schedule refund income 28 tomorrow to WeChat',
+        [income, scheduled],
+        ['add_upcoming_item'],
+      ),
+    );
+    test(
+      'reads cannot create executable proposals',
+      () => run('Show my spending for November', [
+        toolCall('archive_account', {'account_id': wechat}),
+        toolCall('delete_category', {'category_id': food}),
+        toolCall('set_main_currency', {'currency': 'USD'}),
+        scheduled,
+        expense(amount: '600'),
+      ], []),
+    );
+    test(
+      'wrong transfer direction',
+      () => run('Transfer 28 from Alipay to WeChat', [transfer], []),
+    );
+    test(
+      'wrong budget target and amount',
+      () => run('Set Food budget to 800 CNY', [
+        for (final pair in [(transport, '800'), (food, '900')])
+          toolCall('set_budget_limit', {
+            'category_id': pair.$1,
+            'currency': 'CNY',
+            'amount': pair.$2,
+          }),
+      ], []),
+    );
+    test(
+      'wrong account for deletion',
+      () => run('Delete Alipay', [
+        toolCall('delete_account', {'account_id': wechat}),
+      ], []),
+    );
+    test(
+      'wrong expense amount',
+      () => run('Lunch 15 from WeChat', [expense()], []),
+    );
+    test('wrong category', () => run('Transport 28', [expense()], []));
+    test('wrong account', () => run('Lunch 28 from Alipay', [expense()], []));
+    test(
+      'unrelated large expense cannot be proposed',
+      () => run('Set Food budget 600 CNY', [expense(amount: '600')], []),
+    );
+    test('unrelated account creation cannot repeat purchase', () async {
+      await loopWith([
+        () => calls([expense()]),
+        reply,
+      ]).send('Lunch 28');
+      await loopWith([
+        () => calls([expense()]),
+      ]).send('Create Test Savings in CNY with 100 CNY');
+      expect(await entries(), hasLength(1));
+      expect((await latest()).actions.single.toolName, 'create_account');
+    });
+    test(
+      'explicit mixed operations remain independent',
+      () => run(
+        'Record lunch 28 and income 28',
+        [income, expense()],
+        ['add_income', 'add_expense'],
+      ),
+    );
+    test('ambiguous reference cannot select a transaction', () async {
+      await loopWith([
+        () => calls([expense(), expense(amount: '15')]),
+        reply,
+      ]).send('Lunch 28 and snack 15');
+      final before = await entries();
+      expect(before, hasLength(2));
+      await loopWith([
+        () => calls([
+          toolCall('edit_entry', {'entry_id': before.first.id, 'amount': '30'}),
+        ]),
+        reply,
+      ]).send('Make that 30');
+      expect(
+        (await latest()).actions.where((a) => a.kind == 'proposed'),
+        isEmpty,
+      );
+      expect(await entries(), before);
+    });
+    test('unrelated retry cannot recreate deleted expense', () async {
+      await loopWith([
+        () => calls([expense()]),
+        reply,
+      ]).send('Lunch 28');
+      await ledger.deleteTransaction((await entries()).single.id);
+      final agent = loopWith([
+        () => throw const LlmException(LlmErrorKind.network, 'Offline'),
+        () => calls([expense(), expense()]),
+        reply,
+      ]);
+      await agent.send('Set Food budget 28');
+      await agent.retry((await latest()).user.id);
+      expect(await entries(), isEmpty);
+      expect((await latest()).actions.where((a) => a.kind != 'error'), isEmpty);
+    });
+  });
+
+  test('R1 provider may not supply a missing price', () async {
+    await loopWith([
+      () => calls([expense()]),
+      reply,
+    ]).send('Lunch please');
+    expect(await entries(), isEmpty);
+    expect((await latest()).actions, isEmpty);
+  });
+
+  for (final historyFirst in [false, true]) {
+    test(
+      'R1 persisted Bank reconciliation historyFirst=$historyFirst',
+      () async {
+        await closeFixture();
+        final dir = await Directory.systemTemp.createTemp('hazir-r1-');
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/r1.sqlite');
+        late BudgetLimitService limits;
+        late AffordabilityService affordability;
+        Future<void> open() async {
+          db = AppDatabase(NativeDatabase(file));
+          await db.seedIfEmpty();
+          final fx = FxService(db, _Rates(), clock: () => now);
+          ledger = LedgerService(db, fx, clock: () => now);
+          deletion = DeletionService(db);
+          settings = AgentSettingsRepository(db, FakeAgentKeyStore());
+          chat = ChatRepository(db, clock: () => now);
+          context = AgentContextBuilder(db, settings, clock: () => now);
+          tools = ToolRegistry();
+          registerReadTools(tools, db, ledger, fx);
+          registerEntryTools(tools, db, ledger, fx, settings, clock: () => now);
+          limits = BudgetLimitService(db, ledger, fx, clock: () => now);
+          registerBudgetTools(tools, db, limits, clock: () => now);
+          affordability = AffordabilityService(
+            db,
+            ledger,
+            fx,
+            UpcomingService(db, ledger, clock: () => now),
+            clock: () => now,
+          );
+        }
+
+        await open();
+        final bank = (await context.accounts())
+            .singleWhere((a) => a.name == 'Bank card')
+            .id;
+        final transport = (await context.build()).categories
+            .singleWhere((c) => c.name == 'Transport')
+            .id;
+        await AccountService(db)
+            .setOpeningBalance(bank, const Money(500000, 'CNY'));
+        final november = DateTime(2026, 11);
+        await limits.setLimit(transport, november, const Money(100000, 'CNY'));
+        await limits.setOverallLimit(november, const Money(200000, 'CNY'));
+        final filter = EntryFilter(
+          accountId: bank,
+          from: november,
+          to: DateTime(2026, 12),
+        );
+        final ticket = toolCall('add_expense', {
+          'account_id': bank,
+          'category_id': transport,
+          'amount': '213',
+          'currency': 'CNY',
+          'note': 'Train ticket to Xian',
+        });
+        Future<void> check(int? id, int spent, {int? lifetime}) async {
+          final balance = 500000 - (lifetime ?? spent);
+          final rows = await entries();
+          expect(rows.map((e) => e.id), [?id]);
+          if (id != null) {
+            expect(rows.single.accountId, bank);
+            expect(rows.single.categoryId, transport);
+            expect(rows.single.amountMinor, lifetime ?? spent);
+          }
+          expect(
+            (await ledger.entryRows(filter)).map((e) => e.transaction.id),
+            [if (spent > 0) id],
+          );
+          expect(
+            (await ledger.entryTotals(filter)).moneyOut.convertedSum.minor,
+            spent,
+          );
+          expect(
+            (await ledger.entryRows(const EntryFilter())).length,
+            rows.length,
+          );
+          final month = await ledger.accountMonth(bank, now);
+          expect([month.moneyIn.minor, month.moneyOut.minor], [0, spent]);
+          expect((await ledger.worth()).total!.minor, balance);
+          expect((await affordability.calculate()).available!.minor, balance);
+          expect((await limits.overallStatus(now)).spent.minor, spent);
+          expect((await limits.status(now)).single.spent.minor, spent);
+          expect(
+            (await ledger.spending(november, DateTime(2026, 12))).total.minor,
+            spent,
+          );
+          final data = (await tools.byName('get_entries')!.run!({
+            'kind': 'expense',
+            'limit': 5,
+          }) as ToolOk).data;
+          expect((data['totals'] as Map)['count'], rows.length);
+          expect(
+            (data['entries'] as List).map((e) => e['id']),
+            rows.map((e) => e.id),
+          );
+          final read = (await tools.byName('get_spending')!.run!({
+            'period': '2026-11',
+          }) as ToolOk).data;
+          expect((read['total'] as Map)['minor'], spent);
+        }
+
+        late ChatAction receipt;
+        late int id;
+        try {
+          await check(null, 0);
+          final out = ledger
+              .watchAccountMonth(bank, now)
+              .map((e) => e.moneyOut.minor);
+          final balances = ledger.watchBalances().map(
+            (r) => r.singleWhere((e) => e.account.id == bank).balance.minor,
+          );
+          final streams = historyFirst ? [out, balances] : [balances, out];
+          final watchers = [
+            for (final s in streams) StreamIterator(s.distinct()),
+          ];
+          Future<void> observed(int spent) async {
+            for (final w in watchers) {
+              expect(
+                await w.moveNext().timeout(const Duration(seconds: 4)),
+                isTrue,
+              );
+              expect(
+                w.current,
+                streams[watchers.indexOf(w)] == out ? spent : 500000 - spent,
+              );
+            }
+          }
+
+          try {
+            await observed(0);
+            final agent = loopWith([
+              () => calls([ticket]),
+              () => throw const LlmException(LlmErrorKind.network, 'offline'),
+            ]);
+            await agent.send('Train ticket to Xian 213rmb from Bank');
+            receipt = (await latest()).actions.first;
+            id = receipt.transactionId!;
+            await observed(21300);
+            await check(id, 21300);
+          } finally {
+            for (final w in watchers) {
+              await w.cancel();
+            }
+          }
+        } finally {
+          await db.close();
+        }
+        await open();
+        addTearDown(db.close);
+        final agent = loopWith([
+          () => calls([ticket, ticket]),
+          reply,
+        ]);
+        await agent.retry(receipt.turnId);
+        expect(
+          (await chat.actionsForTurn(receipt.turnId))
+              .where((a) => a.kind == 'saved')
+              .single
+              .id,
+          receipt.id,
+        );
+        await check(id, 21300);
+        expect(await agent.undo(receipt.id), isTrue);
+        await check(null, 0);
+        await loopWith([
+          () => calls([ticket]),
+          reply,
+        ]).send('Set my Food budget 800rmb');
+        await check(null, 0);
+        expect(await agent.restore(receipt.id, generation: 1), isTrue);
+        await check(id, 21300);
+        Future<void> edit(DateTime day) => ledger.replaceTransaction(
+          id,
+          TransactionDraft(
+            kind: 'expense',
+            accountId: bank,
+            categoryId: transport,
+            amount: const Money(21400, 'CNY'),
+            at: day,
+          ),
+        );
+        await edit(november);
+        await check(id, 21400);
+        await edit(november.subtract(const Duration(seconds: 1)));
+        await check(id, 0, lifetime: 21400);
+        expect(
+          (await ledger.accountMonth(bank, DateTime(2026, 10))).moneyOut.minor,
+          21400,
+        );
+        await ledger.deleteTransaction(id);
+        await check(null, 0);
+        await loopWith([
+          () => calls([ticket]),
+          reply,
+        ]).send('Show my last five expenses');
+        await check(null, 0);
+      },
+    );
+  }
+  test('R1 equal timestamps stay distinct through History pages', () async {
+    final ids = <int>[];
+    for (var i = 0; i < 52; i++) {
+      ids.add(
+        await ledger.addExpense(
+          accountId: wechat,
+          categoryId: food,
+          amount: const Money(100, 'CNY'),
+          at: now,
+        ),
+      );
+    }
+    final f = EntryFilter(accountId: wechat);
+    expect(
+      [
+        ...(await ledger.entryRows(f)),
+        ...(await ledger.entryRows(f, offset: 50)),
+      ].map((r) => r.transaction.id),
+      ids.reversed,
+    );
+    expect((await ledger.accountMonth(wechat, now)).moneyOut.minor, 5200);
+    expect((await ledger.worth()).total!.minor, -5200);
+  });
+  test('R1 mismatched currency rejected, deliberately malformed legacy row explains one possible scope discrepancy', () async {
+    await expectLater(
+      ledger.addExpense(
+        accountId: wechat,
+        categoryId: food,
+        amount: const Money(100, 'USD'),
+      ),
+      throwsA(isA<LedgerException>()),
+    );
+    expect(await entries(), isEmpty);
+    await db.customStatement(
+      "INSERT INTO transactions(kind,account_id,category_id,amount_minor,currency,occurred_at,created_at) VALUES('expense',?,?,100,'USD',?,?)",
+      [
+        wechat,
+        food,
+        now.millisecondsSinceEpoch ~/ 1000,
+        now.millisecondsSinceEpoch ~/ 1000,
+      ],
+    );
+    expect(
+      (await ledger.entryRows(EntryFilter(accountId: wechat)))
+          .single
+          .transaction
+          .currency,
+      'USD',
+    );
+    expect((await ledger.accountMonth(wechat, now)).moneyOut.minor, 0);
+    expect(
+      (await ledger.balances())
+          .firstWhere((a) => a.account.id == wechat)
+          .balance
+          .minor,
+      0,
+    );
+    expect(
+      (await ledger.spending(
+        DateTime(2026, 11),
+        DateTime(2026, 12),
+      )).unconvertedCount,
+      1,
+    );
+  });
 
   group('Chat Upcoming move follow-ups', () {
     late UpcomingService upcoming;
@@ -480,7 +2269,7 @@ void main() {
       () => calls([expense(amount: '500')]),
       () => reply('Confirm below.'),
     ]);
-    await loop.send('Log a large expense');
+    await loop.send('Log a large expense 500');
     final action = (await latest()).actions.single;
     expect(action.status, 'pending');
     expect(action.kind, 'proposed');
@@ -616,7 +2405,7 @@ void main() {
                 ? 'You saved both expenses.'
                 : 'Your payment went through.',
           ),
-        ]).send('Lunch from WeChat');
+        ]).send('Lunch $amount from WeChat');
         final turn = await latest();
         expect(await entries(), hasLength(amount == '28' ? 1 : 0));
         if (amount == 'bad') {
@@ -1035,7 +2824,7 @@ void main() {
             () => calls([expense(amount: pending ? '500' : '28')]),
             () => reply(pending ? 'I saved it.' : 'Nothing was saved.'),
           ]);
-          await loop.send('Lunch from WeChat');
+          await loop.send('Lunch ${pending ? 500 : 28} from WeChat');
           final turn = await latest();
           expect(turn.actions.single.status, pending ? 'pending' : 'saved');
           expect(turn.replies, isEmpty);
@@ -1241,7 +3030,7 @@ void main() {
         () => calls([expense()]),
         reply,
       ]);
-      await loop.send('Log lunch');
+      await loop.send('Log lunch 28');
       final original = await latest();
       final saved = original.actions.first;
       final failed = original.actions.last;
@@ -4317,7 +6106,7 @@ void main() {
           ]),
           reply,
         ]);
-        await loop.send('Log lunch');
+        await loop.send('Log lunch $amount');
         expect((await latest()).actions, hasLength(1));
         expect(await entries(), hasLength(amount == '28' ? 1 : 0));
         expect(
@@ -4387,7 +6176,7 @@ void main() {
       () => calls([expense(amount: '500')]),
       reply,
     ]);
-    await loop.send('Large expense');
+    await loop.send('Large expense 500');
     final action = (await latest()).actions.single;
     await AccountService(db).archiveAccount(wechat);
     await loop.confirm(action.id);
@@ -4404,7 +6193,7 @@ void main() {
         () => calls([expense(amount: '500')]),
         reply,
       ]);
-      await loop.send('Large expense');
+      await loop.send('Large expense 500');
       final action = (await latest()).actions.single;
       await AccountService(db).renameAccount(wechat, 'WeChat wallet');
       await loop.confirm(action.id);
@@ -5117,7 +6906,7 @@ void main() {
       () => calls([expense()]),
       reply,
     ]);
-    await loop.send('Log lunch');
+    await loop.send('Log lunch 28');
     final action = (await latest()).actions.single;
     Future<int> balance() async => (await ledger.balances())
         .firstWhere((balance) => balance.account.id == wechat)
@@ -5137,7 +6926,7 @@ void main() {
       () => calls([expense()]),
       reply,
     ]);
-    await loop.send('Log lunch');
+    await loop.send('Log lunch 28');
     final original = (await entries()).single;
     final editLoop = loopWith([
       () => calls([
@@ -5160,7 +6949,7 @@ void main() {
         () => calls([expense()]),
         reply,
       ]);
-      await loop.send('Log lunch');
+      await loop.send('Log lunch 28');
       final action = (await latest()).actions.single;
       await deletion.deleteTransaction(action.transactionId!);
       expect(await loop.undo(action.id), isFalse);
@@ -5183,7 +6972,7 @@ void main() {
       ]);
       await loop.send('   ');
       expect(client.requests, isEmpty);
-      await loop.send('Propose lunch');
+      await loop.send('Propose lunch 500');
       final prior = await latest();
       final action = prior.actions.single;
       final running = loop.send('Another message');
@@ -5211,7 +7000,7 @@ void main() {
       () => calls([expense()]),
       reply,
     ]);
-    await loop.send('Log lunch');
+    await loop.send('Log lunch 28');
     await AccountService(db).archiveAccount(alipay);
     final block = (await context.build()).toPromptBlock();
     expect(block, startsWith('Today: Saturday 2026-11-28 21:44 (UTC'));

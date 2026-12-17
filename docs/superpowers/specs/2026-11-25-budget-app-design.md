@@ -220,6 +220,20 @@ Provider handling
 Extensibility
 - Tools are registered per module. Todos and plans later add their own tables and tools without changing the agent loop.
 
+### Current-instruction authorization (build 2011 follow-up R1)
+
+A provider call supplies a candidate operation. Before a financial entry or executable proposal is recorded, match its family and validated details against the current user instruction. Interpret account names separately from amounts and currency words. Keep scheduled obligations separate from immediate payments and receipts. An amount in a budget or a read request does not authorize posting a purchase.
+
+Only a scoped continuation can use earlier information. Examples include an answer to the immediately preceding budget-scope question, a reference to one completed transaction and the existing account-creation clarification and blocked-account flows. Confirmation operates on the pending card with its existing transactional revalidation. Undo and Restore remain explicit receipt actions.
+
+When a change cannot be matched, leave it out and ask for details. Independently supported operations can proceed. For a spending or entries lookup accompanied by rejected, unrelated calls, refresh the figures through the existing read tools. Keep the purchase-position, retry, policy, privacy and uncertain-outcome checks. Do not merge distinct transactions based on similar descriptions.
+
+For edits and deletions, check the requested description and local date against competing stored records before offering a card. Clarify when more than one record fits. Distinguish a pending obligation from its series. Check recurrence and direction and preserve details outside the requested change. A linked Upcoming move needs the source and destination in the same instruction unless the existing blocked-account flow supplies the source.
+
+A request for instructions covers its coordinated steps. Answer without tools, even if a provider suggests executing one of those steps. A transaction edit must preserve its note unless the user supplies a replacement or explicitly asks to clear it. Check provider-supplied conversion overrides independently of ledger-derived transfer proceeds.
+
+A question may precede a separate explicit logging instruction. Keep the inquiry’s numbers and account names out of the purchase evidence. A missing price still requires clarification.
+
 ### Chat currency and new accounts
 
 Chat accepts aliases for the three supported currencies. RMB, yuan, kuai, ¥, ￥, 元 and 块 identify CNY. Pakistani rupees, Rs, Rs. and ₨ identify PKR. US dollars, dollars, US$ and $ identify USD. Match supported tokens case-insensitively, including beside an amount. Explicit foreign context and conflicting evidence require clarification. Keep transfer sides independent. Use a named existing account’s currency for entries when unambiguous. Keep canonical codes and exact integer minor units in the ledger. Never exchange money implicitly to resolve a conflict.

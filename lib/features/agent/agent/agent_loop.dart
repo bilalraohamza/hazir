@@ -16,13 +16,18 @@ import '../settings/agent_settings.dart';
 import '../tools/budget_tools.dart' show budgetScopeClarification;
 import '../tools/tool_registry.dart';
 import '../tools/tool_spec.dart';
-import '../tools/write_tool.dart' show sameJsonValue;
+import '../tools/write_tool.dart' show previewChanged, sameJsonValue;
 import 'account_creation_request.dart';
 import 'ambiguous_accounts.dart';
 import 'context_builder.dart';
 import 'entry_replay.dart';
+import 'purchase_request.dart' show asksForInstructions;
 import 'system_prompt.dart';
 
+const _unrequested = ToolError(
+  'not_requested',
+  'I left out a change I couldn’t match to your instructions. Could you specify the details in a new message?',
+);
 const _newEntryTools = {'add_expense', 'add_income', 'add_transfer'};
 const _completed = {'saved', 'confirmed'};
 const _completionCheck =
@@ -128,15 +133,40 @@ class AgentLoop {
         context,
         retrying: retrying,
       );
-      final creation = await AccountCreationRequest.resolve(user, _chat);
+      final guidance = asksForInstructions(user.text);
+      final creation = guidance
+          ? null
+          : await AccountCreationRequest.resolve(user, _chat);
       final schemas = _tools.schemas();
       final replay = EntryReplay(user, context, retrying: retrying);
       (String, String)? lastFailedCall;
       for (var round = 0; round < 6; round++) {
         final response = await _llm.complete(
           messages: messages,
-          tools: schemas,
+          tools: guidance ? const [] : schemas,
         );
+        // Some providers emit calls even with tools disabled. Ask once for
+        // prose, without dispatching calls or running purchase recovery.
+        if (guidance) {
+          if (response.toolCalls.isNotEmpty && round == 0) {
+            messages.add(
+              const SystemMessage(
+                'Explain the steps only. Do not call tools or claim any change.',
+              ),
+            );
+            continue;
+          }
+          final explanation = withoutOutcomeClaims(
+            cleanAssistantText(response.text ?? ''),
+          );
+          await _chat.addAssistant(
+            user.id,
+            explanation.isEmpty || requiresReceipt(user.text, explanation)
+                ? 'I couldn’t verify those steps. Which part of Hazir would you like help with?'
+                : explanation,
+          );
+          return;
+        }
         // Only a successful original provider response reaches this branch.
         // Never dispatch provider-selected siblings or use wording correction
         // to authorize a write. Even a complete instruction only proposes.
@@ -147,7 +177,8 @@ class AgentLoop {
           await _offerAccount(user, creation);
           return;
         }
-        if (response.toolCalls.any((call) => call.name == 'create_account') &&
+        if (response.toolCalls.isNotEmpty &&
+            response.toolCalls.every((call) => call.name == 'create_account') &&
             dryRun == null) {
           await _chat.addAssistant(
             user.id,
@@ -175,14 +206,23 @@ class AgentLoop {
                 text,
                 withinLimit: round < 5,
               );
+          // An unsolicited mutation must not suppress a legitimate read or
+          // lend credibility to the provider's unverified numbers.
+          final skipped =
+              rejected.isNotEmpty &&
+              rejected.values.every((e) => e.code == _unrequested.code);
           if (historyRead != null &&
-              (completed || staleRead || replay.monthlyReport != null) &&
-              rejected.isEmpty) {
+              (skipped ||
+                  (rejected.isEmpty &&
+                      (completed ||
+                          staleRead ||
+                          replay.monthlyReport != null)))) {
             await _refreshHistory(
               user,
               context,
               historyRead,
               replay.monthlyReport,
+              skipped: skipped,
             );
             return;
           }
@@ -225,6 +265,10 @@ class AgentLoop {
             ToolMessage(call.id, call.name, jsonEncode(result.toJson())),
           );
           if (result is ToolError) {
+            if (result.code == 'not_requested') {
+              rejected[call] = result;
+              continue;
+            }
             if (result.code == excludedPurchase.code) {
               excluded = true;
               continue;
@@ -358,6 +402,10 @@ class AgentLoop {
     final cards = hasOperationCard(await _chat.actionsForTurn(turnId));
     final failures = <String>[];
     for (final e in rejected.entries) {
+      if (e.value.code == 'not_requested') {
+        failures.add(e.value.message);
+        continue;
+      }
       final what = switch (e.key.name) {
         'add_expense' =>
           cards ? 'record another expense' : 'record the expense',
@@ -441,8 +489,9 @@ class AgentLoop {
     ChatMessage user,
     AgentContext context,
     ToolCall read,
-    String? report,
-  ) async {
+    String? report, {
+    required bool skipped,
+  }) async {
     const unavailable =
         'I couldn’t refresh the figures. Please check Cash flow.';
     var answer = unavailable;
@@ -542,6 +591,7 @@ class AgentLoop {
     } on Exception {
       // A failed refresh must not cause the committed purchase to be retried.
     }
+    if (skipped) answer = '$answer\n${_unrequested.message}';
     await _chat.addAssistant(user.id, answer, noChangesNotice: false);
   }
 
@@ -762,7 +812,7 @@ class AgentLoop {
   Future<ToolResult> _runTool(
     ChatMessage user,
     ToolCall call, {
-    EntryReplay? replay,
+    required EntryReplay? replay,
     bool completing = false,
     bool destinationPicked = false,
     VoidCallback? onRecorded,
@@ -803,6 +853,8 @@ class AgentLoop {
     }
 
     final args = {...call.arguments};
+    // Only the linked picker or an explicit source/destination instruction
+    // can authorize the move. Neither can authorize a deletion.
     if (tool.name == 'move_upcoming_account_links' &&
         !destinationPicked &&
         !await _userChoseDestination(user, args)) {
@@ -811,6 +863,15 @@ class AgentLoop {
         'account_id': args['account_id'],
       });
       if (blocked is ToolError && blocked.code == 'upcoming_reference') {
+        if (replay != null &&
+            !await replay.instruction.permits(
+              _chat,
+              _context,
+              'delete_account',
+              blocked.details,
+            )) {
+          return _unrequested;
+        }
         await _chat.transaction(() => _recordBlockedDeletion(user.id, blocked));
         return blocked;
       }
@@ -853,6 +914,15 @@ class AgentLoop {
         dryRun?.onValidation(call, validation, null);
         if (tool.name == 'delete_account' &&
             validation.code == 'upcoming_reference') {
+          if (replay != null &&
+              !await replay.instruction.permits(
+                _chat,
+                _context,
+                tool.name,
+                validation.details,
+              )) {
+            return _unrequested;
+          }
           if (args['to_account_id'] != null) {
             final move = await _runTool(
               user,
@@ -862,6 +932,7 @@ class AgentLoop {
                 arguments: args,
                 rawArguments: jsonEncode(args),
               ),
+              replay: replay,
             );
             if (move is ToolOk) return move;
           }
@@ -871,6 +942,17 @@ class AgentLoop {
       }
       final preview = (validation as ToolOk).data;
       if (preview['already_resolved'] == true) return validation;
+      if (replay != null &&
+          dryRun == null &&
+          tool.name != 'move_upcoming_account_links' &&
+          !await replay.instruction.permits(
+            _chat,
+            _context,
+            tool.name,
+            preview,
+          )) {
+        return _unrequested;
+      }
       final previous =
           replay != null &&
               (_newEntryTools.contains(tool.name) || tool.name == 'edit_entry')
@@ -969,7 +1051,11 @@ class AgentLoop {
               'schedules',
               'pending',
             ].every((field) => sameJsonValue(stored[field], preview[field]))
-          : sameJsonValue(stored['arguments'], preview['arguments']);
+          : sameJsonValue(stored['arguments'], preview['arguments']) ||
+                !previewChanged(
+                  Map.of(stored)..remove('summary'),
+                  Map.of(preview)..remove('summary'),
+                );
       if (!matches) continue;
       return action.status == 'pending'
           ? _pendingResult(stored)
@@ -1055,6 +1141,28 @@ class AgentLoop {
   }) async {
     ToolError? error;
     await _whileIdle(() async {
+      final actions = await _chat.actionsForTurn(turnId);
+      final linked = actions.any(
+        (a) =>
+            _storedMap(a.argumentsJson)['account_id'] == accountId &&
+            (a.toolName == 'delete_account' &&
+                    a.status == 'failed' &&
+                    _storedMap(a.resultJson)['code'] == 'upcoming_reference' ||
+                a.toolName == 'move_upcoming_account_links' &&
+                    a.status == 'confirmed'),
+      );
+      if (!linked ||
+          !{
+            'archive_account',
+            'move_upcoming_account_links',
+            'delete_account',
+          }.contains(toolName)) {
+        error = const ToolError(
+          'not_requested',
+          'Please review this account again.',
+        );
+        return;
+      }
       final args = <String, Object?>{
         'account_id': accountId,
         'to_account_id': ?destinationId,
@@ -1067,6 +1175,8 @@ class AgentLoop {
           arguments: args,
           rawArguments: jsonEncode(args),
         ),
+        // Explicit UI choice verified against the source card above.
+        replay: null,
         destinationPicked: destinationId != null,
       );
       if (result is ToolError && result.code != 'upcoming_reference') {

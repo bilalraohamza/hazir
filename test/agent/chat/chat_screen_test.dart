@@ -111,7 +111,7 @@ void main() {
 
   Future<void> submit(
     WidgetTester tester, [
-    String text = 'Lunch please',
+    String text = 'Lunch 28 please',
   ]) async {
     await tester.enterText(composer, text);
     await tester.pump();
@@ -267,7 +267,7 @@ void main() {
       'delete identification uses recorded values transfer=$transfer',
       (t) async {
         final stamp =
-            DateTime(2026, 11, 24, 11, 42).millisecondsSinceEpoch ~/ 1000;
+            DateTime(2026, 11, 27, 11, 42).millisecondsSinceEpoch ~/ 1000;
         await fixture.db.customStatement(
           "INSERT INTO transactions(id,kind,account_id,category_id,amount_minor,currency,to_account_id,to_amount_minor,to_currency,note,occurred_at,created_at) VALUES(1000,?,?,?,?,?,?,?,?,?,?,?)",
           [
@@ -291,11 +291,11 @@ void main() {
           }),
           () => reply,
         ]);
-        await submit(t, 'Delete that entry');
+        await submit(t, 'Delete Friday lunch entry');
         await t.pumpAndSettle();
         for (final label in [
           'Friday lunch',
-          '24 Nov 2026, 11:42',
+          '27 Nov 2026, 11:42',
           if (transfer) ...[
             'Pakistani bank',
             'Alipay',
@@ -426,7 +426,7 @@ void main() {
         () => tool('edit_entry', {'entry_id': 1000, 'amount': '120'}),
         () => reply,
       ]);
-      await submit(t);
+      await submit(t, 'Change entry to 120');
       await t.pumpAndSettle();
       await t.tap(find.text('Edit'));
       await t.pumpAndSettle();
@@ -560,7 +560,7 @@ void main() {
         note: 'Special',
       );
     }
-    await submit(t, 'Change the schedule');
+    await submit(t, 'Change the schedule to 75');
     await t.pumpAndSettle();
     expect(find.text('2 updated'), findsOneWidget);
     await t.ensureVisible(find.text('Review affected items'));
@@ -639,7 +639,7 @@ void main() {
         () => expense('500'),
         () => const LlmResponse(text: stored, toolCalls: []),
       ]);
-      await submit(tester);
+      await submit(tester, 'Lunch 500');
       await tester.pumpAndSettle();
       expect((await latest()).replies.single.text, stored);
 
@@ -734,7 +734,10 @@ void main() {
         () => LlmResponse(text: null, toolCalls: calls),
         () => LlmResponse(text: stored, toolCalls: const []),
       ]);
-      await submit(tester, 'Prepare four expenses');
+      await submit(
+        tester,
+        'Education 500 and Education 501 and Food 502 and Transport 503',
+      );
       await tester.pumpAndSettle();
 
       final turn = await latest();
@@ -1072,7 +1075,11 @@ void main() {
           () => tool('add_upcoming_item', {
             'kind': kind,
             'account_id': 1,
-            'category_id': kind == 'expense' ? 1 : 13,
+            'category_id': note == 'Rent due'
+                ? 4
+                : kind == 'expense'
+                ? 1
+                : 13,
             'amount': '20',
             'currency': 'CNY',
             'due_day': DateTime(
@@ -1095,8 +1102,11 @@ void main() {
       await tap('Plan');
       await tap('Upcoming');
       await tap('Chat');
-      for (final (note, _, _, _) in items) {
-        await submit(t, 'Schedule $note');
+      for (final (note, _, kind, repeat) in items) {
+        await submit(
+          t,
+          'Schedule ${repeat == 'monthly' ? 'monthly' : ''} $kind 20 $note',
+        );
         await t.pumpAndSettle();
         expect(find.text('Confirm'), findsOneWidget);
         final before = await service.occurrences();
@@ -1203,7 +1213,7 @@ void main() {
       await scope
           .read(budgetLimitServiceProvider)
           .setOverallLimit(fixture.now, const Money(10000, 'CNY'));
-      await submit(tester);
+      await submit(tester, 'Lunch $amount');
       await tester.pumpAndSettle();
       final warning = find.text(
         'Overall and Food budgets reached $threshold%.',
@@ -1232,7 +1242,7 @@ void main() {
       await providers(tester)
           .read(budgetLimitServiceProvider)
           .setLimit(food.id, fixture.now, const Money(10000, 'CNY'));
-      await submit(tester);
+      await submit(tester, 'Lunch 500');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
@@ -1294,7 +1304,12 @@ void main() {
         await providers(t)
             .read(budgetLimitServiceProvider)
             .setLimit(food.id, fixture.now, const Money(10000, 'CNY'));
-        await submit(t);
+        await submit(t, switch (mode) {
+          'edit' => 'Change entry to 500',
+          'transfer' =>
+            'Transfer 5000 PKR from Pakistani bank to Alipay receiving 122 CNY',
+          _ => 'Lunch 500',
+        });
         await t.pumpAndSettle();
         await t.tap(find.text('Edit'));
         await t.pumpAndSettle();
@@ -1364,7 +1379,7 @@ void main() {
       () => tool('edit_entry', {'entry_id': 1000, 'at': '2026-12-12T11:42'}),
       () => reply,
     ]);
-    await submit(t, 'Move lunch to next year');
+    await submit(t, 'Move the entry to next year');
     await t.pumpAndSettle();
     expect(
       find.text('Date: 12 Dec 2025, 11:42 → 12 Dec 2026, 11:42'),
@@ -1457,7 +1472,7 @@ void main() {
         'UPDATE transactions SET amount_minor=15000 WHERE id=?',
         [id],
       );
-      await submit(t);
+      await submit(t, 'Change entry to 120');
       await t.pumpAndSettle();
       expect(find.textContaining('Previous amount'), findsOneWidget);
       expect(find.textContaining('¥100.00 CNY'), findsOneWidget);
@@ -1502,7 +1517,7 @@ void main() {
   }
   testWidgets('proposal status failure rolls back editor insertion', (t) async {
     await open(t, [() => expense('500'), () => reply]);
-    await submit(t);
+    await submit(t, 'Lunch 500');
     await t.pumpAndSettle();
     await t.tap(find.text('Edit'));
     await t.pumpAndSettle();
@@ -1544,7 +1559,7 @@ void main() {
       () => reply,
     ]);
     expect(find.text('Yesterday'), findsOneWidget);
-    await submit(tester);
+    await submit(tester, 'Lunch 500 and snack 600');
     await tester.pumpAndSettle();
     expect(find.text('Today'), findsOneWidget);
     expect(find.text('2 entries waiting'), findsOneWidget);
@@ -1614,7 +1629,7 @@ void main() {
         ),
         () => LlmResponse(text: replyText, toolCalls: []),
       ]);
-      await submit(tester, 'Food and transport');
+      await submit(tester, 'Food 28 and transport 28');
       await tester.pumpAndSettle();
       expect(find.text('Confirm both'), findsOneWidget);
     }
@@ -1970,7 +1985,7 @@ void main() {
           toolCalls: [],
         ),
       ]);
-      await submit(t);
+      await submit(t, 'Lunch 500');
       await t.pumpAndSettle();
       expect(find.textContaining('Internal ID'), findsNothing);
       expect(find.textContaining('I saved it'), findsNothing);
@@ -2319,7 +2334,7 @@ void main() {
       await open(tester, [() => pending.future, () => reply]);
       await submit(tester);
       expect(find.bySemanticsLabel('Thinking'), findsOneWidget);
-      expect(find.text('Lunch please'), findsOneWidget);
+      expect(find.text('Lunch 28 please'), findsOneWidget);
       expect(tester.widget<TextField>(composer).enabled, isFalse);
       pending.complete(expense('28'));
       await tester.pumpAndSettle();
@@ -2350,7 +2365,7 @@ void main() {
   ]) {
     testWidgets('pending entry proposal: $action', (tester) async {
       await open(tester, [() => expense('500'), () => reply]);
-      await submit(tester);
+      await submit(tester, 'Lunch 500');
       await tester.pumpAndSettle();
       expect(await entries(), isEmpty);
       await tester.tap(find.text(action.startsWith('Edit') ? 'Edit' : action));
@@ -2393,7 +2408,7 @@ void main() {
       await tester.tap(find.text('Add manually'));
       await tester.pumpAndSettle();
       expect(find.byType(EntryFormScreen), findsOneWidget);
-      expect(find.text('Lunch please'), findsOneWidget);
+      expect(find.text('Lunch 28 please'), findsOneWidget);
     },
   );
 
@@ -2410,7 +2425,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Try again'), findsNothing);
     expect(find.text('Add manually'), findsNothing);
-    expect(find.text('Lunch please'), findsOneWidget);
+    expect(find.text('Lunch 28 please'), findsOneWidget);
     expect(find.text('Lunch details.'), findsOneWidget);
   });
 
@@ -2473,7 +2488,7 @@ void main() {
         () => tool('delete_account', {'account_id': 2}),
         () => reply,
       ], fixedClock: true);
-      await submit(tester, 'Lunch from Alipay');
+      await submit(tester, 'Lunch 28 from Alipay');
       await tester.pumpAndSettle();
       await submit(tester, 'Delete Alipay');
       await tester.pumpAndSettle();
@@ -2617,7 +2632,7 @@ void main() {
             }),
           () => reply,
         ], fixedClock: true);
-        await submit(tester, 'Lunch from Alipay');
+        await submit(tester, 'Lunch 28 from Alipay');
         await tester.pumpAndSettle();
         final scope = ProviderScope.containerOf(tester.element(composer));
         final upcoming = scope.read(upcomingServiceProvider);
@@ -2803,7 +2818,7 @@ void main() {
     await submit(tester);
     await tester.pumpAndSettle();
     final id = (await entries()).single.id;
-    await submit(tester, 'Change the lunch note');
+    await submit(tester, 'Change the lunch note to Updated lunch');
     await tester.pumpAndSettle();
     final editCard = find.byWidgetPredicate(
       (w) => w is ChatActionCard && w.action.toolName == 'edit_entry',
@@ -2841,7 +2856,7 @@ void main() {
     'a changed proposal explains the failure above the fresh version',
     (tester) async {
       await open(tester, [() => expense('500'), () => reply]);
-      await submit(tester);
+      await submit(tester, 'Lunch 500');
       await tester.pumpAndSettle();
       await AccountService(fixture.db)
           .renameAccount(wechat.id, 'WeChat wallet');
@@ -2871,7 +2886,7 @@ void main() {
       ]);
       await submit(tester);
       await tester.pumpAndSettle();
-      await submit(tester, 'Large lunch');
+      await submit(tester, 'Large lunch 500');
       await tester.pumpAndSettle();
       await tester.enterText(composer, 'Keep this draft');
       await tester.pump();
@@ -2909,8 +2924,8 @@ void main() {
       await running;
       await tester.pumpAndSettle();
       expect((await chat.watchTurns().first).map((turn) => turn.user.text), [
-        'Lunch please',
-        'Large lunch',
+        'Lunch 28 please',
+        'Large lunch 500',
         'Hold',
       ]);
       expect(
@@ -3131,7 +3146,7 @@ void main() {
     );
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    expect(find.text('Lunch please'), findsNothing);
+    expect(find.text('Lunch 28 please'), findsNothing);
     expect(find.text('Lunch details.'), findsOneWidget);
     expect(find.text('Saved'), findsOneWidget);
     expect(await entries(), before);

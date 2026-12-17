@@ -6,6 +6,7 @@ import '../chat/chat_restore_snapshot.dart';
 import '../tools/tool_spec.dart';
 import 'purchase_request.dart';
 import 'context_builder.dart';
+import 'write_instruction.dart';
 
 const excludedPurchase = ToolError(
   'excluded_purchase',
@@ -59,6 +60,7 @@ class EntryReplay {
   final ChatMessage user;
   final AgentContext context;
 
+  late final instruction = WriteInstruction(user, context);
   late final _request = PurchaseRequest(user, context);
   final bool retrying;
   bool? _hadPriorEntries;
@@ -306,6 +308,13 @@ class EntryReplay {
       return _allocate(chat, rows, preview, completing: completing);
     }
     if (completing) return entryClarification;
+    if (isExpense && claims.isEmpty && !RegExp(r'\d').hasMatch(user.text)) {
+      return const ToolError(
+        'clarify_entry',
+        'What amount should I record for each expense?',
+      );
+    }
+    if (isExpense && claims.isEmpty) return entryClarification;
     final applicable = claims.where((c) => c.accepts(preview)).toList();
     if (applicable.isEmpty &&
         (claims.isNotEmpty || (isExpense && _request.hasOtherAmounts))) {
