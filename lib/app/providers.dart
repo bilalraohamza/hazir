@@ -182,7 +182,8 @@ final toolRegistryProvider = Provider<ToolRegistry>((ref) {
   final ledger = ref.watch(ledgerServiceProvider);
   final fx = ref.watch(fxServiceProvider);
   final settings = ref.watch(agentSettingsRepositoryProvider);
-  final registry = ToolRegistry();
+  final clock = ref.watch(upcomingClockProvider);
+  final registry = ToolRegistry(clock: clock);
   registerReadTools(
     registry,
     db,
@@ -191,7 +192,6 @@ final toolRegistryProvider = Provider<ToolRegistry>((ref) {
     affordability: ref.watch(affordabilityServiceProvider),
   );
   final budgetSaves = ref.watch(budgetSaveServiceProvider);
-  final clock = ref.watch(upcomingClockProvider);
   registerEntryTools(
     registry,
     db,
